@@ -374,13 +374,22 @@ testDependencies: {tests: 'workspace:*'}
     fs::rename(moved, &dir).unwrap();
     let other = dir.join("lib/keep.jar");
     fs::write(&other, "unrelated").unwrap();
+    // Simulate an interruption partway through removing the runtime dependency.
+    // The old runtime JAR remains but the new launcher has yet to be installed.
+    let index = dir.join(".scpk-app.json");
+    let mut pending: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+    let old_hash = pending["files"].as_object_mut().unwrap().remove("lib/0000-runtime.jar").unwrap();
+    pending["previous"] = serde_json::json!({"lib/0000-runtime.jar": old_hash});
+    fs::write(&index, serde_json::to_vec(&pending).unwrap()).unwrap();
+    fs::remove_file(dir.join("bin/app")).unwrap();
     fs::write(&manifest, config).unwrap();
     package(root, &args, 0);
     assert!(!dir.join("lib/0000-runtime.jar").exists());
+    assert!(dir.join("bin/app").is_file());
     assert_eq!(fs::read(&other).unwrap(), b"unrelated");
-    let index = dir.join(".scpk-app.json");
     let original = fs::read(&index).unwrap();
     let mut forged: Value = serde_json::from_slice(&original).unwrap();
+    assert!(forged.get("previous").is_none());
     forged["files"]["lib/keep.jar"] = scpk_fs::fs_util::sha256_file(&other).unwrap().into();
     fs::write(&index, serde_json::to_vec(&forged).unwrap()).unwrap();
     package(root, &args, 1);

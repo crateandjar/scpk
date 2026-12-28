@@ -70,6 +70,8 @@ By default scpk packages the host runtime. To build for a different OS or archit
 
 Keep `.scpk-app.json` in the build directory. scpk uses its file hashes to remove obsolete dependencies and protect local edits when rebuilding. Unrelated files are preserved. If an output conflicts with an existing file, choose a different directory or move that file first.
 
+Choose a writable parent directory for the application root. scpk stages files and backups beside the application on the same filesystem. If packaging is interrupted, rerun the command before deploying.
+
 ## Incremental builds and CI
 
 Packaging follows [compile](/cli/compile) selection and lockfile rules. A stale lock fails under `--frozen` or `CI=true`. scpk writes entries in a stable order with fixed timestamps and replaces each JAR atomically. It checks the contents of the inputs and the existing JAR before skipping a write.

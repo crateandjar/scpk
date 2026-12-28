@@ -1,7 +1,7 @@
 //! Relocatable JVM distributions. The classpath order comes from the runtime
 //! projection, never a directory listing or a second dependency traversal.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -27,11 +27,14 @@ pub struct Distribution {
     pub classpath: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Inventory {
     variant: String,
     files: BTreeMap<String, String>,
+    /// Accepted old hashes during publication, in case the process is interrupted.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    previous: BTreeMap<String, String>,
 }
 
 pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::Result<bool> {
@@ -48,7 +51,10 @@ pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::R
             return Err(io::Error::other(format!("expected a regular directory at {}", path.display())));
         }
     }
-    let stage = tempfile::Builder::new().prefix(".scpk-stage-").tempdir_in(root)?;
+    // A killed process must not leave a second copy of the runtime inside dist/.
+    let destination = root.canonicalize()?;
+    let parent = destination.parent().ok_or_else(|| io::Error::other("cannot package at filesystem root"))?;
+    let stage = tempfile::Builder::new().prefix(".scpk-stage-").tempdir_in(parent)?;
     let dir = stage.path();
     let lib = dir.join("lib");
     let bin = dir.join("bin");
@@ -110,7 +116,7 @@ pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::R
         files.insert(fs_util::rel_slash_path(dir, file), fs_util::sha256_file(file)?);
     }
     let launchers = [unix, batch].map(|p| root.join("bin").join(p.file_name().unwrap()));
-    let next = Inventory { variant: v.id.clone(), files };
+    let next = Inventory { variant: v.id.clone(), files, previous: BTreeMap::new() };
     let changed = publish(root, dir, &next)?;
     reporter.emit(Event::Artifact(Artifact {
         variant: v.id.clone(),
@@ -207,9 +213,10 @@ fn publish(root: &Path, stage: &Path, next: &Inventory) -> io::Result<bool> {
     if index.is_symlink() || (index.try_exists()? && !index.is_file()) {
         return Err(io::Error::other(format!("expected a regular file at {}", index.display())));
     }
-    let old = if index.try_exists()? {
-        let saved: Inventory = serde_json::from_slice(&fs::read(&index)?)
-            .map_err(|e| io::Error::other(format!("invalid {}: {e}", index.display())))?;
+    let original = index.try_exists()?.then(|| fs::read(&index)).transpose()?;
+    let old = if let Some(bytes) = &original {
+        let saved: Inventory =
+            serde_json::from_slice(bytes).map_err(|e| io::Error::other(format!("invalid {}: {e}", index.display())))?;
         if saved.variant != next.variant {
             return Err(io::Error::other(format!("{} belongs to {}", root.display(), saved.variant)));
         }
@@ -219,16 +226,22 @@ fn publish(root: &Path, stage: &Path, next: &Inventory) -> io::Result<bool> {
     };
     let mut replace = Vec::new();
     let mut install = Vec::new();
-    let mut unchanged = std::collections::BTreeSet::new();
-    if let Some(previous) = &old {
-        for (key, hash) in &previous.files {
+    let mut unchanged = BTreeSet::new();
+    let mut pending = next.clone();
+    if let Some(saved) = &old {
+        for key in saved.files.keys().chain(saved.previous.keys()).collect::<BTreeSet<_>>() {
             let relative = relative_path(key, next)?;
             let path = root.join(&relative);
             if !path.is_symlink() && !path.try_exists()? {
                 continue;
             }
-            if path.is_symlink() || !path.is_file() || fs_util::sha256_file(&path)? != *hash {
-                return Err(io::Error::other(format!("refusing to replace modified file {}", path.display())));
+            let modified = || io::Error::other(format!("refusing to replace modified file {}", path.display()));
+            if path.is_symlink() || !path.is_file() {
+                return Err(modified());
+            }
+            let hash = fs_util::sha256_file(&path)?;
+            if saved.files.get(key) != Some(&hash) && saved.previous.get(key) != Some(&hash) {
+                return Err(modified());
             }
             #[cfg(unix)]
             let executable_matches = {
@@ -239,9 +252,10 @@ fn publish(root: &Path, stage: &Path, next: &Inventory) -> io::Result<bool> {
             };
             #[cfg(not(unix))]
             let executable_matches = true;
-            if next.files.get(key) == Some(hash) && executable_matches {
+            if next.files.get(key) == Some(&hash) && executable_matches {
                 unchanged.insert(key);
             } else {
+                pending.previous.insert(key.clone(), hash);
                 replace.push(relative);
             }
         }
@@ -260,21 +274,21 @@ fn publish(root: &Path, stage: &Path, next: &Inventory) -> io::Result<bool> {
     if install.is_empty()
         && replace.is_empty()
         && root.join("lib").is_dir()
-        && old.as_ref().is_some_and(|o| o.files == next.files)
+        && old.as_ref().is_some_and(|o| o.previous.is_empty() && o.files == next.files)
     {
         return Ok(false);
     }
-    fs::write(stage.join(INDEX), serde_json::to_vec_pretty(next)?)?;
-    if old.is_some() {
-        replace.push(INDEX.into());
-    }
-    install.push(INDEX.into());
-
-    // Rename on the destination filesystem and roll back in reverse order if
-    // publication fails. Backups stay outside staging until rollback succeeds.
-    let backup = tempfile::Builder::new().prefix(".scpk-backup-").tempdir_in(root)?;
+    // Write the transition atomically before moving any files. On restart,
+    // only the hashes seen on disk or coming from staging count as owned.
+    let pending = serde_json::to_string_pretty(&pending)?;
+    let complete = serde_json::to_string_pretty(next)?;
+    let backup = tempfile::Builder::new().prefix(".scpk-backup-").tempdir_in(stage.parent().unwrap())?;
     let mut writer = Writer::default();
     let result = (|| {
+        match original {
+            Some(bytes) => writer.replace_if_unchanged(&index, &bytes, &pending)?,
+            None => writer.write(&index, &pending)?,
+        }
         writer.create_dir_all(&root.join("lib"))?;
         writer.create_dir_all(&root.join("bin"))?;
         for (i, path) in replace.iter().enumerate() {
@@ -282,6 +296,9 @@ fn publish(root: &Path, stage: &Path, next: &Inventory) -> io::Result<bool> {
         }
         for path in install {
             writer.rename(&stage.join(&path), &root.join(path))?;
+        }
+        if pending != complete {
+            writer.replace_if_unchanged(&index, pending.as_bytes(), &complete)?;
         }
         Ok::<_, scpk_fs::journal::WriteError>(())
     })();
