@@ -10,8 +10,8 @@
 //!   Gradle imports do.
 //! - Dependencies come from the lock's four classpaths. An entry on the compile and runtime
 //!   classpaths is COMPILE (no scope), compile only is PROVIDED, runtime only is RUNTIME, and
-//!   test classpaths only is TEST. JARs are named `scpk: <lock key>` and stored in the module
-//!   file for standalone projects or as shared project libraries for workspaces.
+//!   test classpaths only is TEST. JARs are named `scpk: <lock key>` and stored in each
+//!   consuming module's file. Projects with unmanaged modules keep shared project libraries.
 //!   Workspace dependencies are module dependencies, or, when the upstream variant isn't its
 //!   module's primary one, a module library on scpk's own output (`.scpk/out/<id>/classes`).
 //! - Each Scala version gets a Scala SDK library (`type="Scala"`, `<language-level>`,
@@ -496,9 +496,9 @@ pub fn generate(tc: &Toolchain, opts: &Options) -> Result<Summary, IdeError> {
         ws.modules.iter().map(|m| (m.name.as_str(), m.primary_variant())).collect();
     let is_primary = |id: &str| primaries.values().any(|v| v.id == id);
 
-    // Keep other IntelliJ modules and any project libraries they might use. In a standalone
-    // project we can put each JAR and its dependency in the same .iml update, so IDEA doesn't
-    // also have to discover new files under .idea/libraries during a live refresh.
+    // Keep other IntelliJ modules and any project libraries they might use. When scpk manages
+    // the whole project, put each JAR and its dependency in the same .iml update so IDEA
+    // doesn't also have to discover new library files during a live refresh.
     let previous: BTreeSet<String> =
         fs::read_to_string(root.join(MANIFEST)).map(|t| t.lines().map(str::to_string).collect()).unwrap_or_default();
     let can_write = |rel: &str| {
@@ -519,10 +519,9 @@ pub fn generate(tc: &Toolchain, opts: &Options) -> Result<Summary, IdeError> {
             }
         }
     }
-    let inline = ws.workspace_file.is_none()
-        && module_paths.len() == 1
+    let inline = module_paths.len() == ws.modules.len()
         && can_write(".idea/modules.xml")
-        && ws.modules.first().is_some_and(|m| can_write(&iml(&m.name)));
+        && ws.modules.iter().all(|m| can_write(&iml(&m.name)));
 
     // Every artifact any primary variant uses, for sources jars and library files.
     let mut keys: BTreeSet<String> = BTreeSet::new();
