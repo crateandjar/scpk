@@ -32,7 +32,7 @@ pub struct Lockfile {
     /// changes every boot entry is re-resolved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boot_inputs: Option<String>,
-    /// Closures needed before a JVM starts: compiler, bridge, worker, tools.
+    /// Closures needed before a JVM starts: compiler, bridge, REPL, project tools.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub boot: BTreeMap<String, Classpath>,
     #[serde(default)]
@@ -215,7 +215,7 @@ impl Classpath {
     }
 
     /// The entries on every system, in order. On a projection ([`Lockfile::project`], which is
-    /// what `install::ensure` returns) that is the whole classpath.
+    /// what `install::install` returns) that is the whole classpath.
     pub fn common(&self) -> Vec<&ClasspathEntry> {
         match self {
             Classpath::List(l) => l.iter().filter(|e| e.systems.is_none()).map(|e| &e.entry).collect(),
@@ -502,6 +502,14 @@ impl Lockfile {
     }
 }
 
+/// Platform-independent classpaths pinned by the executable. Never serialized into a workspace.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeLock {
+    pub boot: BTreeMap<String, Vec<String>>,
+    pub artifacts: BTreeMap<String, ArtifactLock>,
+}
+
 /// Read-only classpaths for a single, checked system. Unlike the universal lock this
 /// cannot be written to disk, changed after projection, or projected a second time.
 #[derive(Debug, Clone)]
@@ -511,6 +519,26 @@ pub struct ProjectedLock {
 }
 
 impl ProjectedLock {
+    /// Attach the executable's classpaths only to the read-only view. One Maven cache path
+    /// cannot serve two different files. Preserve the workspace's repository hint on overlap.
+    pub fn with_runtime(mut self, runtime: &RuntimeLock) -> Result<Self, String> {
+        for (key, pin) in &runtime.artifacts {
+            let existing = self.lock.artifacts.entry(key.clone()).or_insert_with(|| pin.clone());
+            if existing.sha256 != pin.sha256 || existing.size != pin.size {
+                return Err(format!(
+                    "{key} has conflicting checksums or sizes in {LOCK_FILE} and scpk's embedded helper lock\n  help: check whether your repository or mirror serves a modified artifact and verify its origin before refreshing the project lock"
+                ));
+            }
+        }
+        for (name, keys) in &runtime.boot {
+            let cp = Classpath::plain(keys.iter().cloned().map(ClasspathEntry::Artifact));
+            if self.lock.boot.insert(name.clone(), cp).is_some() {
+                return Err(format!("{LOCK_FILE} contains a reserved helper classpath {name}"));
+            }
+        }
+        Ok(self)
+    }
+
     pub fn system(&self) -> &str {
         &self.system
     }
@@ -553,14 +581,12 @@ pub struct BootSpec {
     pub name: String,
     pub roots: Vec<String>,
     pub transitive: bool,
-    /// Human-readable description shown in `--frozen` stale-lock errors (defaults to `name`).
-    pub frozen_label: Option<String>,
 }
 
-/// Boot entry name for a JVM helper: keyed by a hash of its dependency list, so changing the
-/// list (a new scpk version) re-locks it.
+/// Key each embedded classpath by its root list. Normalize Git checkout line endings so a
+/// lock generated on Unix can also be consumed by Windows builds.
 pub fn helper_boot_name(helper: &str, deps: &str) -> String {
-    format!("{helper}@{}", &scpk_fs::fs_util::sha256_hex(deps.as_bytes())[..12])
+    format!("{helper}@{}", &scpk_fs::fs_util::sha256_hex(deps.replace("\r\n", "\n").as_bytes())[..12])
 }
 
 /// Atomically writes `bytes` to `scpk-lock.yaml` in `root` via a same-directory temporary file.

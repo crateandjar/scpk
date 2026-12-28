@@ -675,6 +675,8 @@ fn metals_v2_discovered_classes_opt_in_importer_and_launch() {
     let loaded_ws = scpk_model::workspace::load(dir).unwrap();
     let lock = scpk_model::lockfile::Lockfile::read(dir).unwrap().unwrap();
     let (lock, _) = scpk_resolve::install::host_projection(&lock, &scpk_jvm::worker::host().system).unwrap();
+    // This test constructs the installed view by hand to use a private cache.
+    let lock = lock.with_runtime(scpk_jvm::worker::helper_lock()).unwrap();
     let tc = scpk_build::toolchain::Toolchain::with_cache(&loaded_ws, &lock, &shared_cache()).unwrap();
     for v in loaded_ws.variants() {
         if !v.test_sources.is_empty() {

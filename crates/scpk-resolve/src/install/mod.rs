@@ -14,7 +14,6 @@ use crate::machine::Machine;
 use crate::repo::{self, Repo};
 use crate::resolver::{CapturedResolution, Resolution, ResolveRequest};
 use scpk_fs::cache;
-use scpk_fs::fs_util;
 use scpk_model::graph::Graph;
 use scpk_model::lockfile::GRAPH_LOCK_VERSION;
 use scpk_model::lockfile::{
@@ -48,7 +47,7 @@ use plan::{
 /// Zinc version providing binary compiler bridges for older Scala 2 releases.
 pub(crate) const ZINC_VERSION: &str = "2.1.0";
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct InstallOptions {
     /// Require dependency graph evidence and migrate legacy locks when writes are allowed.
     pub lock_graphs: bool,
@@ -66,33 +65,11 @@ pub struct InstallOptions {
     /// Move a lock whose header came from an older default set to the current one (an explicit
     /// `scpk install`, not the install before `compile`, `test` or `run`); never when frozen.
     pub upgrade_systems: bool,
-    /// Additional boot dependency closures (such as JVM helper workers) to lock alongside the
+    /// Already pinned by the executable. Added only to the in-memory restore plan.
+    pub runtime: Option<&'static scpk_model::lockfile::RuntimeLock>,
+    /// Additional boot dependency closures to lock alongside the
     /// workspace's Scala compiler, bridge, REPL, and SemanticDB boot entries.
     pub boot_specs: Vec<BootSpec>,
-}
-
-impl InstallOptions {
-    /// Creates install options pre-populated with the caller's additional boot closures
-    /// (`boot_specs`).
-    pub fn with_boot_specs(boot_specs: Vec<BootSpec>) -> Self {
-        Self {
-            lock_graphs: false,
-            validate_graphs: false,
-            frozen: false,
-            verify: false,
-            restore: RestoreSystems::default(),
-            reset_systems: false,
-            upgrade_systems: false,
-            boot_specs,
-        }
-    }
-}
-
-#[cfg(test)]
-impl Default for InstallOptions {
-    fn default() -> Self {
-        Self::with_boot_specs(Vec::new())
-    }
 }
 
 /// Which systems' files a restore downloads.
@@ -341,57 +318,6 @@ pub struct ChosenSystems {
     pub ctx: LockContext,
     pub note: Option<String>,
     pub moved: bool,
-}
-
-pub fn ensure(
-    ws: &Workspace,
-    graph: &Graph,
-    frozen: bool,
-    host: &Host,
-    boot_specs: &[BootSpec],
-) -> Result<Installed, InstallError> {
-    ensure_for(ws, graph, frozen, None, host, boot_specs)
-}
-
-/// [`ensure`] for `system` instead of the host (`--system`): that system's files are restored
-/// too, and the lock is its projection.
-pub fn ensure_for(
-    ws: &Workspace,
-    graph: &Graph,
-    frozen: bool,
-    system: Option<&str>,
-    host: &Host,
-    boot_specs: &[BootSpec],
-) -> Result<Installed, InstallError> {
-    let restore = match system {
-        Some(s) => RestoreSystems::Only(s.to_string()),
-        None => RestoreSystems::Host,
-    };
-    let opts = InstallOptions {
-        frozen: frozen || fs_util::in_ci(),
-        restore,
-        ..InstallOptions::with_boot_specs(boot_specs.to_vec())
-    };
-    install(ws, graph, host, opts)
-}
-
-/// Ensures the lockfile is up to date without restoring any artifact files, returning `system`'s
-/// (or the host's) projection and any note about `system` being outside the lock's set.
-/// Used by `scpk why`, which only needs metadata (POMs) from the resolver's `graph` method.
-pub fn ensure_without_restore(
-    ws: &Workspace,
-    graph: &Graph,
-    frozen: bool,
-    system: Option<&str>,
-    host: &Host,
-    boot_specs: &[BootSpec],
-) -> Result<Installed, InstallError> {
-    let opts = InstallOptions {
-        frozen: frozen || fs_util::in_ci(),
-        restore: RestoreSystems::MetadataOnly(system.unwrap_or(&host.system).to_owned()),
-        ..InstallOptions::with_boot_specs(boot_specs.to_vec())
-    };
-    install(ws, graph, host, opts)
 }
 
 /// The host system's view of a lock ([`projection`]).
@@ -750,16 +676,14 @@ fn find_stale(
     let boot_names = boot.iter().map(|b| b.name.clone()).chain(missing_boot.keys().cloned()).collect();
     let needs_boot = |name: &str| migrate || boot_inputs_changed || !env.previous.boot.contains_key(name);
     missing_boot.retain(|name, _| needs_boot(name));
-    let mut missing_labels: Vec<_> = missing_boot.keys().cloned().collect();
     for spec in boot.into_iter().filter(|spec| needs_boot(&spec.name)) {
-        missing_labels.push(spec.frozen_label.unwrap_or_else(|| spec.name.clone()));
         missing_boot.insert(spec.name, ResolveRequest::helpers(&spec.roots, spec.transitive)?);
     }
     let removed: Vec<String> = env.previous.variants.keys().filter(|id| !hashes.contains_key(*id)).cloned().collect();
 
     if env.opts.frozen && (!stale.is_empty() || !missing_boot.is_empty() || !removed.is_empty()) {
         let mut what = stale.clone();
-        what.extend(missing_labels);
+        what.extend(missing_boot.keys().cloned());
         what.extend(removed.iter().map(|id| format!("{id} (removed)")));
         return Err(InstallError::Stale(what));
     }
@@ -1054,8 +978,17 @@ fn write_and_restore(
 ) -> Result<RestoreOutcome, InstallError> {
     // Restores download only the host system's files (and those of systems asked for).
     msgs.notes.extend(env.host.note.clone());
-    let RestorePlan { lock: projection, keys, outside_note } =
+    let RestorePlan { lock: mut projection, mut keys, outside_note } =
         restore_plan(&lock, &env.host.system, &env.opts.restore, &mut msgs.notes)?;
+    // No helper resolution, graph evidence or persisted entries. Attach before writing so
+    // conflicting pins fail without changing the workspace. The projection carries metadata
+    // for all systems, including the additional keys of --all-systems.
+    if let Some(runtime) = env.opts.runtime
+        && !matches!(env.opts.restore, RestoreSystems::MetadataOnly(_))
+    {
+        projection = projection.with_runtime(runtime).map_err(InstallError::Resolve)?;
+        keys.extend(runtime.artifacts.keys().cloned());
+    }
     let table = &scpk_model::natives::BUILT_IN;
     // Every install, frozen included: a mapped module on the host's classpaths without its
     // native jar (the repository had none when it was locked) is said each time, not only on
@@ -1085,7 +1018,7 @@ fn write_and_restore(
     } else if crate::resolver::replay::supported(env.machine, env.repos, &keys) {
         crate::resolver::replay::restore(
             &keys,
-            |key| lock.artifacts.get(key),
+            |key| projection.artifact(key),
             env.machine,
             env.repos,
             env.cache,
@@ -1098,7 +1031,7 @@ fn write_and_restore(
         .map_err(|e| with_notice(e, env.repos, resolved_any))?
     } else {
         let items = fetch_items_of(
-            |k| lock.artifacts.get(k),
+            |k| projection.artifact(k),
             &keys,
             env.repos,
             env.cache,

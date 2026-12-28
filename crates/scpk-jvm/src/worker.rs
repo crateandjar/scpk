@@ -24,7 +24,21 @@ use crate::rpc;
 
 pub(crate) const PROTOCOL_VERSION: u64 = 1;
 
-/// The worker's third-party dependencies, pinned in the lock's boot section.
+/// Release-pinned dependencies of the two JVM helpers. A workspace never selects these.
+const HELPER_LOCK: &str = include_str!("../../../worker/deps/helpers.lock.json");
+
+pub fn helper_lock() -> &'static scpk_model::lockfile::RuntimeLock {
+    static LOCK: std::sync::LazyLock<scpk_model::lockfile::RuntimeLock> =
+        std::sync::LazyLock::new(|| serde_json::from_str(HELPER_LOCK).expect("valid embedded JVM helper lock"));
+    &LOCK
+}
+
+/// Include transitive changes in local build invalidation, even if the roots stayed the same.
+pub fn helper_lock_digest() -> String {
+    scpk_fs::fs_util::sha256_hex(HELPER_LOCK.as_bytes())
+}
+
+/// Inputs to the maintainer-only lock generator.
 pub(crate) const COMPILE_WORKER_DEPS: &str = include_str!("../../../worker/deps/compile-worker.txt");
 pub(crate) const TEST_RUNNER_DEPS: &str = include_str!("../../../worker/deps/test-runner.txt");
 
@@ -38,24 +52,14 @@ pub fn test_runner_boot() -> String {
     scpk_model::lockfile::helper_boot_name("test-runner", TEST_RUNNER_DEPS)
 }
 
-/// Boot dependency closures required by the JVM compile worker and test runner.
+/// For regenerating the embedded lock only, never for workspace resolution.
 pub fn boot_specs() -> Vec<scpk_model::lockfile::BootSpec> {
     let lines = |text: &str| -> Vec<String> {
         text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string).collect()
     };
     vec![
-        scpk_model::lockfile::BootSpec {
-            name: worker_boot(),
-            roots: lines(COMPILE_WORKER_DEPS),
-            transitive: true,
-            frozen_label: Some("the compile worker's dependencies (they change with scpk versions)".to_string()),
-        },
-        scpk_model::lockfile::BootSpec {
-            name: test_runner_boot(),
-            roots: lines(TEST_RUNNER_DEPS),
-            transitive: true,
-            frozen_label: Some("the test runner's dependencies (they change with scpk versions)".to_string()),
-        },
+        scpk_model::lockfile::BootSpec { name: worker_boot(), roots: lines(COMPILE_WORKER_DEPS), transitive: true },
+        scpk_model::lockfile::BootSpec { name: test_runner_boot(), roots: lines(TEST_RUNNER_DEPS), transitive: true },
     ]
 }
 

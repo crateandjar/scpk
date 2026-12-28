@@ -556,15 +556,13 @@ systems: [linux-aarch64, linux-x86_64, macos-aarch64, macos-x86_64, windows-x86_
 jdk: 25
 bootInputs: sha256:…             # repositories + systems + jdk + active age policy
 
-boot:                            # everything needed before a JVM starts; lists reference `artifacts`
+boot:                            # workspace toolchain; lists reference `artifacts`
   jdk:                           # planned format (not written by Phase 1): project JDK per system, a JVM index id
     linux-x86_64:  { id: temurin:25.0.1 }
     macos-aarch64: { id: temurin:25.0.1 }
   scala-compiler@3.9.0: [org.scala-lang:scala3-compiler_3:3.9.0, org.scala-lang:scala3-library_3:3.9.0, …]
   compiler-bridge@3.9.0: [org.scala-lang:scala3-sbt-bridge:3.9.0]
   compiler-bridge@2.13.18: [org.scala-lang:scala2-sbt-bridge:2.13.18]   # Scala 2.13.12+
-  worker: [dev.scpk:scpk-worker_3:0.4.2, …]
-  test-runner: [dev.scpk:scpk-test-runner_3:0.4.2, org.scala-sbt:test-interface:1.0, …]
   tools:                         # planned format (not written by Phase 1)
     scalafmt@3.10.1: [org.scalameta:scalafmt-cli_2.13:3.10.1, …]
     scalafix@0.14.4: [ch.epfl.scala:scalafix-cli_2.13.18:0.14.4, …]
@@ -608,7 +606,9 @@ Each variant locks four ordered classpaths:
 
 **Artifacts** are keyed `group:artifact:version[:classifier][@type]`, with `@type` omitted for `jar`. Each file has one entry, shared by every variant that uses it, holding `repo`, `sha256` and `size`. Version 1 records flattened classpaths. Today `scpk why` reconstructs paths with `rustier` (see the shared graph proposal below). Declared classifiers and types (`classifier: sources`, `type: exe`, `aar`, `test-jar`, `bundle`, …) are locked like any other file, and a direct dependency that resolves to no file is an error naming it, except a plain POM-packaged aggregator (no classifier or non-jar type, such as `groovy-all`), which contributes only its transitive artifacts. **IDE sources jars are not in the lock.** They are fetched on demand and verified against the repository's checksum.
 
-**Boot** records external compiler, bridge and helper runtime dependencies by reference to `artifacts`. The compile worker and test runner themselves ship with the binary (§5.2.1). Rustier is linked into scpk.
+**Boot** records the workspace compiler, bridge, REPL and project tools by reference to `artifacts`. The worker and test runner ship with scpk (§5.2.1). Their platform-independent classpaths and checksums live in [a single embedded lock](../worker/deps/helpers.lock.json), maintained with [the JVM helpers](../worker/README.md#updating-the-helper-runtime). Helper versions are fixed by the scpk release, outside workspace version selection and release-age policy.
+
+Restore adds the helper entries to the read-only projection before downloading through the same cache, repository routing, mirror and verification paths. Shared coordinates must agree on size and digest. The workspace repository hint wins on overlap. No helper graph or pin participates in workspace staleness. Older locks are accepted without writes under `--frozen` when otherwise current. A writable install prunes obsolete helper entries, their graph contexts and unreferenced artifacts.
 
 #### Shared dependency graphs ([#244](https://github.com/gatorcse/scpk/issues/244))
 

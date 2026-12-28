@@ -185,9 +185,9 @@ generation. Keep these three measurements separate.
 
 ## Refreshing fixture locks
 
-Each lock includes boot keys derived from `worker/deps/*.txt`. After an
-intentional helper or fixture dependency change, rebuild the release binary
-with current embedded helpers. Generate candidates with the same JDK as
+After a fixture dependency or Scala toolchain change, rebuild the release binary
+with current embedded helpers. Changes to the [helper runtime](../worker/README.md#updating-the-helper-runtime)
+alone require a fresh binary and mirror inputs, leaving the fixture locks unchanged. Generate candidates with the same JDK as
 the benchmark, then review the changes before replacing any locks.
 
 ```sh
