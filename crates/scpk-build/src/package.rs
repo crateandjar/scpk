@@ -245,7 +245,7 @@ impl Job<'_> {
         // Resource-only edits can leave the Zinc fingerprint unchanged. Hash the
         // actual entries, including relative names, separately for each classifier.
         let mut hash = Sha256::new();
-        hash.update(b"scpk-jar-v1\0");
+        hash.update(b"scpk-jar-v2\0");
         hash.update(manifest);
         for (name, file) in &entries {
             hash.update(name.as_bytes());
@@ -317,6 +317,16 @@ fn write_jar(path: &Path, manifest: &[u8], entries: Entries) -> io::Result<Strin
     jar.set_comment(OWNER)?;
     jar.start_file(MANIFEST, options)?;
     jar.write_all(manifest)?;
+    // ClassLoader.getResources("com/example") needs an explicit directory entry.
+    let mut directories = BTreeSet::from(["META-INF/"]);
+    for name in entries.keys() {
+        for (slash, _) in name.match_indices('/') {
+            directories.insert(&name[..=slash]);
+        }
+    }
+    for directory in directories {
+        jar.add_directory(directory, SimpleFileOptions::DEFAULT)?;
+    }
     for (name, path) in entries {
         let mut input = File::open(path)?;
         jar.start_file(name, options.large_file(input.metadata()?.len() >= u32::MAX as u64))?;

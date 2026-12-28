@@ -65,13 +65,15 @@ fn thin_jar_is_selected_reproducible_and_tracks_resources() {
     assert!(files.contains_key("app/Main.class"));
     assert!(files.keys().any(|k| k.ends_with(".tasty")));
     assert!(
-        files
-            .keys()
-            .all(|k| k == "app.conf" || k == "META-INF/MANIFEST.MF" || (k.starts_with("app/") && !k.contains("Suite"))),
+        files.keys().all(|k| matches!(k.as_str(), "app.conf" | "META-INF/" | "META-INF/MANIFEST.MF")
+            || (k.starts_with("app/") && !k.contains("Suite"))),
         "{:?}",
         files.keys()
     );
-    assert_eq!(entries(&src).into_keys().collect::<Vec<_>>(), ["META-INF/MANIFEST.MF", "app/Main.scala"]);
+    assert_eq!(
+        entries(&src).into_keys().collect::<Vec<_>>(),
+        ["META-INF/", "META-INF/MANIFEST.MF", "app/", "app/Main.scala"]
+    );
 
     let again = package(root, &args, 0);
     assert_eq!(doc["artifacts"], again["artifacts"]);
@@ -119,25 +121,44 @@ fn generated_inputs_main_override_and_java_launch() {
     }
     let ws = tempfile::tempdir().unwrap();
     let root = ws.path();
-    fs::write(root.join("scpk.yaml"), r#"name: hello
+    fs::write(
+        root.join("scpk.yaml"),
+        r#"name: hello
 version: 1.2.0
 scala: none
 mainClass: other.Main
 generators:
   code:
-    run: 'echo "public class Hello { public static void main(String[] args) { System.out.println(42); } }" > "${outDir}/Hello.java"'
+    run: |
+      mkdir -p "${outDir}/com/example"
+      cat > "${outDir}/com/example/Hello.java" <<'JAVA'
+      package com.example;
+      public class Hello {
+          public static void main(String[] args) throws Exception {
+              if (!Hello.class.getClassLoader().getResources("com/example").hasMoreElements()) {
+                  throw new AssertionError("missing package directory");
+              }
+              System.out.println(42);
+          }
+      }
+      JAVA
   assets:
     outputKind: resources
     run: 'echo example > "${outDir}/data.txt"'
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     package(root, &["--frozen"], 1);
     let doc = package(root, &["--sources"], 0);
     assert_eq!(doc["artifacts"].as_array().unwrap().len(), 2);
     let dir = root.join(".scpk/out/hello@jvm/package");
-    assert!(entries(&dir.join("hello-1.2.0-sources.jar")).contains_key("Hello.java"));
+    let sources = entries(&dir.join("hello-1.2.0-sources.jar"));
+    for path in ["com/", "com/example/", "com/example/Hello.java"] {
+        assert!(sources.contains_key(path), "missing {path}");
+    }
     let jar = dir.join("hello-1.2.0.jar");
     assert!(entries(&jar).contains_key("data.txt"));
-    let args = ["--main", "Hello", "-o", "custom path/run.jar"];
+    let args = ["--main", "com.example.Hello", "-o", "custom path/run.jar"];
     package(root, &args, 0);
     let exe = root.join("custom path/run.jar");
     let result = Command::new(scpk_jvm::worker::java().unwrap().path).arg("-jar").arg(&exe).output().unwrap();
