@@ -30,7 +30,9 @@ By default, artifacts go to `.scpk/out/<variant>/package/`. For a module named `
 
 Java-only modules omit the Scala suffix. Modules without a `version` omit the version suffix. Use `--output-dir` to collect artifacts in one directory or `-o` to name a single binary JAR. Relative paths resolve from `-C` or the current directory. If multiple artifacts would share an output path, scpk fails before compiling.
 
-For custom destinations, scpk checks for its archive marker before replacing a file. Choose a directory outside `.scpk/out/` and the variant’s resource directories so the output cannot become an input on the next build.
+After writing all requested JARs for a variant, scpk removes obsolete scpk-generated JARs from its default package directory. This includes older versions and source JARs when you omit `--sources`.
+
+For custom destinations, scpk checks for its archive marker before replacing a file and leaves other artifacts in place. Choose a directory outside `.scpk/out/` and the workspace's resource directories so the output cannot become an input on the next build.
 
 ## Incremental builds and CI
 

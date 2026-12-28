@@ -171,6 +171,36 @@ generators:
 }
 
 #[test]
+fn only_the_default_directory_prunes_obsolete_generated_jars() {
+    if !prerequisites() {
+        return;
+    }
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let configure = |version| {
+        fs::write(root.join("scpk.yaml"), format!("name: lib\nscala: none\nversion: {version}\n")).unwrap();
+    };
+    configure(1);
+    package(root, &["--sources"], 0);
+    let dir = root.join(".scpk/out/lib@jvm/package");
+    let unrelated = dir.join("other.jar");
+    fs::write(&unrelated, b"leave me alone").unwrap();
+    package(root, &["--output-dir", "dist", "--sources"], 0);
+    assert!(dir.join("lib-1-sources.jar").exists());
+    package(root, &[], 0);
+    assert!(!dir.join("lib-1-sources.jar").exists());
+    assert!(dir.join("lib-1.jar").exists());
+    configure(2);
+    package(root, &[], 0);
+    assert!(!dir.join("lib-1.jar").exists());
+    assert!(dir.join("lib-2.jar").exists());
+    assert_eq!(fs::read(unrelated).unwrap(), b"leave me alone");
+    package(root, &["--output-dir", "dist"], 0);
+    assert!(root.join("dist/lib-1.jar").exists());
+    assert!(root.join("dist/lib-1-sources.jar").exists());
+}
+
+#[test]
 fn invalid_destinations_fail_before_install() {
     if !prerequisites() {
         return;
