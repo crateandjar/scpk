@@ -14,8 +14,19 @@ Each ships as a plain jar. Release binaries embed the two helpers' own jars
 [internal-docs/releasing.md](../internal-docs/releasing.md). The `deps/*.txt` files list each
 helper's third-party dependencies as `org:name:version`, one per line, with full artifact names
 (`zinc_3`, not `zinc` with `::`), and `build.sbt` reads the same files so the sbt build and the
-CLI cannot drift apart. For `compile-worker` and `test-runner`, the CLI resolves their `deps/*.txt`
-entries at runtime with its in-process `rustier` resolver.
+CLI share the same roots.
+
+## Updating the helper runtime
+
+After editing either root list, run `mise exec -- cargo run -p scpk --example lock_helpers` from
+the repository root. Review and commit [deps/helpers.lock.json](deps/helpers.lock.json) alongside
+the roots. The generator uses the standard resolver in a temporary workspace and rejects
+system-specific classpaths. Each helper has an ordered list of artifact keys. Both lists share
+one table of sizes, checksums and repository hints. Tests check the root list hashes and pins.
+
+Every scpk build embeds this lock. Installs restore the third-party JARs through the project's
+allowed repositories and mirrors into the shared Coursier cache. No JVM or helper resolution
+is required for a frozen restore.
 
 ## Build
 

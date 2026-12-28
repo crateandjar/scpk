@@ -137,8 +137,6 @@ fn cache_key(fixture: &str, fixture_src: &Path) -> String {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     for rel in [
         "../../Cargo.lock",
-        "../../worker/deps/compile-worker.txt",
-        "../../worker/deps/test-runner.txt",
         "../scpk-model/src/lockfile.rs",
         "../scpk-resolve/src/install/lock.rs",
         "../scpk-resolve/src/install/plan.rs",

@@ -98,6 +98,8 @@ fn v2_keeps_plugins_and_boot_separate_across_partial_updates() {
     assert_eq!(migrated["variants"], before["variants"]);
     let yaml = fs::read_to_string(dir.join("scpk-lock.yaml")).unwrap();
     assert!(yaml.contains("core@jvm-3:plugins"));
+    assert!(!yaml.contains("worker@") && !yaml.contains("test-runner@"));
+    assert!(!yaml.contains("org.scala-sbt:zinc_3:"));
     assert!(yaml.contains("boot:scala-compiler@3.9.0"));
     fs::write(core, original).unwrap();
     cmd().arg("install").assert().success();
@@ -105,6 +107,67 @@ fn v2_keeps_plugins_and_boot_separate_across_partial_updates() {
     assert!(!yaml.contains("core@jvm-3:plugins"));
     assert!(yaml.contains("boot:scala-compiler@3.9.0"));
     cmd().args(["install", "--frozen"]).assert().success();
+}
+
+#[test]
+fn embedded_helper_lock_matches_the_roots_and_has_complete_pins() {
+    use scpk_jvm::worker;
+    use std::collections::BTreeSet;
+
+    let runtime = worker::helper_lock();
+    let specs = worker::boot_specs();
+    assert_eq!(runtime.boot.len(), specs.len());
+    for spec in specs {
+        let keys = runtime.boot.get(&spec.name).expect("regenerate worker/deps/helpers.lock.json after changing roots");
+        for root in spec.roots {
+            assert!(keys.contains(&root), "{root} missing from {}", spec.name);
+        }
+    }
+    let referenced: BTreeSet<_> = runtime.boot.values().flatten().collect();
+    assert_eq!(referenced, runtime.artifacts.keys().collect());
+    for art in runtime.artifacts.values() {
+        assert!(art.size > 0 && art.sha256.len() == 64 && art.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+}
+
+#[test]
+fn legacy_helper_entries_are_ignored_when_frozen_and_pruned_on_write() {
+    use scpk_model::lockfile::{Classpath, ClasspathEntry, Lockfile};
+    let ws = copy_fixture("deps");
+    let dir = ws.path();
+    let cache = shared_cache();
+    let path = dir.join("scpk-lock.yaml");
+    json_install(dir, &cache, &[]);
+    let project = Lockfile::read(dir).unwrap().unwrap();
+    let mut legacy = project.clone();
+    let runtime = scpk_jvm::worker::helper_lock();
+    for (name, keys) in &runtime.boot {
+        assert!(!project.boot.contains_key(name));
+        legacy.boot.insert(name.clone(), Classpath::plain(keys.iter().cloned().map(ClasspathEntry::Artifact)));
+    }
+    for (k, pin) in &runtime.artifacts {
+        legacy.artifacts.entry(k.clone()).or_insert_with(|| pin.clone());
+    }
+    // The old workspace must not override the executable's worker classpath or checksum.
+    let zinc = legacy.artifacts.keys().find(|k| k.starts_with("org.scala-sbt:zinc_3:")).unwrap().clone();
+    assert!(!project.artifacts.contains_key(&zinc));
+    legacy.artifacts.get_mut(&zinc).unwrap().sha256 = "0".repeat(64);
+    legacy.write(dir).unwrap();
+    let before = fs::read(&path).unwrap();
+    json_install(dir, &cache, &["--frozen", "--verify"]);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let summary = json_install(dir, &cache, &[]);
+    assert_eq!(summary["bootRelocked"], serde_json::json!([]));
+    assert_eq!(Lockfile::read(dir).unwrap().unwrap(), project);
+
+    // A dependency shared with the project must agree on the bytes before any write.
+    let mut conflicting = project;
+    let shared = conflicting.artifacts.iter_mut().find(|(k, _)| runtime.artifacts.contains_key(*k)).unwrap();
+    shared.1.sha256 = "0".repeat(64);
+    conflicting.write(dir).unwrap();
+    let before = fs::read(&path).unwrap();
+    scpk(dir, &cache).arg("install").assert().failure().stderr(predicates::str::contains("embedded helper lock"));
+    assert_eq!(fs::read(&path).unwrap(), before);
 }
 
 #[test]
@@ -1208,8 +1271,8 @@ fn boot_entries_follow_their_inputs() {
     let text = fs::read_to_string(&wsfile).unwrap();
     fs::write(&wsfile, format!("{text}lock:\n  jdk: 21\n")).unwrap();
     let summary = json_install(ws.path(), &shared_cache(), &[]);
-    // Two compilers, two bridges, one Scala 3.8+ REPL, plus the worker and test-runner closures.
-    assert_eq!(summary["bootRelocked"].as_array().unwrap().len(), 7, "{summary}");
+    // Two compilers, two bridges, one Scala 3.8+ REPL.
+    assert_eq!(summary["bootRelocked"].as_array().unwrap().len(), 5, "{summary}");
     let l = lock(ws.path());
     assert_ne!(l["bootInputs"], before);
     assert_eq!(strings(&l["boot"]["scala-compiler@3.9.0"]), full);

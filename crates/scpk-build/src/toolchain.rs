@@ -22,9 +22,12 @@ pub enum CompileError {
     Setup(String),
 }
 
-/// Default [`InstallOptions`] pre-populated with the JVM helper boot closures.
+/// Restore the pinned helper classpaths alongside the project's own artifacts.
 pub fn install_options() -> InstallOptions {
-    InstallOptions::with_boot_specs(worker::boot_specs())
+    InstallOptions {
+        runtime: std::env::var_os("SCPK_TEST_SKIP_BOOT").is_none().then(worker::helper_lock),
+        ..InstallOptions::with_boot_specs(Vec::new())
+    }
 }
 
 /// Checks the worker JDK matches the host JDK and installs an unfiltered workspace.
@@ -75,7 +78,7 @@ pub fn ensure_with_cancel(
     install::install_with_cancel(ws, graph, jdk::host(), opts, cancelled)
 }
 
-/// Checks the worker JDK and runs [`install::ensure_for`] with the detected host and JVM helper boot closures.
+/// Restore the selected system, including the JVM helper runtime.
 pub fn ensure_for(
     ws: &Workspace,
     graph: &Graph,
@@ -83,10 +86,15 @@ pub fn ensure_for(
     system: Option<&str>,
 ) -> Result<Installed, InstallError> {
     jdk::check_worker().map_err(InstallError::Systems)?;
-    install::ensure_for(ws, graph, frozen, system, jdk::host(), &worker::boot_specs())
+    let opts = InstallOptions {
+        frozen: frozen || scpk_fs::fs_util::in_ci(),
+        restore: system.map(|s| install::RestoreSystems::Only(s.to_owned())).unwrap_or_default(),
+        ..install_options()
+    };
+    install::install(ws, graph, jdk::host(), opts)
 }
 
-/// Checks the worker JDK and runs [`install::ensure_without_restore`] with the detected host and JVM helper boot closures.
+/// Metadata queries need only the workspace lock.
 pub fn ensure_without_restore(
     ws: &Workspace,
     graph: &Graph,
@@ -94,7 +102,7 @@ pub fn ensure_without_restore(
     system: Option<&str>,
 ) -> Result<Installed, InstallError> {
     jdk::check_worker().map_err(InstallError::Systems)?;
-    install::ensure_without_restore(ws, graph, frozen, system, jdk::host(), &worker::boot_specs())
+    install::ensure_without_restore(ws, graph, frozen, system, jdk::host(), &[])
 }
 
 pub struct Toolchain<'a> {

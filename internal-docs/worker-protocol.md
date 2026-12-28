@@ -240,8 +240,8 @@ Notes:
 
 The worker and test runner are plain jars, not fat jars. Their third-party dependencies
 are listed as Maven coordinates in `worker/deps/<helper>.txt`, one per line. The CLI
-resolves those coordinates in-process via `rustier`, pins them in the lockfile's `boot` section,
-and launches `java -cp <helper jar>:<deps> <main class>`. The helper jars themselves belong to
+embeds [the helper lock](../worker/deps/helpers.lock.json), restores those pinned classpaths
+using the configured repositories and launches `java -cp <helper jar>:<deps> <main class>`. The helper jars themselves belong to
 the scpk binary: release builds embed `scpk`'s own 2 helper jars at build time
 (`SCPK_EMBED_HELPERS_DIR`) and materialize them atomically into
 `<cache>/scpk/helpers/<sha256>.jar` at runtime (zero network, design §5.2.1). During development

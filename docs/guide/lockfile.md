@@ -4,6 +4,14 @@
 
 Scala 3 and Scala 2.13.12+ use the precompiled bridge published with the selected Scala compiler. Earlier Scala 2.13 releases use Zinc's bridge. If your lock still pins Zinc's bridge for Scala 2.13.12+ (including the default compiler for Java-only workspaces), run `scpk install` once and commit the updated lock before using `--frozen`.
 
+## What belongs in the lockfile?
+
+`boot` lists the compiler, bridge, REPL and other tools selected by the workspace. The scpk executable carries a separate lock for its compile worker and test runner, including Zinc. Pin your scpk version in CI to reproduce these tools too.
+
+`scpk install` restores both sets of JARs through your configured repositories and mirrors. A dependency used by the project as well as a helper stays in the project lock. Both pins must agree on the file's size and SHA-256. Helper versions are fixed by scpk, so workspace release-age rules apply only to workspace resolution.
+
+Older locks can still contain `worker@…` and `test-runner@…`. A frozen install ignores those entries and leaves the file unchanged. The next writable install removes them and any artifacts only they used.
+
 ## How resolution and restore are split
 
 `scpk` separates **locking** from **restoring**:

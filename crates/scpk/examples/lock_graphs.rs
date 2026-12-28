@@ -49,7 +49,7 @@ fn measure(dir: &Path, print_only: bool) -> Result<(), Box<dyn std::error::Error
             jobs.push((format!("{}:plugins", v.id), install::plugin_request(&ws, v, &lock.jdk), &vl.compiler_plugins));
         }
     }
-    let (specs, mut boot) = install::boot_requests(&ws, &scpk_jvm::worker::boot_specs())?;
+    let (specs, mut boot) = install::boot_requests(&ws, &[])?;
     for spec in specs {
         boot.insert(spec.name, ResolveRequest::helpers(&spec.roots, spec.transitive)?);
     }

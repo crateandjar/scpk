@@ -66,7 +66,9 @@ pub struct InstallOptions {
     /// Move a lock whose header came from an older default set to the current one (an explicit
     /// `scpk install`, not the install before `compile`, `test` or `run`); never when frozen.
     pub upgrade_systems: bool,
-    /// Additional boot dependency closures (such as JVM helper workers) to lock alongside the
+    /// Already pinned by the executable. Added only to the in-memory restore plan.
+    pub runtime: Option<&'static scpk_model::lockfile::RuntimeLock>,
+    /// Additional boot dependency closures to lock alongside the
     /// workspace's Scala compiler, bridge, REPL, and SemanticDB boot entries.
     pub boot_specs: Vec<BootSpec>,
 }
@@ -83,6 +85,7 @@ impl InstallOptions {
             restore: RestoreSystems::default(),
             reset_systems: false,
             upgrade_systems: false,
+            runtime: None,
             boot_specs,
         }
     }
@@ -1054,8 +1057,17 @@ fn write_and_restore(
 ) -> Result<RestoreOutcome, InstallError> {
     // Restores download only the host system's files (and those of systems asked for).
     msgs.notes.extend(env.host.note.clone());
-    let RestorePlan { lock: projection, keys, outside_note } =
+    let RestorePlan { lock: mut projection, mut keys, outside_note } =
         restore_plan(&lock, &env.host.system, &env.opts.restore, &mut msgs.notes)?;
+    // No helper resolution, graph evidence or persisted entries. Attach before writing so
+    // conflicting pins fail without changing the workspace. The projection carries metadata
+    // for all systems, including the additional keys of --all-systems.
+    if let Some(runtime) = env.opts.runtime
+        && !matches!(env.opts.restore, RestoreSystems::MetadataOnly(_))
+    {
+        projection = projection.with_runtime(runtime).map_err(InstallError::Resolve)?;
+        keys.extend(runtime.artifacts.keys().cloned());
+    }
     let table = &scpk_model::natives::BUILT_IN;
     // Every install, frozen included: a mapped module on the host's classpaths without its
     // native jar (the repository had none when it was locked) is said each time, not only on
@@ -1085,7 +1097,7 @@ fn write_and_restore(
     } else if crate::resolver::replay::supported(env.machine, env.repos, &keys) {
         crate::resolver::replay::restore(
             &keys,
-            |key| lock.artifacts.get(key),
+            |key| projection.artifact(key),
             env.machine,
             env.repos,
             env.cache,
@@ -1098,7 +1110,7 @@ fn write_and_restore(
         .map_err(|e| with_notice(e, env.repos, resolved_any))?
     } else {
         let items = fetch_items_of(
-            |k| lock.artifacts.get(k),
+            |k| projection.artifact(k),
             &keys,
             env.repos,
             env.cache,
