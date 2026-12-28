@@ -10,8 +10,9 @@
 //!   Gradle imports do.
 //! - Dependencies come from the lock's four classpaths. An entry on the compile and runtime
 //!   classpaths is COMPILE (no scope), compile only is PROVIDED, runtime only is RUNTIME, and
-//!   test classpaths only is TEST. Libraries are project libraries named `scpk: <lock key>`;
-//!   workspace dependencies are module dependencies, or, when the upstream variant isn't its
+//!   test classpaths only is TEST. JARs are named `scpk: <lock key>` and stored in the module
+//!   file for standalone projects or as shared project libraries for workspaces.
+//!   Workspace dependencies are module dependencies, or, when the upstream variant isn't its
 //!   module's primary one, a module library on scpk's own output (`.scpk/out/<id>/classes`).
 //! - Each Scala version gets a Scala SDK library (`type="Scala"`, `<language-level>`,
 //!   `<compiler-classpath>` from the lock's boot section); scalac options and compiler plugins
@@ -281,8 +282,9 @@ impl Paths {
         }
     }
 
-    fn jar_url(&self, path: &Path) -> String {
-        format!("jar://{}!/", self.project(path))
+    fn jar_url(&self, path: &Path, inline: bool) -> String {
+        let path = if inline { self.module(path) } else { self.project(path) };
+        format!("jar://{path}!/")
     }
 }
 
@@ -290,16 +292,16 @@ fn xml_file(body: &str) -> String {
     format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{MARKER}\n{body}")
 }
 
-fn library_xml(name: &str, jar: &str, sources: Option<&str>) -> String {
+fn library_xml(name: &str, jar: &str, sources: Option<&str>, indent: &str) -> String {
     let sources = match sources {
-        Some(s) => format!("    <SOURCES>\n      <root url=\"{}\" />\n    </SOURCES>\n", esc(s)),
-        None => "    <SOURCES />\n".to_string(),
+        Some(s) => format!("<SOURCES>\n{indent}    <root url=\"{}\" />\n{indent}  </SOURCES>", esc(s)),
+        None => "<SOURCES />".to_string(),
     };
-    xml_file(&format!(
-        "<component name=\"libraryTable\">\n  <library name=\"{}\">\n    <CLASSES>\n      <root url=\"{}\" />\n    </CLASSES>\n    <JAVADOC />\n{sources}  </library>\n</component>\n",
+    format!(
+        "{indent}<library name=\"{}\">\n{indent}  <CLASSES>\n{indent}    <root url=\"{}\" />\n{indent}  </CLASSES>\n{indent}  <JAVADOC />\n{indent}  {sources}\n{indent}</library>\n",
         esc(name),
         esc(jar)
-    ))
+    )
 }
 
 /// `bridge`: the compiler bridge jar URL, for Scala 3 (which ships its own bridge; the sbt and
@@ -374,6 +376,7 @@ struct ModuleXml<'a> {
     sdk: Option<String>,
     language_level: Option<String>,
     libraries: Vec<(String, Option<&'static str>)>,
+    inline_libraries: &'a BTreeMap<String, String>,
     modules: Vec<(String, Option<&'static str>)>,
     /// Upstream variants that aren't IntelliJ modules: (variant id, classes dir, scope).
     /// Its roots are the classes directory (which receives synced resources on compile) and the
@@ -445,11 +448,15 @@ fn module_xml(paths: &Paths, m: &ModuleXml) -> String {
         entries.push_str(&format!("    <orderEntry type=\"library\" name=\"{}\" level=\"project\" />\n", esc(sdk)));
     }
     for (name, s) in &m.libraries {
-        entries.push_str(&format!(
-            "    <orderEntry type=\"library\"{} name=\"{}\" level=\"project\" />\n",
-            scope_attr(*s),
-            esc(name)
-        ));
+        let scope = scope_attr(*s);
+        if let Some(xml) = m.inline_libraries.get(name) {
+            entries.push_str(&format!("    <orderEntry type=\"module-library\"{scope}>\n{xml}    </orderEntry>\n"));
+        } else {
+            entries.push_str(&format!(
+                "    <orderEntry type=\"library\"{scope} name=\"{}\" level=\"project\" />\n",
+                esc(name)
+            ));
+        }
     }
     // Module dependencies after libraries, as GenIdea does; they are not exported because each
     // module already lists its whole (jointly resolved) classpath.
@@ -489,6 +496,34 @@ pub fn generate(tc: &Toolchain, opts: &Options) -> Result<Summary, IdeError> {
         ws.modules.iter().map(|m| (m.name.as_str(), m.primary_variant())).collect();
     let is_primary = |id: &str| primaries.values().any(|v| v.id == id);
 
+    // Keep other IntelliJ modules and any project libraries they might use. In a standalone
+    // project we can put each JAR and its dependency in the same .iml update, so IDEA doesn't
+    // also have to discover new files under .idea/libraries during a live refresh.
+    let previous: BTreeSet<String> =
+        fs::read_to_string(root.join(MANIFEST)).map(|t| t.lines().map(str::to_string).collect()).unwrap_or_default();
+    let can_write = |rel: &str| {
+        opts.force
+            || previous.contains(rel)
+            || match fs::read(root.join(rel)) {
+                Ok(bytes) => has_marker(&String::from_utf8_lossy(&bytes)),
+                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            }
+    };
+    let iml = |name: &str| format!(".idea/modules/{name}.iml");
+    let mut module_paths: BTreeSet<String> =
+        ws.modules.iter().map(|m| format!("$PROJECT_DIR$/{}", iml(&m.name))).collect();
+    if let Ok(existing) = fs::read_to_string(root.join(".idea/modules.xml")) {
+        for fp in module_filepaths(&existing) {
+            if !fp.strip_prefix("$PROJECT_DIR$/").is_some_and(|p| previous.contains(p)) {
+                module_paths.insert(fp);
+            }
+        }
+    }
+    let inline = ws.workspace_file.is_none()
+        && module_paths.len() == 1
+        && can_write(".idea/modules.xml")
+        && ws.modules.first().is_some_and(|m| can_write(&iml(&m.name)));
+
     // Every artifact any primary variant uses, for sources jars and library files.
     let mut keys: BTreeSet<String> = BTreeSet::new();
     for v in primaries.values() {
@@ -509,13 +544,20 @@ pub fn generate(tc: &Toolchain, opts: &Options) -> Result<Summary, IdeError> {
     // path (relative to the root) → content
     let mut files: BTreeMap<String, String> = BTreeMap::new();
     let mut library_files = LibraryFiles::default();
+    let mut inline_libraries = BTreeMap::new();
+    let indent = if inline { "      " } else { "  " };
     for key in &keys {
         let name = library_name(key);
-        let src = sources_module(key).and_then(|m| sources.get(&m)).map(|p| paths.jar_url(p));
-        files.insert(
-            format!(".idea/libraries/{}.xml", library_files.file_for(&name)),
-            library_xml(&name, &paths.jar_url(&tc.file(key)?), src.as_deref()),
-        );
+        let src = sources_module(key).and_then(|m| sources.get(&m)).map(|p| paths.jar_url(p, inline));
+        let xml = library_xml(&name, &paths.jar_url(&tc.file(key)?, inline), src.as_deref(), indent);
+        if inline {
+            inline_libraries.insert(name, xml);
+        } else {
+            files.insert(
+                format!(".idea/libraries/{}.xml", library_files.file_for(&name)),
+                xml_file(&format!("<component name=\"libraryTable\">\n{xml}</component>\n")),
+            );
+        }
     }
     summary.libraries = keys.len();
     let scalas: BTreeSet<String> =
@@ -658,13 +700,14 @@ pub fn generate(tc: &Toolchain, opts: &Options) -> Result<Summary, IdeError> {
                 sdk: v.scala.as_ref().map(|s| scala_sdk_name(&s.full)),
                 language_level,
                 libraries,
+                inline_libraries: &inline_libraries,
                 modules,
                 module_libraries,
                 excludes,
                 taken,
             },
         );
-        files.insert(format!(".idea/modules/{}.iml", m.name), xml);
+        files.insert(iml(&m.name), xml);
         summary.modules.insert(m.name.clone(), v.id.clone());
     }
 
@@ -696,20 +739,6 @@ pub fn generate(tc: &Toolchain, opts: &Options) -> Result<Summary, IdeError> {
     }
 
     // modules.xml: ours, plus entries for modules scpk didn't generate.
-    let previous: BTreeSet<String> =
-        fs::read_to_string(root.join(MANIFEST)).map(|t| t.lines().map(str::to_string).collect()).unwrap_or_default();
-    let ours: BTreeSet<String> =
-        files.keys().filter(|p| p.ends_with(".iml")).map(|p| format!("$PROJECT_DIR$/{p}")).collect();
-    let was_ours = |fp: &str| fp.strip_prefix("$PROJECT_DIR$/").is_some_and(|p| previous.contains(p));
-    let mut module_paths: Vec<String> = ours.iter().cloned().collect();
-    if let Ok(existing) = fs::read_to_string(root.join(".idea/modules.xml")) {
-        for fp in module_filepaths(&existing) {
-            if !ours.contains(&fp) && !was_ours(&fp) && !module_paths.contains(&fp) {
-                module_paths.push(fp);
-            }
-        }
-    }
-    module_paths.sort();
     let entries: String = module_paths
         .iter()
         .map(|fp| format!("      <module fileurl=\"file://{0}\" filepath=\"{0}\" />\n", esc(fp)))
@@ -749,11 +778,7 @@ pub fn generate(tc: &Toolchain, opts: &Options) -> Result<Summary, IdeError> {
     // time (IntelliJ drops the comment when it re-saves a file). Anything else is skipped.
     for (rel, content) in &files {
         let path = root.join(rel);
-        if !opts.force
-            && let Ok(existing) = fs::read(&path)
-            && !has_marker(&String::from_utf8_lossy(&existing))
-            && !previous.contains(rel)
-        {
+        if !can_write(rel) {
             summary.skipped.push(rel.clone());
             continue;
         }
@@ -846,12 +871,13 @@ mod tests {
         assert_eq!(paths.module(&root.join("m/src")), "$MODULE_DIR$/../../m/src");
         assert_eq!(paths.module(&root), "$MODULE_DIR$/../..");
         assert_eq!(paths.project(&home.join(".cache/x.jar")), "$USER_HOME$/.cache/x.jar");
-        assert_eq!(paths.jar_url(&opt), format!("jar://{}!/", slash_path(&opt)));
+        assert_eq!(paths.jar_url(&opt, false), format!("jar://{}!/", slash_path(&opt)));
         assert_eq!(esc("a<\"&'>\t\n\r"), "a&lt;&quot;&amp;&apos;&gt;&#9;&#10;&#13;");
         // Relative paths (`COURSIER_CACHE=./cache`) resolve against the current directory.
         let cwd = std::env::current_dir().unwrap();
         let here = Paths { root: cwd.clone(), home: None };
-        assert_eq!(here.jar_url(Path::new("./cache/x.jar")), "jar://$PROJECT_DIR$/cache/x.jar!/");
+        assert_eq!(here.jar_url(Path::new("./cache/x.jar"), false), "jar://$PROJECT_DIR$/cache/x.jar!/");
+        assert_eq!(here.jar_url(Path::new("./cache/x.jar"), true), "jar://$MODULE_DIR$/../../cache/x.jar!/");
         assert_eq!(here.module(Path::new("cache/x")), "$MODULE_DIR$/../../cache/x");
         let elsewhere = Paths { root: PathBuf::from("/ws-not-here"), home: None };
         assert_eq!(elsewhere.project(Path::new("cache/x.jar")), slash_path(&cwd.join("cache/x.jar")));

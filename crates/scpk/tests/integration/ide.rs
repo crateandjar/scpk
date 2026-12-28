@@ -563,6 +563,101 @@ fn idea_project_files_for_the_app_fixture() {
 }
 
 #[test]
+fn idea_single_module_keeps_jar_changes_in_the_iml() {
+    if !java_available() {
+        return;
+    }
+    let ws = tempfile::tempdir().unwrap();
+    let dir = ws.path();
+    let yaml = "name: example
+scala: 3.9.0
+providedDependencies:
+  org.slf4j:slf4j-api: 2.0.17
+runtimeDependencies:
+  com.google.code.findbugs:jsr305: 3.0.2
+testDependencies:
+  org.scalameta::munit: 1.2.1
+";
+    let config = dir.join("scpk.yaml");
+    fs::write(&config, yaml).unwrap();
+    run_json(dir, &["ide", "idea"]);
+    let iml = ".idea/modules/example.iml";
+    let before = read(dir, iml);
+    assert!(before.contains("<orderEntry type=\"library\" name=\"scpk: scala-sdk-3.9.0\" level=\"project\" />"));
+    assert!(dir.join(".idea/libraries/scpk__scala_sdk_3_9_0.xml").is_file());
+    assert_eq!(fs::read_dir(dir.join(".idea/libraries")).unwrap().count(), 1);
+    for (scope, name) in [
+        ("TEST", "org.scalameta:munit_3:1.2.1"),
+        ("PROVIDED", "org.slf4j:slf4j-api:2.0.17"),
+        ("RUNTIME", "com.google.code.findbugs:jsr305:3.0.2"),
+    ] {
+        assert!(
+            before.contains(&format!(
+                "<orderEntry type=\"module-library\" scope=\"{scope}\">\n      <library name=\"scpk: {name}\">"
+            )),
+            "{before}"
+        );
+    }
+    assert!(before.contains("munit_3-1.2.1-sources.jar!/\" />"));
+    let with_cats = format!("{yaml}dependencies:\n  org.typelevel::cats-core: 2.13.0\n");
+    fs::write(&config, with_cats).unwrap();
+    run_json(dir, &["install"]);
+    let after = read(dir, iml);
+    assert!(after.contains(
+        "<orderEntry type=\"module-library\">\n      <library name=\"scpk: org.typelevel:cats-core_3:2.13.0\">"
+    ));
+    assert!(after.contains("cats-core_3-2.13.0.jar!/\" />"));
+    assert!(after.find("cats-core_3").unwrap() < after.find("cats-kernel_3").unwrap());
+    assert_eq!(fs::read_dir(dir.join(".idea/libraries")).unwrap().count(), 1);
+
+    fs::write(&config, yaml).unwrap();
+    run_json(dir, &["install"]);
+    assert_eq!(read(dir, iml), before);
+}
+
+#[test]
+fn idea_single_module_migrates_only_when_scpk_owns_the_only_iml() {
+    if !java_available() {
+        return;
+    }
+    let ws = locked_copy_fixture("java-deps");
+    let dir = ws.path();
+    let iml = ".idea/modules/javadeps.iml";
+    let slf4j = ".idea/libraries/scpk__org_slf4j_slf4j_api_2_0_17.xml";
+    let cache = isolated_cache_without_sources();
+    let generate = || run_json_with(scpk_with_cache(dir, cache.path()), &["ide", "idea", "--no-sources"]);
+
+    // A hand-written module can depend on the generated project library.
+    fs::create_dir_all(dir.join(".idea/modules")).unwrap();
+    let user_iml = "<module type=\"JAVA_MODULE\" version=\"4\" />";
+    fs::write(dir.join(iml), user_iml).unwrap();
+    assert_eq!(generate()["skipped"], serde_json::json!([iml]));
+    assert_eq!(read(dir, iml), user_iml);
+    assert!(dir.join(slf4j).is_file());
+
+    // Keep project libraries if a second module was added through IntelliJ.
+    fs::remove_file(dir.join(iml)).unwrap();
+    let modules = dir.join(".idea/modules.xml");
+    let original = fs::read_to_string(&modules).unwrap();
+    let extra = "<module filepath=\"$PROJECT_DIR$/tools.iml\" />";
+    fs::write(&modules, original.replace("<modules>", &format!("<modules>{extra}"))).unwrap();
+    generate();
+    assert!(read(dir, iml).contains("name=\"scpk: org.slf4j:slf4j-api:2.0.17\" level=\"project\""));
+    assert!(dir.join(slf4j).is_file());
+
+    // On migration, only stale scpk-generated library files are removed.
+    let custom = dir.join(".idea/libraries/scpk__custom.xml");
+    fs::write(&custom, "custom").unwrap();
+    fs::write(&modules, original).unwrap();
+    let summary = generate();
+    assert!(summary["removed"].as_array().unwrap().iter().any(|p| p == slf4j));
+    assert!(!dir.join(slf4j).exists());
+    assert_eq!(fs::read_to_string(custom).unwrap(), "custom");
+    assert!(read(dir, iml).contains("slf4j-api-2.0.17.jar!/"));
+    assert_eq!(generate()["written"], serde_json::json!([]));
+}
+
+#[test]
 fn idea_primary_variant_and_scopes() {
     if !java_available() {
         return;
