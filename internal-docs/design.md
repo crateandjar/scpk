@@ -1094,7 +1094,7 @@ We copy pnpm 12's semantics almost verbatim, so the docs can say "same as pnpm".
 **Built-in tasks** are implemented natively rather than as shell commands, and need no `run:`. A custom task that wants a built-in with arguments writes `run: builtin:<name> <args>`:
 - `compile`, `test`, `run`, `console`
 - `fmt`, `fmt:check`, `lint` (scalafix)
-- `package` (thin JAR, optional sources, runnable app distribution, planned assembly), `link` (Scala.js / Native)
+- `package` (thin JAR, optional sources, runnable app distribution, single-JAR assembly with explicit merge rules), `link` (Scala.js / Native)
 - `mima`, `doc`, `publish`
 
 **Custom tasks** are either:
@@ -1207,7 +1207,7 @@ Agents are a primary user, so the MCP server is a first-class front-end next to 
 
 Ordered by how much we expect people to need each kind:
 
-1. **Shell tasks and script modules** cover most "plugin" needs: codegen, buildinfo, docker, assembly.
+1. **Shell tasks and script modules** cover most "plugin" needs: codegen, buildinfo, docker, shading.
 2. **Reporter plugins**: executables that read the NDJSON event stream from stdin. They are trivial to write in any language.
 3. **Provider plugins**, launched over a JSON-RPC protocol. These are executables or coursier-launched JVM apps that the tool can *ask* for things:
    - source and resource generators (`generate(module) -> files`)

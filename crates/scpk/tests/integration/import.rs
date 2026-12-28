@@ -452,6 +452,7 @@ fn plugin_mappings_and_unsupported_warnings() {
         "sbt-buildinfo",
         "package=com.acme",
         "sbt-assembly",
+        "scpk package <module> --assembly",
         "sbt-native-packager",
         "scpk package <module> --app --output-dir dist",
         "scalajs-bundler",

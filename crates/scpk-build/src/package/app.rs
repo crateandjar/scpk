@@ -7,11 +7,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use scpk_fs::{fs_util, journal::Writer};
-use scpk_model::lockfile::{ClasspathEntry, ClasspathKind};
-use scpk_model::out_layout::VariantOut;
 use serde::{Deserialize, Serialize};
 
-use super::{Artifact, Event, Job, Kind, Reporter, Toolchain, classes, jar_fingerprint, jar_stem, manifest, write_jar};
+use super::{
+    Artifact, Event, Job, Kind, Reporter, RuntimeEntry, Toolchain, classes, jar_fingerprint, jar_stem, manifest,
+    runtime_entries, write_jar,
+};
 
 const INDEX: &str = ".scpk-app.json";
 const JAR: &str = "app.jar";
@@ -123,43 +124,34 @@ pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::R
     let mut staging = Staging { current: &current, root, dir, inputs: BTreeMap::new() };
     let mut files = BTreeMap::new();
     let mut classpath = Vec::new();
-    let locked = tc.lock.variant(&v.id).ok_or_else(|| io::Error::other("missing application in lockfile"))?;
-    for (i, entry) in ClasspathKind::Runtime.entries(locked).into_iter().enumerate() {
+    for (i, entry) in runtime_entries(tc, &v.id)?.into_iter().enumerate() {
         let (relative, digest) = match entry {
-            ClasspathEntry::Module { module, test: false } => {
-                let upstream =
-                    tc.ws.variant(module).ok_or_else(|| io::Error::other(format!("unknown module {module}")))?;
-                let stem = jar_stem(upstream).map_err(|e| io::Error::other(e.message))?;
+            RuntimeEntry::Module { variant, classes } => {
+                let stem = jar_stem(variant).map_err(|e| io::Error::other(e.message))?;
                 let name = library_name(i, &format!("{stem}.jar"));
-                let out = VariantOut::new(&tc.ws.root, module);
                 let relative = Path::new("lib").join(&name);
-                let digest = staging.jar(&relative, &manifest(None, &[]), &out.classes())?;
+                let digest = staging.jar(&relative, &manifest(None, &[]), &classes)?;
                 (fs_util::slash_path(&relative), digest)
             }
-            ClasspathEntry::Module { test: true, .. } => {
-                return Err(io::Error::other("unexpected test classes on application runtime classpath"));
-            }
-            ClasspathEntry::Artifact(key) => {
-                let source = tc.file(key).map_err(io::Error::other)?;
+            RuntimeEntry::Jar { key, source, digest } => {
                 let file = source
                     .file_name()
                     .and_then(|n| n.to_str())
                     .ok_or_else(|| io::Error::other(format!("invalid artifact path for {key}")))?;
                 let name = library_name(i, file);
                 let relative = format!("lib/{name}");
-                let pin = tc.lock.artifact(key).ok_or_else(|| io::Error::other(format!("missing pin for {key}")))?;
                 if current.reusable(&root.join("lib").join(&name)).and_then(|old| old.files.get(&relative))
-                    != Some(&pin.sha256)
+                    != Some(digest)
                 {
                     let dest = lib.join(&name);
                     fs::copy(&source, &dest).map_err(|e| io::Error::other(format!("copying {key}: {e}")))?;
-                    if fs_util::sha256_file(&dest)? != pin.sha256 {
+                    if fs_util::sha256_file(&dest)? != *digest {
                         return Err(io::Error::other(format!(
                             "{key} differs from the lockfile. Run scpk install --verify"
                         )));
                     }
                 }
-                (relative, pin.sha256.clone())
+                (relative, digest.clone())
             }
         };
         files.insert(relative.clone(), digest);

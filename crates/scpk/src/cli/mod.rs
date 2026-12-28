@@ -146,21 +146,43 @@ fn run(cli: Cli) -> Result<(), Failure> {
             selectors.extend(targets);
             build::execute(&start, &selectors, cli.json, Operation::Compile { tests, frozen }, use_daemon)
         }
-        Command::Package { mut targets, app, system, sources, main, output, output_dir, frozen } => {
+        Command::Package {
+            mut targets,
+            app,
+            assembly,
+            merge,
+            exclude,
+            system,
+            sources,
+            main,
+            output,
+            output_dir,
+            frozen,
+        } => {
             let mut selectors = cli.filter;
-            let app = if app {
+            if app && assembly {
+                return Err(Failure::usage("--app and --assembly are mutually exclusive".into()));
+            }
+            if !assembly && (!merge.is_empty() || !exclude.is_empty()) {
+                return Err(Failure::usage("--merge and --exclude require --assembly".into()));
+            }
+            let runtime = if app || assembly {
                 if targets.len() > 1 {
-                    return Err(Failure::usage("--app takes a single application".into()));
+                    return Err(Failure::usage("--app and --assembly each take a single target".into()));
                 }
-                Some(scpk_api::build::AppOptions { target: targets.pop(), system })
+                Some(scpk_api::build::RuntimeOptions {
+                    target: targets.pop(),
+                    system,
+                    assembly: assembly.then_some(scpk_api::build::AssemblyOptions { merge, exclude }),
+                })
             } else {
                 if system.is_some() {
-                    return Err(Failure::usage("--system requires --app".into()));
+                    return Err(Failure::usage("--system requires --app or --assembly".into()));
                 }
                 selectors.extend(targets);
                 None
             };
-            let options = scpk_api::build::PackageOptions { sources, main, output, output_dir, app };
+            let options = scpk_api::build::PackageOptions { sources, main, output, output_dir, runtime };
             build::execute(&start, &selectors, cli.json, Operation::Package { options, frozen }, use_daemon)
         }
         Command::Test(args) => {

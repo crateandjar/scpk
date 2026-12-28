@@ -55,7 +55,8 @@ pub fn clean_target(out: &VariantOut, test: bool, cancelled: Option<&AtomicBool>
 
 fn target_outputs(out: &VariantOut, test: bool) -> impl Iterator<Item = PathBuf> {
     // Only scpk-owned paths are cleaned. Explicit output overrides may be anywhere.
-    let package = (!test).then(|| [out.jar_fingerprint(), out.sources_jar_fingerprint(), out.package_dir()]);
+    let package = (!test)
+        .then(|| [out.jar_fingerprint(), out.sources_jar_fingerprint(), out.assembly_fingerprint(), out.package_dir()]);
     compiled_files(out, test)
         .chain([out.classes_for(test)])
         .chain(test.then(|| out.test_reports()))
@@ -103,6 +104,7 @@ mod tests {
         fs::create_dir_all(out.package_dir()).unwrap();
         fs::write(out.package_dir().join("app.jar"), "jar").unwrap();
         fs::write(out.jar_fingerprint(), "fp").unwrap();
+        fs::write(out.assembly_fingerprint(), "fp").unwrap();
         fs::write(out.sources_jar_fingerprint(), "fp").unwrap();
         fs::create_dir_all(out.test_classes()).unwrap();
         fs::write(out.test_classes().join("T.class"), b"t").unwrap();
@@ -129,6 +131,7 @@ mod tests {
         assert!(!out.fingerprint().exists());
         assert!(!out.package_dir().exists());
         assert!(!out.jar_fingerprint().exists());
+        assert!(!out.assembly_fingerprint().exists());
         assert!(!out.sources_jar_fingerprint().exists());
     }
 

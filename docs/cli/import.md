@@ -44,7 +44,7 @@ scpk import sbt --from-export sbt-export.json --dry-run
 | `sbt-scalafmt`, `sbt-scalafix` | Warned; run standalone `scalafmt` / `scalafix` via `mise` |
 | `sbt-buildinfo`, `sbt-protoc`, `smithy4s`, `sbt-twirl` | Warned with detected hints (migrate to declarative `generators:`) |
 | `sbt-native-packager` | Use [`scpk package <module> --app --output-dir dist`](/cli/package#runnable-applications) and copy `dist/` into your image. Configure Docker and native installers separately. |
-| `sbt-assembly` | Warned with recipe using `scpk classpath --kind runtime` / `mise` |
+| `sbt-assembly` | Use [`scpk package <module> --assembly`](/cli/package#fat-jars). Translate main class and merge settings with `--main`, `--merge` and `--exclude`. Shading needs a separate step. |
 | `ScalaJSPlugin`, `ScalaNativePlugin`, `scalajs-bundler` | Skips non-JVM targets with warning (`platforms: [js, native]` planned in Phase 2, `#46`) |
 | `sbt-ci-release`, `sbt-pgp`, `sbt-sonatype`, `sbt-dynver`, `sbt-mima` | Preserves `publish:` & `versionScheme:`; warns (`scpk publish` / `change` planned in Phase 4, `#54`) |
 | `sbt-updates`, `sbt-dependency-check` | Warned (planned `scpk outdated`/`update` and `scpk audit`) |

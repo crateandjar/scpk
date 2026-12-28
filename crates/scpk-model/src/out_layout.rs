@@ -137,6 +137,10 @@ impl VariantOut {
         self.dir.join("package.fingerprint")
     }
 
+    pub fn assembly_fingerprint(&self) -> PathBuf {
+        self.dir.join("package-assembly.fingerprint")
+    }
+
     pub fn sources_jar_fingerprint(&self) -> PathBuf {
         self.dir.join("package-sources.fingerprint")
     }
