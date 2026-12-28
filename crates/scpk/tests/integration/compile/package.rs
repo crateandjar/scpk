@@ -731,6 +731,59 @@ fn assembly_validates_flags_and_target_before_install() {
 }
 
 #[test]
+fn assembly_reuses_verified_output_but_checks_locked_bytes_before_rebuilding() {
+    if !prerequisites() {
+        return;
+    }
+    let (ws, server) = assembly_workspace(&[("data.txt", "dependency")]);
+    let root = ws.path();
+    let args = ["--assembly", "-o", "out.jar"];
+    let first = package(root, &args, 0);
+
+    // Only change this fixture server's cached artifact. Keeping its size
+    // unchanged avoids a restore that would mask an assembly-time read.
+    let url = server.url(crate::support::HELLO_JAR_PATH);
+    let cached = scpk_fs::cache::cache_path(&crate::test_cache::coursier_cache(), &url, None).unwrap();
+    let bytes = fs::read(&cached).unwrap();
+    fs::write(&cached, vec![0; bytes.len()]).unwrap();
+    let hit = package(root, &args, 0);
+    let miss = package(root, &["--assembly", "-o", "out.jar", "--main", "Changed"], 1);
+    fs::write(&cached, bytes).unwrap();
+
+    assert!(statuses(&hit).contains(&("sample@jvm#package".into(), "upToDate".into())));
+    assert_eq!(hit["artifacts"], first["artifacts"]);
+    let error = miss["error"]["message"].as_str().unwrap();
+    assert!(error.contains("com.example:hello") && error.contains("differs from the lockfile"), "{error}");
+    assert_eq!(scpk_fs::fs_util::sha256_file(&root.join("out.jar")).unwrap(), first["artifacts"][0]["sha256"]);
+}
+
+#[test]
+fn assembly_keeps_versioned_entries_when_identical_base_copies_collapse() {
+    if !prerequisites() {
+        return;
+    }
+    let (ws, _server) = assembly_workspace(&[
+        ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n"),
+        ("data.txt", "base"),
+        ("META-INF/versions/17/data.txt", "override"),
+    ]);
+    let root = ws.path();
+    let resources = root.join("src/main/resources");
+    fs::create_dir_all(&resources).unwrap();
+    fs::write(resources.join("data.txt"), "base").unwrap();
+    package(root, &["--assembly", "-o", "out.jar"], 0);
+    let files = entries(&root.join("out.jar"));
+    assert_eq!(files["data.txt"], b"base");
+    assert_eq!(files["META-INF/versions/17/data.txt"], b"override");
+    assert_eq!(files["META-INF/MANIFEST.MF"], b"Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n");
+
+    // An explicitly selected, different base still cannot be shadowed.
+    fs::write(resources.join("data.txt"), "different").unwrap();
+    let rejected = package(root, &["--assembly", "--merge", "data.txt=first"], 1);
+    assert!(rejected["error"]["message"].as_str().unwrap().contains("conflicts with"));
+}
+
+#[test]
 fn assembly_prevents_accidental_multi_release_overrides() {
     if !prerequisites() {
         return;

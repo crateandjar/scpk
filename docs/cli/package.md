@@ -108,11 +108,15 @@ Quote paths and globs so the shell passes them through. Patterns match the full 
 
 scpk protects conventional license and notice files at the JAR root, directly under `META-INF/` and in `META-INF/licenses/` even when a rule matches them. The first copy keeps its path and distinct additional copies go under `META-INF/scpk-notices/<classpath-index>/`. The assembly gets a fresh manifest. Obsolete signature files, JAR indexes and module descriptors are discarded. This produces a classpath JAR without relocating or shading classes.
 
-Versioned entries from multi-release dependencies retain their paths and enable `Multi-Release: true` in the output. scpk rejects inactive or invalid versioned entries and overrides that would shadow a base entry from a different source. Review these conflicts before excluding a specific override. Unsafe archive paths and symlinks are rejected even when excluded.
+Versioned entries from multi-release dependencies retain their paths and enable `Multi-Release: true` in the output. When identical copies collapse, scpk remembers all their sources. If a base entry exists, at least one source must supply both the base and the override. This lets a dependency keep its versioned entry even when an earlier JAR supplied an identical base. An explicit `first` or `last` rule selects only that copy's source.
+
+scpk rejects inactive or invalid versioned entries. Review conflicts before excluding a specific override. Unsafe archive paths and symlinks are rejected even when excluded.
 
 ## Incremental builds and CI
 
-Packaging follows [compile](/cli/compile) selection and lockfile rules. A stale lock fails under `--frozen` or `CI=true`. scpk writes entries in a stable order with fixed timestamps and replaces each JAR atomically. It checks the contents of the inputs and the existing JAR before skipping a write.
+Packaging follows [compile](/cli/compile) selection and lockfile rules. A stale lock fails under `--frozen` or `CI=true`. scpk writes entries in a stable order with fixed timestamps and replaces each JAR atomically.
+
+For `--assembly`, scpk checks workspace contents, packaging options, the ordered runtime classpath and the hashes in the lockfile. If these match, it verifies the existing output JAR before reusing it without rehashing every dependency. On a rebuild, scpk verifies each dependency JAR against its locked hash before reading its entries. Use `scpk install --verify` to check the dependency cache independently.
 
 With `--json`, the build summary includes an `artifacts` array. Each record contains `variant`, `kind` (`jar`, `sources`, `app` or `assembly`), `path`, `size` in bytes and `sha256`. For `app`, these fields describe `app.jar`. The additional `distribution` object reports `directory`, `mainClass`, `system`, `launchers` and the ordered `classpath` relative to that directory. Check `ok` before using the artifacts.
 
