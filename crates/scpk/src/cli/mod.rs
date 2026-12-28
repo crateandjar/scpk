@@ -146,6 +146,12 @@ fn run(cli: Cli) -> Result<(), Failure> {
             selectors.extend(targets);
             build::execute(&start, &selectors, cli.json, Operation::Compile { tests, frozen }, use_daemon)
         }
+        Command::Package { targets, sources, main, output, output_dir, frozen } => {
+            let mut selectors = cli.filter;
+            selectors.extend(targets);
+            let options = scpk_api::build::PackageOptions { sources, main, output, output_dir };
+            build::execute(&start, &selectors, cli.json, Operation::Package { options, frozen }, use_daemon)
+        }
         Command::Test(args) => {
             let mut selectors = cli.filter;
             selectors.extend(args.targets);

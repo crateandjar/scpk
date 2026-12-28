@@ -136,6 +136,8 @@ pub enum Event {
     TestCase(TestCase),
     #[serde(rename = "log")]
     Log { task: String, level: String, message: String },
+    #[serde(rename = "artifact")]
+    Artifact(crate::package::Artifact),
     #[serde(rename = "run.end")]
     RunEnd {
         ok: bool,
@@ -239,6 +241,7 @@ struct State {
     dropped: std::collections::HashMap<String, usize>,
     diagnostics: Vec<Diagnostic>,
     tests: Vec<TestCase>,
+    artifacts: Vec<crate::package::Artifact>,
     tasks: Vec<(String, TaskStatus, u64, Option<String>)>,
     compiled_sources: std::collections::HashMap<String, u64>,
 }
@@ -356,6 +359,12 @@ impl Reporter {
             // The framework's own log output already shows failures as they happen; text mode
             // recaps them compactly at the end.
             Event::TestCase(t) => state.tests.push(t.clone()),
+            Event::Artifact(artifact) => {
+                if self.prints_text() {
+                    eprintln!("  {}", artifact.path.display());
+                }
+                state.artifacts.push(artifact.clone());
+            }
             // Output of parallel tasks is buffered per task and printed together when the task
             // ends, so it doesn't interleave.
             Event::Log { task, level, message } if task == "workspace" && level == "warn" => {
@@ -592,6 +601,9 @@ fn summary_doc(
         "tasks": tasks, "diagnostics": diagnostics,
         "errors": errors, "warnings": warnings,
     });
+    if command == "package" {
+        doc["artifacts"] = serde_json::json!(state.artifacts);
+    }
     if tests.total() > 0 || command == "test" || command == "ci" {
         // Failures only (without stack traces); passing cases are in the event log.
         let failures: Vec<TestCase> = state

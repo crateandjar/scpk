@@ -129,6 +129,18 @@ impl VariantOut {
         self.dir.join(Self::TEST_CLASSES_CACHE_FILE)
     }
 
+    pub fn package_dir(&self) -> PathBuf {
+        self.dir.join("package")
+    }
+
+    pub fn jar_fingerprint(&self) -> PathBuf {
+        self.dir.join("package.fingerprint")
+    }
+
+    pub fn sources_jar_fingerprint(&self) -> PathBuf {
+        self.dir.join("package-sources.fingerprint")
+    }
+
     pub fn test_reports(&self) -> PathBuf {
         self.dir.join(Self::TEST_REPORTS_DIR)
     }

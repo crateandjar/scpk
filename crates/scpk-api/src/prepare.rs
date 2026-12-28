@@ -17,6 +17,7 @@ use crate::{InstallError, InstallReport, check_project_jdk};
 #[derive(Clone, Copy, Debug)]
 pub enum BuildRequest {
     Compile { tests: bool, frozen: bool },
+    Package { frozen: bool },
     Test { preview: bool, frozen: bool },
     Ci,
 }
@@ -25,6 +26,7 @@ impl BuildRequest {
     pub fn command(self) -> &'static str {
         match self {
             Self::Compile { .. } => "compile",
+            Self::Package { .. } => "package",
             Self::Test { .. } => "test",
             Self::Ci => "ci",
         }
@@ -91,6 +93,10 @@ impl BuildPlan {
         Ok(Self { request, workspace, graph, selected })
     }
 
+    pub(crate) fn workspace(&self) -> &Workspace {
+        &self.workspace
+    }
+
     pub fn root(&self) -> &Path {
         &self.workspace.root
     }
@@ -103,7 +109,9 @@ impl BuildPlan {
         let request = self.request;
         let ws = &self.workspace;
         let frozen = match request {
-            BuildRequest::Compile { frozen, .. } | BuildRequest::Test { frozen, .. } => frozen,
+            BuildRequest::Compile { frozen, .. }
+            | BuildRequest::Package { frozen }
+            | BuildRequest::Test { frozen, .. } => frozen,
             BuildRequest::Ci => true,
         };
         let test_dep_notice = request.test_dep_notice(ws);

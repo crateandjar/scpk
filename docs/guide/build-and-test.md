@@ -29,6 +29,10 @@ Changed variants compile via Zinc `2.1.0` inside `compile-worker` (running on th
 
 For Scala 3, scpk sets `-sourceroot` to the workspace root so source paths stay consistent across directories and worker modes. To choose a different root, set `scalacOptions: [-sourceroot, src]`. Relative paths for this option resolve from the workspace root. The same setting controls the paths recorded in SemanticDB when enabled.
 
+### Packaging JVM artifacts
+
+Run [`scpk package`](/cli/package) to compile and package each selected JVM variant. For example, `scpk package core --sources --output-dir dist` writes the binary and source JARs for every Scala version of `core` into `dist/`.
+
 ### Code & resource generators (`generators:`)
 
 Declare [generators](/configuration/module#generators-generatordef) in `scpk.yaml` to produce sources or resources before compilation. Use `run` for an external command or `tool` for a Maven tool. scpk locks tool dependencies under `boot` and can reuse a Leyden AOT cache on JDK 25 and later.

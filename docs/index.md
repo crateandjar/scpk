@@ -73,6 +73,7 @@ testDependencies:
 |---|---|---|
 | Single & multi-module configs, catalogs, BOMs, presets, variants | Implemented | [Workspaces](/guide/workspaces), [Dependencies](/guide/dependencies) |
 | Universal 5-system `scpk-lock.yaml`, Rust HTTP/2 restore & `scpk add`/`update`/`outdated`/`dedupe` | Implemented | [Lockfile & Installs](/guide/lockfile), [Dependencies](/guide/dependencies) |
+| Thin JARs and source JARs | Implemented | [Packaging](/cli/package) |
 | JVM compilation (Scala 3, 2.13, 2.12, Java), forked tests, `scpk run`, `scpk console` | Implemented | [Compiling & Testing](/guide/build-and-test) |
 | Shared Unix compile daemon + JDK 25 Leyden AOT cache | Implemented | [Daemon & AOT](/guide/daemon) |
 | `scpk ci`, `scpk doctor`, `--json`, GitHub annotations, JUnit XML | Implemented | [CI & Reporting](/guide/ci), [scpk doctor](/cli/doctor) |

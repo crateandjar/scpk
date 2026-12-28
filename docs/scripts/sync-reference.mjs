@@ -236,6 +236,7 @@ const CLI_PAGES = [
   { file: 'cli/graph.md', marker: 'CLI:graph', calls: [['graph']] },
   { file: 'cli/install.md', marker: 'CLI:install', calls: [['install']] },
   { file: 'cli/compile.md', marker: 'CLI:compile', calls: [['compile']] },
+  { file: 'cli/package.md', marker: 'CLI:package', calls: [['package']] },
   { file: 'cli/test.md', marker: 'CLI:test', calls: [['test']] },
   { file: 'cli/ci.md', marker: 'CLI:ci', calls: [['ci']] },
   { file: 'cli/run.md', marker: 'CLI:run', calls: [['run']] },

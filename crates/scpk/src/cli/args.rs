@@ -236,6 +236,26 @@ pub(super) enum Command {
         #[arg(long)]
         frozen: bool,
     },
+    /// Build a thin JAR for each selected JVM variant, compiling dependencies first.
+    Package {
+        /// Module names or variant ids (shorthand for `-F`). Defaults to all variants.
+        targets: Vec<String>,
+        /// Also package main Scala and Java sources, including generated sources.
+        #[arg(long)]
+        sources: bool,
+        /// Override the manifest Main-Class (defaults to the module's mainClass).
+        #[arg(long, value_name = "CLASS")]
+        main: Option<String>,
+        /// Write a single JAR to this file (one variant without --sources).
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+        /// Collect all JARs in this directory instead of each variant's package directory.
+        #[arg(long, value_name = "DIR")]
+        output_dir: Option<PathBuf>,
+        /// Fail if the lockfile is stale (default when CI=true).
+        #[arg(long)]
+        frozen: bool,
+    },
     /// Compile and run tests (forked JVM per variant; JUnit XML in .scpk/out/<id>/test-reports).
     /// Tests run with the module directory as their working directory by default (`testWorkingDir: workspace` uses the workspace root).
     Test(TestArgs),

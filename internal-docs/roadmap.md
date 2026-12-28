@@ -64,6 +64,11 @@ Kill the riskiest assumptions with throwaway code before committing to the archi
 
 ## Phase 2 — Daily driver
 
+**JVM packaging** ships independently of publishing (#54).
+- [x] [Thin JARs and sources](https://github.com/gatorcse/scpk/issues/274) with `scpk package`, per-variant manifests, deterministic archives and JSON artifact reports.
+- [ ] [Application distributions](https://github.com/gatorcse/scpk/issues/275) with `--app`, launchers and separate runtime dependencies for the target system.
+- [ ] [Fat JARs](https://github.com/gatorcse/scpk/issues/276) with `--assembly`, resource merge rules and conflict diagnostics.
+
 - [x] **M6:** Shared compile daemon with idle timeout and heap cap; `scpk daemon ls|top|stop|logs`. `scpk mcp` and `scpk bsp` use it. (Unix sockets only; Windows transport still to do.)
 - [x] **`scpk doctor` (`#42`):** environment and config checks (JDKs, Leyden AOT availability, cache health, credentials, stale daemons, Scala 3 versions below the Metals v2 floor). Remaining in `#42`: `mise`/Aqua registry packaging once `v0.1.0` releases (`#55`).
 - IDE: `.metals/mbt.json` generation, a narrow BSP server (`scpk bsp`) with solid run/test environments and source jars, and `scpk ide idea` to generate native IntelliJ project files.

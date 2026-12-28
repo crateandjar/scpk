@@ -44,6 +44,7 @@ tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "parsing", "macros"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "fs", "time", "sync", "io-util"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # Line tables keep full file:line panic backtraces in scpk and tests while
 # avoiding massive DWARF info on dependencies that slows linking and bloats target/.

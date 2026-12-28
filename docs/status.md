@@ -32,6 +32,7 @@ Instead of silently ignoring unimplemented config keys, `scpk` validates them ag
 ### Compilation, Testing & Runtime
 - JVM builds for **Scala 3**, **Scala 2.13**, **Scala 2.12** (in workspace configs), and **Java-only** (`scala: none`)
 - Cross-building across multiple Scala versions on the JVM
+- [`scpk package`](/cli/package) builds thin JARs and optional source JARs for JVM variants ([#274](https://github.com/gatorcse/scpk/issues/274))
 - `toolchain.jdk` enforcement: warns locally and fails under `--frozen` / `scpk ci` (with GitHub annotations) when the active JDK major version does not match
 - Rust SHA-256 input fingerprinting (skips unchanged variants with zero JVM launches)
 - Incremental compilation via Zinc `2.1.0` (`compile-worker`)
@@ -63,6 +64,7 @@ Instead of silently ignoring unimplemented config keys, `scpk` validates them ag
 - **Windows parity**: Named-pipe shared daemon transport and Windows CI/release artifacts (`#40`). Today Windows runs cold foreground workers.
 
 ### Phase 2 — Daily Driver
+- Runnable distributions with [`--app`](https://github.com/gatorcse/scpk/issues/275) and fat JARs with [`--assembly`](https://github.com/gatorcse/scpk/issues/276).
 - **Scala.js & Scala Native**: `platforms: [js, native]` are currently rejected at load time (`#46`). (`generators:` `#51`, `scpk add|remove|update|outdated|dedupe` `#44`, `scpk console` `#47`, `scpk worktree` `#45`, and `scpk import sbt` `#48` have landed.)
 - **IDE session verification (`#49`)**: Real interactive GUI verification in IntelliJ IDEA (BSP import and `.idea/`), Metals v1 over BSP, and Metals v2 editor sessions (plus Metals `--watch` in `#93`).
 

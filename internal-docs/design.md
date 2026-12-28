@@ -742,10 +742,10 @@ artifacts:                           # every system's files, one entry each, all
 **Using it.**
 
 - **The host system is the project JDK's system** (default; user may revisit): the JDK of `toolchain.jdk` (§6.3), which runs `run` and `test`, the only tasks that load project natives. It is read from the `OS_NAME` and `OS_ARCH` lines of that JDK's `release` file, not from the OS and arch scpk's own binary was built for. An x86_64 JDK under Rosetta therefore gets x86_64 natives. Every consumer below (classpaths, the restore projection and the CI cache key) uses this one JDK's system, so a task never gets natives for a different JVM than the one it runs on. The compile worker's JDK (the one `detect_java` finds) may be a different JDK, but **it must be the same system**: macros and compiler plugins run inside the worker and can load natives from the compile classpath, and the worker's boot closures are restored for the host system too. A mismatch (say an aarch64 worker JDK next to an x86_64 project JDK) is an error naming both JDKs, their systems and `SCPK_JAVA`, raised before anything is compiled or restored. So one system governs the project's classpaths, the boot closures and the macros alike. If the project JDK isn't available yet, scpk falls back to the OS and arch it runs on, with a note.
-- **Classpaths.** `compile`, `run`, `test`, `classpath`, BSP and `mbt.json` use the host system's projection. `--system <s>` selects another system for `classpath`, `run` and packaging.
+- **Classpaths.** `compile`, `run`, `test`, `classpath`, BSP and `mbt.json` use the host system's projection. `--system <s>` selects another system for `classpath` and is planned for application distributions and assemblies.
 - **A host outside the set** (default; user may revisit) is an error only when the lock has system-specific entries. The error names the host and suggests adding it to `lock.systems`; scpk doesn't guess a nearby system. When the lock has no system-specific entries, scpk uses the common projection and prints a note. `install --frozen` makes this check before downloading anything.
 - **Restores.** A frozen restore downloads only the host system's files: the projection of every variant and boot entry. CI therefore downloads what it runs and no more. `scpk install --system <s>[,…]` or `--all-systems` also fetches others. The `setup-scpk` cache key includes the host system, computed by the same rule (the project JDK's `release` file, else scpk's own OS and arch), so the project JDK must be set up before that step.
-- **Packaging** (Phase 4) uses the target system's projection.
+- **Packaging** (Phase 2) builds thin JVM JARs without dependencies. Planned application distributions and assemblies use the target system's runtime projection.
 - **`why`** explains the host system’s classpath or the one selected with `--system`.
 - **Cost.**
   - The resolver evaluates affected classpaths for each locked system concurrently in process (§5.2).
@@ -778,7 +778,7 @@ A variant is **stale** when its recomputed `inputsHash` differs from the lock's.
 - `scpk install --frozen` — the default when `CI=true`; a stale variant is an error.
 - `scpk install --verify` — also re-hash cached files against the lock and re-download any that don't match.
 - A corrupt or merge-conflicted lock is re-locked from scratch (with a warning); with `--frozen` (and so in CI) it is an error suggesting to resolve the conflict, or to re-create the lock locally with a non-frozen `scpk install` and commit it.
-- `scpk compile|test|run` — locally, a stale lock is installed first (aube-style install-before-run) and scpk prints what changed. With `CI=true` or `--frozen`, a stale lock is an error.
+- `scpk compile|package|test|run` — locally, a stale lock is installed first (aube-style install-before-run) and scpk prints what changed. With `CI=true` or `--frozen`, a stale lock is an error.
 - `scpk ci` — `scpk install --frozen`, then `compile` and `test` over the whole workspace (or the `-F` selection), on a foreground worker; from Phase 3, `scpk install --frozen` then `scpk pipeline`.
 - `scpk eject -F <module> <coordinate>[@<version>]` replaces a direct catalog reference with an exact module-local pin. A shared catalog stays unchanged.
 - `scpk update [selector]` — update exact versions in manifests/catalogs (defaulting to binary-compatible bumps per `versionScheme`) and re-lock.
@@ -1094,7 +1094,7 @@ We copy pnpm 12's semantics almost verbatim, so the docs can say "same as pnpm".
 **Built-in tasks** are implemented natively rather than as shell commands, and need no `run:`. A custom task that wants a built-in with arguments writes `run: builtin:<name> <args>`:
 - `compile`, `test`, `run`, `console`
 - `fmt`, `fmt:check`, `lint` (scalafix)
-- `package` (jar, assembly), `link` (Scala.js / Native)
+- `package` (thin JAR, optional sources, planned app distribution and assembly), `link` (Scala.js / Native)
 - `mima`, `doc`, `publish`
 
 **Custom tasks** are either:
