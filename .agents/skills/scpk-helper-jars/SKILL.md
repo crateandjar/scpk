@@ -10,6 +10,9 @@ description: >-
 
 `scpk`'s own 2 helper JARs (`scpk-compile-worker.jar`, `scpk-test-runner.jar`) are built by `sbt embedHelpers` in `worker/` and embedded into release binaries at build time (`SCPK_EMBED_HELPERS_DIR`). At runtime, release binaries materialize them atomically into `<cache>/scpk/helpers/<sha256>.jar` (zero network).
 
+## Updating third-party helper dependencies
+After changing `worker/deps/*.txt`, run `MISE_PROMPT=0 mise exec -- cargo run -p scpk --example lock_helpers` from the repository root. Review and commit the regenerated `worker/deps/helpers.lock.json` with the root lists. The executable embeds these classpaths and checksums. See [the worker guide](../../../worker/README.md#updating-the-helper-runtime).
+
 ## Building Helper JARs After `worker/` Changes
 - **Dereferencing symlinks:** sbt 2 outputs jars in `worker/target/out/jvm` as symlinks into its CAS cache. Always dereference symlinks before caching or copying (CI's `worker-jars-v2` cache step relies on this). `sbt embedHelpers` copies regular files into `worker/target/embed-helpers/`.
 
