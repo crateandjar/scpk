@@ -286,7 +286,7 @@ impl Job<'_> {
         // Resource-only edits can leave the Zinc fingerprint unchanged. Hash the
         // actual entries, including relative names, separately for each classifier.
         let mut hash = Sha256::new();
-        hash.update(b"scpk-jar-v2\0");
+        hash.update(b"scpk-jar-v3\0");
         hash.update(manifest);
         for (name, file) in &entries {
             hash.update(name.as_bytes());

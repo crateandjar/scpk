@@ -1941,6 +1941,7 @@ dependencies = [
 name = "scpk-build"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "globset",
  "ignore",
  "libc",
