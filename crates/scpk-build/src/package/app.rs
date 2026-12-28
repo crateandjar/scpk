@@ -164,7 +164,15 @@ fn java_options(options: &[String]) -> io::Result<String> {
 
 const UNIX: &str = r#"#!/bin/sh
 set -eu
-base=$(CDPATH= cd -P "$(dirname "$0")/.." && pwd)
+script=$0
+while [ -L "$script" ]; do
+    link=$(readlink "$script")
+    case "$link" in
+        /*) script=$link ;;
+        *) script=$(dirname "$script")/$link ;;
+    esac
+done
+base=$(CDPATH= cd -P "$(dirname "$script")/.." && pwd)
 exec "${JAVA_HOME:+$JAVA_HOME/bin/}java" "@$base/jvm.options" -jar "$base/app.jar" "$@"
 "#;
 

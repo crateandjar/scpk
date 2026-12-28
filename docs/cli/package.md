@@ -62,7 +62,9 @@ dist/
 
 The manifest in `app.jar` lists relative paths to workspace JARs and locked dependencies in runtime classpath order. Numbered names keep dependencies with identical filenames separate. Runtime-only dependencies are included. Test and provided dependencies stay out.
 
-Run `bin/server` on Unix or `bin\\server.bat` on Windows. Both launchers use `JAVA_HOME` when set, otherwise Java on `PATH`. They pass the module's `jvmOptions` via `jvm.options` and forward your arguments. Direct `java -jar` execution skips the options file. Supply environment variables at deployment time.
+From the application directory, run `bin/server` on Unix or `bin\server.bat` on Windows. Both launchers require Java 9 or later to read the module's `jvmOptions` from `@jvm.options`. They forward your arguments and use Java from `JAVA_HOME` if set or from `PATH` otherwise. Supply environment variables at deployment time.
+
+Running `java -jar app.jar` skips `jvm.options`. This also works on Java 8 if your application and its dependencies support it. Pass any required JVM options before `-jar`.
 
 By default scpk packages the host runtime. To build for a different OS or architecture, choose a system in `lock.systems`. For example, run `scpk package server --app --system linux-x86_64 --frozen --output-dir dist` and copy the entire `dist/` directory into a Linux x86-64 image. scpk compiles on the host and restores the target system's runtime JARs from the lockfile.
 

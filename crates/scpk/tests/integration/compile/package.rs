@@ -360,6 +360,17 @@ testDependencies: {tests: 'workspace:*'}
     );
     let batch = fs::read_to_string(moved.join("bin/app.bat")).unwrap();
     assert!(batch.contains("DisableDelayedExpansion") && batch.contains("%~dp0") && batch.contains("%*"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let links = root.join("local bin");
+        fs::create_dir(&links).unwrap();
+        symlink(moved.join("bin/app"), links.join("actual app")).unwrap();
+        symlink("actual app", links.join("alias")).unwrap();
+        let linked = Command::new(links.join("alias")).current_dir(root).args(["a b", "", "last"]).output().unwrap();
+        assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+        assert_eq!(linked.stdout, out.stdout);
+    }
     fs::rename(moved, &dir).unwrap();
     let other = dir.join("lib/keep.jar");
     fs::write(&other, "unrelated").unwrap();
