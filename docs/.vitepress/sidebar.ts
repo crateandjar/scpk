@@ -70,6 +70,7 @@ export const sidebar: DefaultTheme.Sidebar = [
       { text: 'scpk outdated', link: '/cli/outdated' },
       { text: 'scpk dedupe', link: '/cli/dedupe' },
       { text: 'scpk compile', link: '/cli/compile' },
+      { text: 'scpk package', link: '/cli/package' },
       { text: 'scpk test', link: '/cli/test' },
       { text: 'scpk ci', link: '/cli/ci' },
       { text: 'scpk run', link: '/cli/run' },

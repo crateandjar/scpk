@@ -54,7 +54,12 @@ pub fn clean_target(out: &VariantOut, test: bool, cancelled: Option<&AtomicBool>
 }
 
 fn target_outputs(out: &VariantOut, test: bool) -> impl Iterator<Item = PathBuf> {
-    compiled_files(out, test).chain([out.classes_for(test)]).chain(test.then(|| out.test_reports()))
+    // Only scpk-owned paths are cleaned. Explicit output overrides may be anywhere.
+    let package = (!test).then(|| [out.jar_fingerprint(), out.sources_jar_fingerprint(), out.package_dir()]);
+    compiled_files(out, test)
+        .chain([out.classes_for(test)])
+        .chain(test.then(|| out.test_reports()))
+        .chain(package.into_iter().flatten())
 }
 
 /// Clean exactly the requested scope, including the matching generator stamps.
@@ -95,6 +100,10 @@ mod tests {
         fs::create_dir_all(out.classes()).unwrap();
         fs::write(out.classes().join("A.class"), b"a").unwrap();
         fs::write(out.fingerprint(), "fp").unwrap();
+        fs::create_dir_all(out.package_dir()).unwrap();
+        fs::write(out.package_dir().join("app.jar"), "jar").unwrap();
+        fs::write(out.jar_fingerprint(), "fp").unwrap();
+        fs::write(out.sources_jar_fingerprint(), "fp").unwrap();
         fs::create_dir_all(out.test_classes()).unwrap();
         fs::write(out.test_classes().join("T.class"), b"t").unwrap();
         fs::write(out.test_fingerprint(), "tfp").unwrap();
@@ -113,10 +122,14 @@ mod tests {
         assert!(!out.test_reports().exists());
         assert!(out.classes().exists(), "cleaning test target leaves main classes untouched");
         assert!(out.fingerprint().exists());
+        assert!(out.package_dir().is_dir());
 
         assert_eq!(clean_target(&out, false, None), CleanOutcome::Done(Vec::new()));
         assert!(!out.classes().exists());
         assert!(!out.fingerprint().exists());
+        assert!(!out.package_dir().exists());
+        assert!(!out.jar_fingerprint().exists());
+        assert!(!out.sources_jar_fingerprint().exists());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Compile, test and CI operations. Each call reloads the workspace and owns
+//! Compile, package, test and CI operations. Each call reloads the workspace and owns
 //! selection, installation, worker attachment, output locking and completion.
 
 use std::path::Path;
@@ -6,16 +6,17 @@ use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use scpk_build::compile;
 use scpk_build::session::BuildSession;
 use scpk_build::testing::{self, CompileAndTestOutcome};
 use scpk_build::toolchain::{CompileError, Toolchain};
 use scpk_build::worker_slot::WorkerSlot;
+use scpk_build::{compile, package};
 use scpk_jvm::helpers::Helper;
 
 use crate::prepare::{BuildPlan, BuildRequest, PreparationError};
 use crate::{CommandError, ErrorKind, InstallReport, compile_error};
 
+pub use scpk_build::package::Options as PackageOptions;
 pub use scpk_build::report::github::emit_failure as emit_github_failure;
 pub use scpk_build::report::{Event, Mode, TaskStatus};
 pub use scpk_build::session::BuildOutcome;
@@ -85,6 +86,7 @@ impl TestRequest {
 
 pub enum Operation {
     Compile { tests: bool, frozen: bool },
+    Package { options: PackageOptions, frozen: bool },
     Test(TestRequest),
     Ci { timeout_seconds: u64 },
 }
@@ -272,12 +274,16 @@ pub fn execute<'a>(
     operation: Operation,
     mut execution: Execution<'a>,
 ) -> Result<Report<'a>, Failure> {
-    let (request, test_options) = match operation {
-        Operation::Compile { tests, frozen } => (BuildRequest::Compile { tests, frozen }, None),
-        Operation::Test(test) => (BuildRequest::Test { preview: false, frozen: test.frozen }, Some(test.options()?)),
+    let (request, test_options, package_options) = match operation {
+        Operation::Compile { tests, frozen } => (BuildRequest::Compile { tests, frozen }, None, None),
+        Operation::Package { options, frozen } => (BuildRequest::Package { frozen }, None, Some(options)),
+        Operation::Test(test) => {
+            (BuildRequest::Test { preview: false, frozen: test.frozen }, Some(test.options()?), None)
+        }
         Operation::Ci { timeout_seconds } => (
             BuildRequest::Ci,
             Some(TestRequest { timeout_seconds: Some(timeout_seconds), ..Default::default() }.options()?),
+            None,
         ),
     };
     let ci = matches!(request, BuildRequest::Ci);
@@ -285,6 +291,8 @@ pub fn execute<'a>(
         return Err(CommandError::usage("CI requires a standalone execution").into());
     }
     let plan = BuildPlan::select(start, selectors, request)?;
+    let packages =
+        package_options.map(|opts| package::Plan::new(start, plan.workspace(), plan.selected(), opts)).transpose()?;
     let started = Instant::now();
     let cancelled = execution.cancelled();
     let build = match plan.prepare(cancelled).map_err(Failure::from) {
@@ -332,8 +340,12 @@ pub fn execute<'a>(
                 let tests = matches!(request, BuildRequest::Compile { tests: true, .. });
                 execution.helper(Helper::CompileWorker);
                 let scope = compile::Scope { tests, runtime: false };
-                return compile::compile(&tc, build.graph, build.selected, scope, &session.worker(&tc))
-                    .map_err(compile_error);
+                let compiled = compile::compile(&tc, build.graph, build.selected, scope, &session.worker(&tc))
+                    .map_err(compile_error)?;
+                if compiled && let Some(packages) = packages {
+                    packages.write(session.reporter())?;
+                }
+                return Ok(compiled);
             };
             let cancel = CancelToken::new();
             let cancel = execution.shared.as_ref().map_or(&cancel, |s| s.test_cancel);

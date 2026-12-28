@@ -11,6 +11,8 @@ use serde_json::Value;
 
 use crate::{fixture_lock, shared_daemon, support, test_cache};
 
+mod package;
+
 /// Prerequisites of the daemon tests: also a platform the daemon runs on.
 fn daemon_prerequisites() -> bool {
     scpk_jvm::daemon::SUPPORTED && prerequisites()
