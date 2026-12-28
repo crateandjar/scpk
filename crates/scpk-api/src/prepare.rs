@@ -17,7 +17,7 @@ use crate::{InstallError, InstallReport, check_project_jdk};
 #[derive(Clone, Copy, Debug)]
 pub enum BuildRequest<'a> {
     Compile { tests: bool, frozen: bool },
-    Package { frozen: bool, app: Option<&'a scpk_build::package::AppOptions> },
+    Package { frozen: bool, runtime: Option<&'a scpk_build::package::RuntimeOptions> },
     Test { preview: bool, frozen: bool },
     Ci,
 }
@@ -86,14 +86,14 @@ impl<'a> BuildPlan<'a> {
             test_dep_notice: request.test_dep_notice(&workspace),
         };
         let graph = Graph::build(&workspace).map_err(|error| fail(error.into()))?;
-        let selected = if let BuildRequest::Package { app: Some(app), .. } = request {
-            if let Some(system) = &app.system {
+        let selected = if let BuildRequest::Package { runtime: Some(runtime), .. } = request {
+            if let Some(system) = &runtime.system {
                 crate::check_system_name(system).map_err(fail)?;
             }
             let id = crate::query::select_single_variant(
                 &workspace,
                 &graph,
-                app.target.clone(),
+                runtime.target.clone(),
                 selectors,
                 start,
                 "package",
@@ -135,10 +135,12 @@ impl<'a> BuildPlan<'a> {
         let preview = matches!(request, BuildRequest::Test { preview: true, .. });
         let setup = ImplicitInstall::check(ws, frozen, cancelled, test_dep_notice.as_deref())?;
         let restore = match request {
-            BuildRequest::Package { app: Some(app), .. } if let Some(system) = &app.system => RestoreSystems::Package {
-                variant: self.selected.first().expect("selected single application").clone(),
-                system: system.clone(),
-            },
+            BuildRequest::Package { runtime: Some(runtime), .. } if let Some(system) = &runtime.system => {
+                RestoreSystems::Package {
+                    variant: self.selected.first().expect("selected single JVM variant").clone(),
+                    system: system.clone(),
+                }
+            }
             _ => RestoreSystems::Host,
         };
         let (lock, package_lock, install) = setup.finish(&self.graph, preview, restore)?;

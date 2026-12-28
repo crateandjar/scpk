@@ -219,9 +219,9 @@ fn lookup_plugin(fqcn: &str) -> Option<PluginSpec<'_>> {
         "sbtassembly.AssemblyPlugin" => Some(PluginSpec {
             display_name: "sbt-assembly",
             kind: PluginMappingKind::Manual,
-            summary: "fat-jar assembly is not built into `scpk`",
+            summary: "sbt-assembly settings require manual migration",
             help: Some(
-                "build an assembly jar via `coursier bootstrap --assembly` or a `mise` task consuming `scpk classpath --kind runtime`",
+                "build a fat JAR with `scpk package <module> --assembly`. Map assembly settings to `--main`, `--merge` and `--exclude`",
             ),
             warn: true,
         }),

@@ -321,6 +321,11 @@ fn app_launcher_preserves_options_arguments_and_runtime_scope() {
         fs::create_dir_all(dir.join("src/main/java")).unwrap();
         fs::write(dir.join("scpk.yaml"), "scala: none\n").unwrap();
     }
+    for module in ["provided", "tests"] {
+        let res = root.join("modules").join(module).join("src/main/resources");
+        fs::create_dir_all(&res).unwrap();
+        fs::write(res.join(format!("{module}.txt")), module).unwrap();
+    }
     let manifest = root.join("modules/app/scpk.yaml");
     let config = r#"scala: none
 mainClass: Other
@@ -355,6 +360,10 @@ testDependencies: {tests: 'workspace:*'}
     let updated = package(root, &args, 0);
     assert_eq!(doc["artifacts"][0]["sha256"], updated["artifacts"][0]["sha256"]);
     assert_eq!(entries(&dir.join("lib/0000-runtime.jar"))["runtime.conf"], b"changed");
+    package(root, &["app", "--assembly", "--main", "Main", "-o", "app-all.jar"], 0);
+    let assembly = entries(&root.join("app-all.jar"));
+    assert!(assembly.contains_key("Helper.class"));
+    assert!(!assembly.contains_key("provided.txt") && !assembly.contains_key("tests.txt"));
     let moved = root.join("with spaces ! % #");
     fs::rename(&dir, &moved).unwrap();
     let launch = moved.join("bin").join(if cfg!(windows) { "app.bat" } else { "app" });
@@ -438,15 +447,18 @@ fn app_rejects_invalid_combinations_and_protects_existing_files() {
 }
 
 #[test]
-fn app_system_restores_the_locked_target_runtime() {
+fn runtime_packages_restore_the_locked_target_system() {
     if !prerequisites() {
         return;
     }
     use crate::support::{Server, hello_repo_files};
     let ws = tempfile::tempdir().unwrap();
     let root = ws.path();
-    let mut files = hello_repo_files(b"common");
-    for (path, data) in hello_repo_files(b"other") {
+    let common = fixture_jar(&[("common.txt", "common")]);
+    let other = fixture_jar(&[("other.txt", "other")]);
+    let target_jar = fixture_jar(&[("native.bin", "target")]);
+    let mut files = hello_repo_files(&common);
+    for (path, data) in hello_repo_files(&other) {
         let data = if path.ends_with(".pom") {
             String::from_utf8(data).unwrap().replace("com.example", "com.other").into_bytes()
         } else {
@@ -455,7 +467,7 @@ fn app_system_restores_the_locked_target_runtime() {
         files.insert(path.replace("com/example", "com/other"), data);
     }
     let native = "/maven/com/example/hello/1.0/hello-1.0-target.jar";
-    files.insert(native.into(), b"target".to_vec());
+    files.insert(native.into(), target_jar.clone());
     let server = Server::maven(files, None);
     let host = scpk_jvm::jdk::host().system.as_str();
     let target = if host == "linux-x86_64" { "macos-aarch64" } else { "linux-x86_64" };
@@ -489,8 +501,8 @@ lock:
         serde_json::json!(["lib/0000-hello-1.0.jar", "lib/0001-hello-1.0.jar"])
     );
     let lib = root.join(".scpk/out/sample@jvm/package/app/lib");
-    assert_eq!(fs::read(lib.join("0000-hello-1.0.jar")).unwrap(), b"common");
-    assert_eq!(fs::read(lib.join("0001-hello-1.0.jar")).unwrap(), b"other");
+    assert_eq!(fs::read(lib.join("0000-hello-1.0.jar")).unwrap(), common);
+    assert_eq!(fs::read(lib.join("0001-hello-1.0.jar")).unwrap(), other);
     let target_doc = package(root, &["--app", "--system", target, "--frozen"], 0);
     assert_eq!(target_doc["artifacts"][0]["distribution"]["system"], target);
     let native = target_doc["artifacts"][0]["distribution"]["classpath"]
@@ -500,7 +512,206 @@ lock:
         .filter_map(Value::as_str)
         .find(|name| name.ends_with("-target.jar"))
         .unwrap();
-    assert_eq!(fs::read(root.join(".scpk/out/sample@jvm/package/app").join(native)).unwrap(), b"target");
+    assert_eq!(fs::read(root.join(".scpk/out/sample@jvm/package/app").join(native)).unwrap(), target_jar);
+    let assembly = root.join("dist/sample-assembly.jar");
+    package(root, &["--assembly", "--frozen", "--output-dir", "dist"], 0);
+    assert!(!entries(&assembly).contains_key("native.bin"));
+    package(root, &["--assembly", "--system", target, "--frozen", "--output-dir", "dist"], 0);
+    let content = entries(&assembly);
+    assert_eq!(content["native.bin"], b"target");
+    assert_eq!(content["common.txt"], b"common");
+    assert_eq!(content["other.txt"], b"other");
     let rejected = package(root, &["--app", "--system", "windows-aarch64", "--frozen"], 1);
     assert!(rejected["error"]["message"].as_str().unwrap().contains("not locked"));
+}
+
+#[test]
+fn assembly_runs_a_frozen_scala_app_with_workspace_and_locked_jars() {
+    if !prerequisites() {
+        return;
+    }
+    let ws = compiled_app();
+    let root = ws.path();
+    let args = ["app", "--assembly", "--frozen", "-o", "dist/my app.jar"];
+    let doc = package(root, &args, 0);
+    let artifact = &doc["artifacts"][0];
+    let jar = root.join("dist/my app.jar");
+    assert_eq!(artifact["kind"], "assembly");
+    assert_eq!(artifact["sha256"], scpk_fs::fs_util::sha256_file(&jar).unwrap());
+    let mut archive = ZipArchive::new(fs::File::open(&jar).unwrap()).unwrap();
+    for file in ["app/Main.class", "javalib/Shout.class", "scala/Option.class", "cats/Functor.class"] {
+        assert!(archive.by_name(file).is_ok(), "{file}");
+    }
+    for file in ["app/MainSuite.class", "munit/FunSuite.class", "module-info.class"] {
+        assert!(archive.by_name(file).is_err(), "{file}");
+    }
+    let moved = root.join("relocated.jar");
+    fs::copy(&jar, &moved).unwrap();
+    let result = Command::new(scpk_jvm::worker::java().unwrap().path)
+        .current_dir(root)
+        .arg("-jar")
+        .arg(moved)
+        .args(["world", "two words"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "HELLO, WORLD; HELLO, TWO WORDS!");
+    let again = package(root, &args, 0);
+    assert_eq!(again["artifacts"], doc["artifacts"]);
+    assert!(statuses(&again).contains(&("app@jvm-3#package".into(), "upToDate".into())));
+}
+
+fn fixture_jar(files: &[(&str, &str)]) -> Vec<u8> {
+    use std::io::{Cursor, Write};
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (path, contents) in files {
+        zip.start_file(*path, zip::write::SimpleFileOptions::DEFAULT).unwrap();
+        zip.write_all(contents.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+fn assembly_workspace(dependency: &[(&str, &str)]) -> (tempfile::TempDir, crate::support::Server) {
+    use crate::support::{Server, hello_repo_files};
+    let ws = tempfile::tempdir().unwrap();
+    let server = Server::maven(hello_repo_files(&fixture_jar(dependency)), None);
+    fs::write(
+        ws.path().join("scpk.yaml"),
+        format!(
+            r#"name: sample
+scala: none
+repositories:
+  - id: local
+    url: '{}'
+    exclusiveGroups: [com.example]
+  - central
+runtimeDependencies:
+  com.example:hello: '1.0'
+"#,
+            server.url("/maven")
+        ),
+    )
+    .unwrap();
+    (ws, server)
+}
+
+#[test]
+fn assembly_merges_library_resources_and_preserves_notices() {
+    if !prerequisites() {
+        return;
+    }
+    let (ws, _server) = assembly_workspace(&[
+        ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nMain-Class: Wrong\r\nMulti-Release: true\r\n\r\n"),
+        ("META-INF/versions/11/runtime.txt", "new"),
+        ("META-INF/versions/9/module-info.class", "descriptor"),
+        ("META-INF/services/test.Service", "test.B # comment\ntest.C\ntest.B\n"),
+        ("META-INF/NOTICE", "locked notice"),
+        ("META-INF/INDEX.LIST", "index"),
+        ("META-INF/OLD.RSA", "rsa"),
+        ("META-INF/OLD.sf", "sf"),
+        ("META-INF/SIG-OLD", "sig"),
+        ("reference.conf", "library = true"),
+        ("runtime.txt", "base"),
+        ("same.txt", "same"),
+    ]);
+    let root = ws.path();
+    let res = root.join("src/main/resources");
+    fs::create_dir_all(res.join("META-INF/services")).unwrap();
+    fs::write(res.join("META-INF/services/test.Service"), "# start\ntest.A\ntest.B").unwrap();
+    fs::write(res.join("META-INF/NOTICE"), "mine").unwrap();
+    fs::write(res.join("reference.conf"), "app = true").unwrap();
+    fs::write(res.join("same.txt"), "same").unwrap();
+    let args = ["--assembly"];
+    let first = package(root, &args, 0);
+    let jar = root.join(".scpk/out/sample@jvm/package/assembly/sample-assembly.jar");
+    let files = entries(&jar);
+    assert_eq!(files["META-INF/MANIFEST.MF"], b"Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n");
+    assert_eq!(files["META-INF/versions/11/runtime.txt"], b"new");
+    assert_eq!(files["META-INF/services/test.Service"], b"test.A\ntest.B\ntest.C\n");
+    assert_eq!(files["reference.conf"], b"app = true\nlibrary = true");
+    assert_eq!(files["same.txt"], b"same");
+    assert_eq!(files["META-INF/NOTICE"], b"mine");
+    assert_eq!(files["META-INF/scpk-notices/0001/META-INF/NOTICE"], b"locked notice");
+    for removed in [
+        "META-INF/versions/9/module-info.class",
+        "META-INF/OLD.RSA",
+        "META-INF/OLD.sf",
+        "META-INF/SIG-OLD",
+        "META-INF/INDEX.LIST",
+    ] {
+        assert!(!files.contains_key(removed), "{removed}");
+    }
+    package(root, &[], 0);
+    assert!(jar.is_file());
+    fs::remove_file(&jar).unwrap();
+    assert_eq!(package(root, &args, 0)["artifacts"], first["artifacts"]);
+    fs::write(res.join("same.txt"), "different").unwrap();
+    let rejected = package(root, &args, 1);
+    let message = rejected["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("same.txt") && message.contains("sample@jvm") && message.contains("com.example:hello"),
+        "{message}"
+    );
+    assert_eq!(scpk_fs::fs_util::sha256_file(&jar).unwrap(), first["artifacts"][0]["sha256"]);
+    package(root, &["--assembly", "--merge", "*.txt=first", "--exclude", "META-INF/versions/**", "--main", "New"], 0);
+    let changed = entries(&jar);
+    assert_eq!(changed["same.txt"], b"different");
+    assert_eq!(changed["META-INF/MANIFEST.MF"], b"Manifest-Version: 1.0\r\nMain-Class: New\r\n\r\n");
+    assert!(!changed.contains_key("META-INF/versions/11/runtime.txt"));
+    package(root, &["--assembly", "--merge", "same.txt=last"], 0);
+    assert_eq!(entries(&jar)["same.txt"], b"same");
+    package(root, &["--assembly", "--merge", "same.txt=concat"], 0);
+    assert_eq!(entries(&jar)["same.txt"], b"different\nsame");
+}
+
+#[test]
+fn assembly_rejects_unsafe_paths_even_when_excluded() {
+    if !prerequisites() {
+        return;
+    }
+    let (ws, _server) = assembly_workspace(&[("../escape", "unsafe")]);
+    let doc = package(ws.path(), &["--assembly", "--exclude", "**", "-o", "out.jar"], 1);
+    let message = doc["error"]["message"].as_str().unwrap();
+    assert!(message.contains("unsafe") && message.contains("../escape"), "{message}");
+    assert!(!ws.path().join("out.jar").exists());
+}
+
+#[test]
+fn assembly_validates_flags_and_target_before_install() {
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    fs::write(root.join("scpk.yaml"), "name: sample\nscala: none\n").unwrap();
+    for args in [
+        &["--app", "--assembly"][..],
+        &["--sources", "--assembly"],
+        &["--assembly", "sample", "other"],
+        &["--app", "--merge", "**=first"],
+        &["--exclude", "*.txt"],
+        &["--assembly", "--merge", "*.txt=unknown"],
+        &["--assembly", "--merge", "bad"],
+        &["--assembly", "--exclude", "["],
+        &["--assembly", "--system", "unknown"],
+        &["--assembly", "sample", "-F", "!sample"],
+    ] {
+        assert_eq!(package(root, args, 2)["error"]["kind"], "usage", "{args:?}");
+    }
+    assert!(!root.join("scpk-lock.yaml").exists());
+}
+
+#[test]
+fn assembly_prevents_accidental_multi_release_overrides() {
+    if !prerequisites() {
+        return;
+    }
+    for (flag, expected) in [("false", "inactive"), ("true", "conflicts with")] {
+        let manifest = format!("Manifest-Version: 1.0\r\nMulti-Release: {flag}\r\n\r\n");
+        let (ws, _server) =
+            assembly_workspace(&[("META-INF/MANIFEST.MF", &manifest), ("META-INF/versions/17/data.txt", "override")]);
+        let resources = ws.path().join("src/main/resources");
+        fs::create_dir_all(&resources).unwrap();
+        fs::write(resources.join("data.txt"), "app").unwrap();
+        let rejected = package(ws.path(), &["--assembly"], 1);
+        let message = rejected["error"]["message"].as_str().unwrap();
+        assert!(message.contains(expected) && message.contains("META-INF/versions/17/data.txt"), "{message}");
+    }
 }

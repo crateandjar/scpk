@@ -41,7 +41,7 @@ Milestones land as a stack of PRs; see [internal-docs/roadmap.md](internal-docs/
   build from a checkout uses the checkout's own, so build them first: `cd worker && sbt package`
   (or `./scripts/ensure-helpers.sh`), or set `SCPK_WORKER_JAR` and `SCPK_TEST_RUNNER_JAR`
   (needed to compile and test a project).
-- [`scpk package`](docs/cli/package.md) builds a thin JAR per selected JVM variant. Add `--sources` for source JARs or `--output-dir dist` to collect all artifacts. Use `scpk package app --app --output-dir dist` to stage a runnable application with its dependencies and launchers.
+- [`scpk package`](docs/cli/package.md) builds a thin JAR per selected JVM variant. Add `--sources` for source JARs or `--output-dir dist` to collect all artifacts. Use `scpk package app --app --output-dir dist` to stage a runnable application with its dependencies and launchers. For a single fat JAR, run `scpk package app --assembly -o dist/app.jar`.
 - **M4:** `scpk test [targets] [--suite GLOB] [-t NAME]` runs each variant's tests in a forked
   JVM (sbt test-interface: munit, ScalaTest, weaver, ZIO Test, utest, specs2, JUnit), with
   a timeout, JUnit XML in `.scpk/out/<id>/test-reports/`, failures as GitHub annotations

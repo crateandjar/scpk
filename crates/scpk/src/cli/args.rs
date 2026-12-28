@@ -236,14 +236,23 @@ pub(super) enum Command {
         #[arg(long)]
         frozen: bool,
     },
-    /// Build thin JVM JARs or a runnable application directory with --app.
+    /// Build thin JVM JARs, a runnable directory (--app) or a fat JAR (--assembly).
     Package {
-        /// Module names or variant ids. With --app, name one application as for run.
+        /// Module names or variant ids. With --app or --assembly, select one as for run.
         targets: Vec<String>,
         /// Package one runnable application with dependencies and launchers.
         #[arg(long)]
         app: bool,
-        /// Use this locked system's runtime dependencies with --app (default: host).
+        /// Combine a single JVM variant and its runtime dependencies into one JAR.
+        #[arg(long)]
+        assembly: bool,
+        /// Resolve matching entries in --assembly (first, last, concat, services or deduplicate). Repeatable.
+        #[arg(long, value_name = "GLOB=STRATEGY")]
+        merge: Vec<String>,
+        /// Omit matching entries from --assembly. Repeatable.
+        #[arg(long, value_name = "GLOB")]
+        exclude: Vec<String>,
+        /// Use this locked system's runtime dependencies with --app or --assembly (default: host).
         #[arg(long)]
         system: Option<String>,
         /// Also package main Scala and Java sources, including generated sources.
