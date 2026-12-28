@@ -86,7 +86,8 @@ Scala 3 versions before 3.8 (`LazyVals`).
   jar (Scala 3 does). Nothing else of the worker, including its own Scala 3.9 library, is visible
   to the compiler.
 - **Bridges.** The request supplies a binary bridge jar: `scala3-sbt-bridge` for Scala 3 (tested
-  with 3.3.9 and 3.9.0) and `compiler-bridge_2.13:2.1.0` for 2.13 (tested with 2.13.18). The worker
+  with 3.3.9 and 3.9.0), `scala2-sbt-bridge` for 2.13.12+ (tested with 2.13.18), and
+  `compiler-bridge_2.13:2.1.0` for earlier 2.13 releases. The worker
   never compiles a bridge from sources, so Scala 2.12 is not supported.
 - **Analysis.** Zinc's consistent binary format (`ConsistentFileAnalysisStore`, the sbt 2 default)
   at `analysisFile`. The analyses of up to 64 files (targets and upstreams) stay in memory and

@@ -69,7 +69,7 @@ toolchain() {
     2.13.*)
       COMPILER_CP="$(fetch "org.scala-lang:scala-compiler:$1")"
       LIBRARY_CP="$(fetch "org.scala-lang:scala-library:$1")"
-      BRIDGE="$(cs fetch --intransitive "org.scala-sbt:compiler-bridge_2.13:$ZINC" 2>/dev/null)"
+      BRIDGE="$(cs fetch --intransitive "org.scala-lang:scala2-sbt-bridge:$1" 2>/dev/null)"
       ;;
     3.*)
       COMPILER_CP="$(fetch "org.scala-lang:scala3-compiler_3:$1")"
