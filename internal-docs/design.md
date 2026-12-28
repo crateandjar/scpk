@@ -562,7 +562,7 @@ boot:                            # everything needed before a JVM starts; lists 
     macos-aarch64: { id: temurin:25.0.1 }
   scala-compiler@3.9.0: [org.scala-lang:scala3-compiler_3:3.9.0, org.scala-lang:scala3-library_3:3.9.0, …]
   compiler-bridge@3.9.0: [org.scala-lang:scala3-sbt-bridge:3.9.0]
-  compiler-bridge@2.13.18+zinc-2.1.0: [org.scala-sbt:compiler-bridge_2.13:2.1.0]   # Scala 2 bridges come from Zinc
+  compiler-bridge@2.13.18: [org.scala-lang:scala2-sbt-bridge:2.13.18]   # Scala 2.13.12+
   worker: [dev.scpk:scpk-worker_3:0.4.2, …]
   test-runner: [dev.scpk:scpk-test-runner_3:0.4.2, org.scala-sbt:test-interface:1.0, …]
   tools:                         # planned format (not written by Phase 1)

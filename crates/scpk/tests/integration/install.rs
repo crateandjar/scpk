@@ -138,7 +138,7 @@ fn install_locks_joint_classpaths() {
     for (name, first) in [
         ("scala-compiler@3.9.0", "org.scala-lang:scala3-compiler_3:3.9.0"),
         ("scala-repl@3.9.0", "org.scala-lang:scala3-repl_3:3.9.0"),
-        ("compiler-bridge@2.13.18+zinc-2.1.0", "org.scala-sbt:compiler-bridge_2.13:2.1.0"),
+        ("compiler-bridge@2.13.18", "org.scala-lang:scala2-sbt-bridge:2.13.18"),
     ] {
         assert_eq!(l["boot"][name][0], first, "boot {name}");
     }

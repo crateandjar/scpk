@@ -355,7 +355,7 @@ fn a_refused_restore_writes_no_lock() {
         lock.boot.insert(b.name, Classpath::default());
     }
     lock.boot.insert(
-        "compiler-bridge@2.13.18+zinc-2.1.0".into(),
+        bridge_boot(JAVA_ONLY_SCALA),
         Classpath::List(vec![LockEntry {
             entry: ClasspathEntry::Artifact("g:n:1".into()),
             systems: Some(vec!["linux-x86_64".into()]),
@@ -426,9 +426,18 @@ fn boot_roots_per_scala_version() {
         assert_eq!(boot_roots(older).len(), 2, "{older} bundles the REPL in scala-compiler");
     }
 
-    let s2 = boot_roots("2.13.18");
-    assert_eq!(s2[1].roots[0], format!("org.scala-sbt:compiler-bridge_2.13:{ZINC_VERSION}"));
-    assert_eq!(s2[1].name, format!("compiler-bridge@2.13.18+zinc-{ZINC_VERSION}"), "a Zinc upgrade re-resolves it");
+    for v in ["2.13.12", "2.13.18", "2.13.19-RC1"] {
+        let bridge = &boot_roots(v)[1];
+        assert_eq!(bridge.roots, [format!("org.scala-lang:scala2-sbt-bridge:{v}")]);
+        assert_eq!(bridge.name, format!("compiler-bridge@{v}"));
+        assert!(!bridge.transitive);
+    }
+    for (v, binary) in [("2.13.11", "2.13"), ("2.13.12-RC1", "2.13"), ("2.12.21", "2.12")] {
+        let bridge = &boot_roots(v)[1];
+        assert_eq!(bridge.roots, [format!("org.scala-sbt:compiler-bridge_{binary}:{ZINC_VERSION}")]);
+        assert_eq!(bridge.name, format!("compiler-bridge@{v}+zinc-{ZINC_VERSION}"));
+        assert!(!bridge.transitive);
+    }
 }
 
 #[test]

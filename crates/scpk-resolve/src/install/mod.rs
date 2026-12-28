@@ -45,7 +45,7 @@ use plan::{
     boot_inputs_hash, boot_roots, hand_declared_native_notes, host_native_warnings, inputs_hash, semanticdb_roots,
 };
 
-/// Zinc version whose binary compiler bridges are used for Scala 2 (Scala 3 ships its own).
+/// Zinc version providing binary compiler bridges for older Scala 2 releases.
 pub(crate) const ZINC_VERSION: &str = "2.1.0";
 
 #[derive(Debug, Clone)]

@@ -31,10 +31,17 @@ pub fn compiler_scala(ws: &Workspace, v: &Variant) -> String {
     })
 }
 
-/// Boot entry name of the compiler bridge for a Scala version. The Scala 2 bridge comes from
-/// Zinc, so its name carries the Zinc version and a Zinc upgrade re-resolves it.
+/// Scala 3 and Scala 2.13 starting at the 2.13.12 release publish a matching binary bridge.
+fn scala2_ships_bridge(full: &str) -> bool {
+    let Some(version) = full.strip_prefix("2.13.") else { return false };
+    let (patch, qualifier) = version.split_once('-').unwrap_or((version, ""));
+    matches!(patch.parse::<u32>(), Ok(n) if n > 12 || (n == 12 && qualifier.is_empty()))
+}
+
+/// Include Zinc in the key only when it supplies the bridge. This also invalidates old
+/// Zinc-based entries when switching a Scala 2.13 workspace to its compiler's bridge.
 pub fn bridge_boot(scala: &str) -> String {
-    if scpk_model::coord::scala_binary_version(scala) == "3" {
+    if scpk_model::coord::scala_binary_version(scala) == "3" || scala2_ships_bridge(scala) {
         format!("compiler-bridge@{scala}")
     } else {
         format!("compiler-bridge@{scala}+zinc-{ZINC_VERSION}")
@@ -436,8 +443,6 @@ fn native_specs(
 }
 
 /// Boot closures (compiler, bridge, and for Scala 3.8+, the separate REPL) for a Scala version.
-/// The Scala 2 bridge comes from Zinc, so its name carries the Zinc version and a Zinc upgrade
-/// re-resolves it.
 pub(super) fn boot_roots(full: &str) -> Vec<BootSpec> {
     let binary = scpk_model::coord::scala_binary_version(full);
     let root = |name: String, root: String, transitive: bool| BootSpec {
@@ -456,9 +461,14 @@ pub(super) fn boot_roots(full: &str) -> Vec<BootSpec> {
         }
         roots
     } else {
+        let bridge = if scala2_ships_bridge(full) {
+            format!("org.scala-lang:scala2-sbt-bridge:{full}")
+        } else {
+            format!("org.scala-sbt:compiler-bridge_{binary}:{ZINC_VERSION}")
+        };
         vec![
             root(format!("scala-compiler@{full}"), format!("org.scala-lang:scala-compiler:{full}"), true),
-            root(bridge_boot(full), format!("org.scala-sbt:compiler-bridge_{binary}:{ZINC_VERSION}"), false),
+            root(bridge_boot(full), bridge, false),
         ]
     }
 }

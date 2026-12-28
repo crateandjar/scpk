@@ -69,7 +69,12 @@ toolchain() {
     2.13.*)
       COMPILER_CP="$(fetch "org.scala-lang:scala-compiler:$1")"
       LIBRARY_CP="$(fetch "org.scala-lang:scala-library:$1")"
-      BRIDGE="$(cs fetch --intransitive "org.scala-sbt:compiler-bridge_2.13:$ZINC" 2>/dev/null)"
+      local patch=${1#2.13.}
+      local bridge="org.scala-lang:scala2-sbt-bridge:$1"
+      if (( ${patch%%-*} < 12 )) || [[ "$patch" == 12-* ]]; then
+        bridge="org.scala-sbt:compiler-bridge_2.13:$ZINC"
+      fi
+      BRIDGE="$(cs fetch --intransitive "$bridge" 2>/dev/null)"
       ;;
     3.*)
       COMPILER_CP="$(fetch "org.scala-lang:scala3-compiler_3:$1")"
@@ -237,6 +242,13 @@ expect "a full compile into an existing classesDir spelled with a trailing /. su
   '.result.status == "ok" and .result.compiledSources == 2'
 
 # --- Scala 2.13 with Java -----------------------------------------------------------------
+
+section "Scala 2.13 bridge boundary"
+for version in 2.13.11 2.13.12; do
+  cp -R "$IT_DIR/fixtures/scala213" "$WORK/bridge-$version"
+  compile "bridge-$version@jvm-2.13" "$version" "$WORK/bridge-$version"
+  expect "mixed compile with Scala $version" "$R" '.result.status == "ok" and .result.compiledSources == 2'
+done
 
 section "Scala $SCALA213 + Java"
 S2="$WORK/scala213"

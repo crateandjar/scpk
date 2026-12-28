@@ -11,8 +11,8 @@ nativeMappings: 1
 jdk: '25'
 bootInputs: sha256:800a9c7606ece4051651cf1deef7e10fd04dbd3db6bc6406064b5d0968e0ffdd
 boot:
-  compiler-bridge@2.13.18+zinc-2.1.0:
-  - org.scala-sbt:compiler-bridge_2.13:2.1.0
+  compiler-bridge@2.13.18:
+  - org.scala-lang:scala2-sbt-bridge:2.13.18
   compiler-bridge@3.9.0:
   - org.scala-lang:scala3-sbt-bridge:3.9.0
   scala-compiler@2.13.18:
@@ -283,6 +283,10 @@ artifacts:
     repo: local
     sha256: 6935ff1982b2ac93d695f15aa66921be2f602921277afe002f018fd8c7d6e29b
     size: 3814367
+  org.scala-lang:scala2-sbt-bridge:2.13.18:
+    repo: local
+    sha256: 353e62142fea31901b01f229df2e0ab7c5b210b4d194d4e1badf1a92ad206262
+    size: 272889
   org.scala-lang:scala3-compiler_3:3.9.0:
     repo: local
     sha256: 3e2c09a5ca6cef17a55f2f66e123815f9c4ea061fce20d0e9d2371989405a61a
@@ -315,10 +319,6 @@ artifacts:
     repo: local
     sha256: a0dbaa781954fa5ed015706d12d0044e018a5705da6791ec98a51fb365d66cb0
     size: 144666
-  org.scala-sbt:compiler-bridge_2.13:2.1.0:
-    repo: local
-    sha256: f6e9148d5d76cb9453a4f1a2576f4f9969b468ebe33877f21bf8a4804b01a85e
-    size: 272541
   org.scala-sbt:compiler-interface:1.12.0:
     repo: local
     sha256: 92f487a505eafdd0a033e4ff4f38a81509a655c76257c64e6808dd873cc145c3

@@ -2,6 +2,8 @@
 
 `scpk-lock.yaml` pins the ordered classpaths, SHA-256 digests, and compiler boot jars for your entire workspace across operating systems and CPU architectures.
 
+Scala 3 and Scala 2.13.12+ use the precompiled bridge published with the selected Scala compiler. Earlier Scala 2.13 releases use Zinc's bridge. If your lock still pins Zinc's bridge for Scala 2.13.12+ (including the default compiler for Java-only workspaces), run `scpk install` once and commit the updated lock before using `--frozen`.
+
 ## How resolution and restore are split
 
 `scpk` separates **locking** from **restoring**:

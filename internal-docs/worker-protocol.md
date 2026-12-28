@@ -74,7 +74,7 @@ belong to. Unknown fields must be ignored by both sides (forward compatibility).
 | `scalaVersion` | string | Full version, e.g. `3.7.4`, `2.13.18`. |
 | `scalaCompilerClasspath` | string[] | Jars for the compiler itself: scala3-compiler + deps, or scala-compiler + scala-reflect + scala-library. |
 | `scalaLibraryClasspath` | string[] | The library jars that belong on the user classpath (scala-library, scala3-library). |
-| `compilerBridge` | string | Binary bridge jar: `org.scala-lang:scala3-sbt-bridge:<scalaVersion>` for Scala 3, `org.scala-sbt:compiler-bridge_2.13:<zinc version>` for 2.13. |
+| `compilerBridge` | string | Binary bridge jar: `org.scala-lang:scala3-sbt-bridge:<scalaVersion>` for Scala 3, `org.scala-lang:scala2-sbt-bridge:<scalaVersion>` for Scala 2.13.12+, and `org.scala-sbt:compiler-bridge_2.13:<zinc version>` for older 2.13 releases. |
 | `sources` | string[] | Absolute paths to `.scala` and `.java` files. |
 | `classpath` | string[]? | Dependency jars plus upstream modules' classes dirs, in order. Excludes the scala library (added from `scalaLibraryClasspath`) and `classesDir` (the worker puts it first). |
 | `classesDir` | string | Output directory. Created if missing. |
