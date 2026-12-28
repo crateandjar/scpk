@@ -112,6 +112,11 @@ fn cross_build_collects_scala_binary_versions_and_java() {
     assert!(!dir.join("app_3.jar").exists());
     let repeated = package(root, &["util@jvm-3", "--output-dir", "dist", "--sources"], 0);
     assert!(statuses(&repeated).contains(&("util@jvm-3#package".into(), "upToDate".into())));
+    // Even an unselected module would pick this up as a resource on its next compile.
+    let nested = "modules/app/src/main/resources/lib";
+    let rejected = package(root, &["util", "--output-dir", nested], 1);
+    assert!(rejected["error"]["message"].as_str().unwrap().contains("resources directory of app@jvm-3"), "{rejected}");
+    assert!(!root.join(nested).join("util_3.jar").exists());
 }
 
 #[test]
