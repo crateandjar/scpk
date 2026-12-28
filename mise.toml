@@ -61,6 +61,10 @@ run = [
   { task = "test-fast" },
 ]
 
+[tasks.build-local]
+description = "Build and install scpk@local with embedded JVM helpers"
+run = "scripts/build-local.sh"
+
 [tasks.worker]
 description = "Build JVM helper JARs in worker/"
 dir = "worker"

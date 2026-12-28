@@ -45,6 +45,8 @@ On a pull request that changes the workflow or the release scripts, or when run 
 
 ## Between releases
 
+Run `mise run build-local` for a host build with both helpers embedded. It runs `sbt embedHelpers`, stages the two JARs with stable timestamps for unchanged contents, and sets `SCPK_EMBED_HELPERS_DIR` for a locked release build. It replaces `$SCPK_LOCAL_PREFIX/bin/scpk` after the new binary passes `--version`. The default prefix is `~/.local/share/scpk/local`. See [local registration](../README.md#try-it-from-a-checkout) for `mise use scpk@local`. The task creates no tags, archives, attestations or GitHub releases.
+
 Local development builds without `SCPK_EMBED_HELPERS_DIR` find `scpk`'s helper JARs in the checkout's `worker/target/out/jvm` output.
 
 ## Verifying a download

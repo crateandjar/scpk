@@ -8,9 +8,19 @@ There are no published GitHub releases yet. To try `scpk` today, [build it from 
 
 - **JDK 17 or newer (JDK 25+ _strongly_ recommended)** scpk uses AOT caching on java 25+ to speed things up significantly. See [configuring Java](/guide/java).
 
-## Install
+## 1. Build and install locally
 
-Placeholder. Will eventually include install via `mise`, `brew`, `curl`, and `coursier` if we can.
+On macOS or Linux, run these commands from the scpk checkout with mise 2026.12.13 or newer.
+
+```bash
+mise install
+mise run build-local
+export PATH="$HOME/.local/share/scpk/local/bin:$PATH"
+```
+
+The optimized binary includes the compile worker and test runner. You can use it outside the checkout. To enable it per project, follow the [one-time mise link instructions](https://github.com/gatorcse/scpk#try-it-from-a-checkout). Rebuild with `mise run build-local` whenever you want to try newer code.
+
+Change to the directory where you want to create your project.
 
 ## 2. Start a new project
 
