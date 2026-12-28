@@ -99,15 +99,31 @@ through a JDK home: `SCPK_JAVA_HOME`, `JAVA_HOME`, or a `java` on `PATH` inside 
 
 ## Try it from a checkout
 
-A development build finds its JVM helpers (compile worker and test runner) in the checkout's
-`worker/` build output, so build both:
+On macOS or Linux, run these commands from the checkout with mise 2026.12.13 or newer.
+The local build embeds the same two JVM helpers as a release. It installs a standalone
+binary in `~/.local/share/scpk/local/bin` by default.
 
 ```bash
 mise install
-cargo build --release
-(cd worker && sbt package)
-export PATH="$PWD/target/release:$PATH"   # or symlink target/release/scpk onto your PATH
+mise run build-local
+export PATH="$HOME/.local/share/scpk/local/bin:$PATH"
 ```
+
+To select the binary per project with mise, you can skip the `export` and register it once
+instead. The backend alias gives mise a name for the local tool until scpk is in the
+registry. Skip the registration if you already have this link.
+
+```bash
+mise tool-alias set scpk http:scpk
+mise link scpk@local "$HOME/.local/share/scpk/local"
+
+# In the directory where you want to use scpk, with mise activated
+mise use --path mise.local.toml scpk@local
+```
+
+Repeat just `mise run build-local` in the checkout to update the linked binary.
+The task builds the current working tree and leaves the previous install in place if the
+build fails. Set `SCPK_LOCAL_PREFIX` to install under a different prefix.
 
 Then start a project and run it:
 
