@@ -11,10 +11,12 @@ scpk ide idea
 This writes:
 - `.idea/modules.xml` (preserving any non-scpk modules already listed)
 - `.idea/modules/<module>.iml` (one IntelliJ module per scpk module)
-- `.idea/libraries/scpk__*.xml` (dependencies and Scala SDKs)
+- `.idea/libraries/scpk__*.xml` (Scala SDKs and shared project libraries)
 - `.idea/scala_compiler.xml` (compiler profiles, stripping scpk's SemanticDB flags)
 - `.idea/compiler.xml` (per-module `javacOptions` and bytecode target level when configured, removing obsolete `.idea/compiler.xml` if none remain)
 - `.idea/misc.xml` (project JDK, only when missing, marked as scpk-owned, or `--force` is passed)
+
+When scpk manages the only IntelliJ module in a standalone `scpk.yaml` project, it stores JAR paths and dependency scopes directly in the `.iml`. IntelliJ can pick up a new dependency by reloading that one file. Projects with `scpk-workspace.yaml` or additional IntelliJ modules use shared project libraries. Scala SDKs always remain project libraries.
 
 IntelliJ compiles into `.scpk/idea-out/<variant>/`, isolated from CLI builds in `.scpk/out/`.
 
@@ -35,7 +37,10 @@ ide:
 `scpk` marks every file it creates with an XML marker and records the generated file list in `.scpk/idea-out/generated`:
 - Existing `.idea/` files not created by `scpk` are left untouched with a warning unless you pass `--force`.
 - Obsolete `.iml` and `libraries/scpk__*.xml` files from removed modules or dependencies are cleaned up automatically.
-- Setting `ide.idea: true` in `scpk-workspace.yaml` refreshes `.idea/` on every non-frozen `scpk install` using cached sources JARs.
+
+After you run `scpk ide idea` once, each non-frozen `scpk install` refreshes the generated files using cached source JARs. To enable generation from the first install, set `ide.idea: true` in `scpk.yaml` for a single-module project or `scpk-workspace.yaml` for a workspace.
+
+IntelliJ detects these changes through its filesystem refresh. If a new dependency doesn't appear in import completion, try **File → Reload All from Disk** and wait for indexing to finish. If the dependency is still missing, reopen the project.
 
 ::: info Current Limitations
 - Native IntelliJ modules share a dependency list between main and test sources. If the locked classpaths select different versions of a library, IntelliJ tests can see both and load the main version first. Use `scpk test` or run tests through [BSP](/ide/bsp) to use the locked test classpath.
