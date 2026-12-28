@@ -16,7 +16,9 @@ This writes:
 - `.idea/compiler.xml` (per-module `javacOptions` and bytecode target level when configured, removing obsolete `.idea/compiler.xml` if none remain)
 - `.idea/misc.xml` (project JDK, only when missing, marked as scpk-owned, or `--force` is passed)
 
-When scpk manages the only IntelliJ module in a standalone `scpk.yaml` project, it stores JAR paths and dependency scopes directly in the `.iml`. IntelliJ can pick up a new dependency by reloading that one file. Projects with `scpk-workspace.yaml` or additional IntelliJ modules use shared project libraries. Scala SDKs always remain project libraries.
+When scpk manages the module list and all IntelliJ modules, it writes each dependency's JAR paths and scope into every `.iml` that uses it. For example, if `app` depends on `util`, adding a compile dependency to `util` updates both module files. IntelliJ can reload the changed files while the project stays open. The modules share the same cached JARs.
+
+Scala SDKs remain project libraries. If the project includes an unmanaged module or module list, scpk also keeps dependencies as project libraries so existing references continue to work.
 
 IntelliJ compiles into `.scpk/idea-out/<variant>/`, isolated from CLI builds in `.scpk/out/`.
 
