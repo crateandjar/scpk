@@ -1218,7 +1218,7 @@ fn upstream_targets_and_inputs_hash_follow_workspace_test_transitively() {
 }
 
 #[test]
-fn frozen_install_reports_caller_boot_spec_frozen_label() {
+fn frozen_install_reports_a_missing_bridge_by_name() {
     let (dir, ws, graph) = workspace(&[("a", "scala: none\n")]);
     let (repos, _) = repositories(&ws).unwrap();
     let ctx = lock_context(&ws, &Lockfile::default(), false, false).ctx;
@@ -1233,18 +1233,10 @@ fn frozen_install_reports_caller_boot_spec_frozen_label() {
         v.id.clone(),
         VariantLock { inputs_hash: inputs_hash(&ws, &graph, v, &repos, &ctx), ..Default::default() },
     );
+    let bridge = bridge_boot(JAVA_ONLY_SCALA);
+    lock.boot.remove(&bridge);
     lock.write(dir.path()).unwrap();
-
-    let opts = InstallOptions {
-        frozen: true,
-        boot_specs: vec![BootSpec {
-            name: "worker@abc123".into(),
-            roots: vec!["com.example:worker:1.0".into()],
-            transitive: true,
-            frozen_label: Some("the compile worker's dependencies (they change with scpk versions)".into()),
-        }],
-        ..Default::default()
-    };
+    let opts = InstallOptions { frozen: true, ..Default::default() };
     let err = install(&ws, &graph, &test_host(), opts).unwrap_err();
-    assert!(err.to_string().contains("the compile worker's dependencies (they change with scpk versions)"), "{err}");
+    assert!(matches!(err, InstallError::Stale(ref names) if names == &[bridge]), "{err}");
 }

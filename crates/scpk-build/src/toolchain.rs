@@ -26,7 +26,7 @@ pub enum CompileError {
 pub fn install_options() -> InstallOptions {
     InstallOptions {
         runtime: std::env::var_os("SCPK_TEST_SKIP_BOOT").is_none().then(worker::helper_lock),
-        ..InstallOptions::with_boot_specs(Vec::new())
+        ..InstallOptions::default()
     }
 }
 
@@ -102,7 +102,13 @@ pub fn ensure_without_restore(
     system: Option<&str>,
 ) -> Result<Installed, InstallError> {
     jdk::check_worker().map_err(InstallError::Systems)?;
-    install::ensure_without_restore(ws, graph, frozen, system, jdk::host(), &[])
+    let host = jdk::host();
+    let opts = InstallOptions {
+        frozen: frozen || scpk_fs::fs_util::in_ci(),
+        restore: install::RestoreSystems::MetadataOnly(system.unwrap_or(&host.system).to_owned()),
+        ..InstallOptions::default()
+    };
+    install::install(ws, graph, host, opts)
 }
 
 pub struct Toolchain<'a> {

@@ -14,7 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ws = workspace::load(dir.path())?;
     let graph = Graph::build(&ws)?;
     let specs = scpk_jvm::worker::boot_specs();
-    let opts = InstallOptions::with_boot_specs(specs.clone());
+    let opts = InstallOptions { boot_specs: specs.clone(), ..Default::default() };
     install::install(&ws, &graph, scpk_jvm::jdk::host(), opts)?;
     let mut lock = Lockfile::read(dir.path())?.ok_or("missing helper lock")?;
     lock.variants.clear();

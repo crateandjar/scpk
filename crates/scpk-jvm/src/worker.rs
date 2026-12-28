@@ -58,18 +58,8 @@ pub fn boot_specs() -> Vec<scpk_model::lockfile::BootSpec> {
         text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string).collect()
     };
     vec![
-        scpk_model::lockfile::BootSpec {
-            name: worker_boot(),
-            roots: lines(COMPILE_WORKER_DEPS),
-            transitive: true,
-            frozen_label: None,
-        },
-        scpk_model::lockfile::BootSpec {
-            name: test_runner_boot(),
-            roots: lines(TEST_RUNNER_DEPS),
-            transitive: true,
-            frozen_label: None,
-        },
+        scpk_model::lockfile::BootSpec { name: worker_boot(), roots: lines(COMPILE_WORKER_DEPS), transitive: true },
+        scpk_model::lockfile::BootSpec { name: test_runner_boot(), roots: lines(TEST_RUNNER_DEPS), transitive: true },
     ]
 }
 

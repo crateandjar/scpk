@@ -215,7 +215,7 @@ impl Classpath {
     }
 
     /// The entries on every system, in order. On a projection ([`Lockfile::project`], which is
-    /// what `install::ensure` returns) that is the whole classpath.
+    /// what `install::install` returns) that is the whole classpath.
     pub fn common(&self) -> Vec<&ClasspathEntry> {
         match self {
             Classpath::List(l) => l.iter().filter(|e| e.systems.is_none()).map(|e| &e.entry).collect(),
@@ -526,7 +526,7 @@ impl ProjectedLock {
             let existing = self.lock.artifacts.entry(key.clone()).or_insert_with(|| pin.clone());
             if existing.sha256 != pin.sha256 || existing.size != pin.size {
                 return Err(format!(
-                    "{key} has conflicting checksums or sizes in {LOCK_FILE} and scpk's embedded helper lock"
+                    "{key} has conflicting checksums or sizes in {LOCK_FILE} and scpk's embedded helper lock\n  help: check whether your repository or mirror serves a modified artifact and verify its origin before refreshing the project lock"
                 ));
             }
         }
@@ -581,8 +581,6 @@ pub struct BootSpec {
     pub name: String,
     pub roots: Vec<String>,
     pub transitive: bool,
-    /// Human-readable description shown in `--frozen` stale-lock errors (defaults to `name`).
-    pub frozen_label: Option<String>,
 }
 
 /// Key each embedded classpath by its root list. Normalize Git checkout line endings so a

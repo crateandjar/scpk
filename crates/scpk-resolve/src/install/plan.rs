@@ -445,12 +445,7 @@ fn native_specs(
 /// Boot closures (compiler, bridge, and for Scala 3.8+, the separate REPL) for a Scala version.
 pub(super) fn boot_roots(full: &str) -> Vec<BootSpec> {
     let binary = scpk_model::coord::scala_binary_version(full);
-    let root = |name: String, root: String, transitive: bool| BootSpec {
-        name,
-        roots: vec![root],
-        transitive,
-        frozen_label: None,
-    };
+    let root = |name: String, root: String, transitive: bool| BootSpec { name, roots: vec![root], transitive };
     if binary == "3" {
         let mut roots = vec![
             root(format!("scala-compiler@{full}"), format!("org.scala-lang:scala3-compiler_3:{full}"), true),
@@ -535,7 +530,6 @@ pub(super) fn semanticdb_roots(ws: &Workspace) -> Result<Vec<BootSpec>, InstallE
                 name: format!("semanticdb@{full}+{version}"),
                 roots: vec![format!("org.scalameta:semanticdb-scalac_{full}:{version}")],
                 transitive: false,
-                frozen_label: None,
             })
         })
         .collect()
