@@ -11,7 +11,7 @@ use scpk_model::lockfile::{ClasspathEntry, ClasspathKind};
 use scpk_model::out_layout::VariantOut;
 use serde::{Deserialize, Serialize};
 
-use super::{Artifact, Event, Job, Kind, Reporter, Toolchain, classes, jar_stem, manifest, write_jar};
+use super::{Artifact, Event, Job, Kind, Reporter, Toolchain, classes, jar_fingerprint, jar_stem, manifest, write_jar};
 
 const INDEX: &str = ".scpk-app.json";
 const JAR: &str = "app.jar";
@@ -32,9 +32,68 @@ pub struct Distribution {
 struct Inventory {
     variant: String,
     files: BTreeMap<String, String>,
+    /// Input fingerprints for workspace JARs. External JARs use the lock's hashes directly.
+    #[serde(default)]
+    inputs: BTreeMap<String, String>,
     /// Accepted old hashes during publication, in case the process is interrupted.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     previous: BTreeMap<String, String>,
+}
+
+struct Current {
+    original: Option<Vec<u8>>,
+    old: Option<Inventory>,
+}
+
+impl Current {
+    fn read(root: &Path, variant: &str) -> io::Result<Self> {
+        let index = root.join(INDEX);
+        if index.is_symlink() || (index.try_exists()? && !index.is_file()) {
+            return Err(io::Error::other(format!("expected a regular file at {}", index.display())));
+        }
+        let original = index.try_exists()?.then(|| fs::read(&index)).transpose()?;
+        let old = if let Some(bytes) = &original {
+            let saved: Inventory = serde_json::from_slice(bytes)
+                .map_err(|e| io::Error::other(format!("invalid {}: {e}", index.display())))?;
+            if saved.variant != variant {
+                return Err(io::Error::other(format!("{} belongs to {}", root.display(), saved.variant)));
+            }
+            Some(saved)
+        } else {
+            None
+        };
+        Ok(Self { original, old })
+    }
+
+    // Publication still verifies all existing file hashes and refuses edits.
+    // After interruption, restage to handle a mix of old and new versions.
+    fn reusable(&self, path: &Path) -> Option<&Inventory> {
+        let saved = self.old.as_ref()?;
+        (saved.previous.is_empty() && path.is_file()).then_some(saved)
+    }
+}
+
+struct Staging<'a> {
+    current: &'a Current,
+    root: &'a Path,
+    dir: &'a Path,
+    inputs: BTreeMap<String, String>,
+}
+
+impl Staging<'_> {
+    fn jar(&mut self, relative: &Path, manifest: &[u8], classes_dir: &Path) -> io::Result<String> {
+        let key = fs_util::slash_path(relative);
+        let entries = classes(classes_dir)?;
+        let input = jar_fingerprint(manifest, &entries)?;
+        self.inputs.insert(key.to_owned(), input.clone());
+        if let Some(saved) = self.current.reusable(&self.root.join(relative))
+            && saved.inputs.get(&key) == Some(&input)
+            && let Some(hash) = saved.files.get(&key)
+        {
+            return Ok(hash.clone());
+        }
+        write_jar(&self.dir.join(relative), manifest, entries)
+    }
 }
 
 pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::Result<bool> {
@@ -60,19 +119,22 @@ pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::R
     let bin = dir.join("bin");
     fs::create_dir(&lib)?;
     fs::create_dir(&bin)?;
+    let current = Current::read(root, &v.id)?;
+    let mut staging = Staging { current: &current, root, dir, inputs: BTreeMap::new() };
     let mut files = BTreeMap::new();
     let mut classpath = Vec::new();
     let locked = tc.lock.variant(&v.id).ok_or_else(|| io::Error::other("missing application in lockfile"))?;
     for (i, entry) in ClasspathKind::Runtime.entries(locked).into_iter().enumerate() {
-        let (name, digest) = match entry {
+        let (relative, digest) = match entry {
             ClasspathEntry::Module { module, test: false } => {
                 let upstream =
                     tc.ws.variant(module).ok_or_else(|| io::Error::other(format!("unknown module {module}")))?;
                 let stem = jar_stem(upstream).map_err(|e| io::Error::other(e.message))?;
                 let name = library_name(i, &format!("{stem}.jar"));
                 let out = VariantOut::new(&tc.ws.root, module);
-                let digest = write_jar(&lib.join(&name), &manifest(None, &[]), classes(&out.classes())?)?;
-                (name, digest)
+                let relative = Path::new("lib").join(&name);
+                let digest = staging.jar(&relative, &manifest(None, &[]), &out.classes())?;
+                (fs_util::slash_path(&relative), digest)
             }
             ClasspathEntry::Module { test: true, .. } => {
                 return Err(io::Error::other("unexpected test classes on application runtime classpath"));
@@ -84,22 +146,26 @@ pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::R
                     .and_then(|n| n.to_str())
                     .ok_or_else(|| io::Error::other(format!("invalid artifact path for {key}")))?;
                 let name = library_name(i, file);
-                let dest = lib.join(&name);
-                fs::copy(&source, &dest).map_err(|e| io::Error::other(format!("copying {key}: {e}")))?;
-                let digest = fs_util::sha256_file(&dest)?;
-                if !tc.lock.artifact(key).is_some_and(|pin| pin.sha256 == digest) {
-                    return Err(io::Error::other(format!(
-                        "{key} differs from the lockfile. Run scpk install --verify"
-                    )));
+                let relative = format!("lib/{name}");
+                let pin = tc.lock.artifact(key).ok_or_else(|| io::Error::other(format!("missing pin for {key}")))?;
+                if current.reusable(&root.join("lib").join(&name)).and_then(|old| old.files.get(&relative))
+                    != Some(&pin.sha256)
+                {
+                    let dest = lib.join(&name);
+                    fs::copy(&source, &dest).map_err(|e| io::Error::other(format!("copying {key}: {e}")))?;
+                    if fs_util::sha256_file(&dest)? != pin.sha256 {
+                        return Err(io::Error::other(format!(
+                            "{key} differs from the lockfile. Run scpk install --verify"
+                        )));
+                    }
                 }
-                (name, digest)
+                (relative, pin.sha256.clone())
             }
         };
-        let relative = format!("lib/{name}");
         files.insert(relative.clone(), digest);
         classpath.push(relative);
     }
-    let sha256 = write_jar(&dir.join(JAR), &manifest(Some(main), &classpath), classes(&job.out.classes())?)?;
+    let sha256 = staging.jar(Path::new(JAR), &manifest(Some(main), &classpath), &job.out.classes())?;
     files.insert(JAR.into(), sha256.clone());
     let unix = bin.join(&v.module);
     let batch = bin.join(format!("{}.bat", v.module));
@@ -116,8 +182,8 @@ pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::R
         files.insert(fs_util::rel_slash_path(dir, file), fs_util::sha256_file(file)?);
     }
     let launchers = [unix, batch].map(|p| root.join("bin").join(p.file_name().unwrap()));
-    let next = Inventory { variant: v.id.clone(), files, previous: BTreeMap::new() };
-    let changed = publish(root, dir, &next)?;
+    let next = Inventory { variant: v.id.clone(), files, inputs: staging.inputs, previous: BTreeMap::new() };
+    let changed = publish(root, dir, current, &next)?;
     reporter.emit(Event::Artifact(Artifact {
         variant: v.id.clone(),
         kind: Kind::App,
@@ -208,22 +274,9 @@ fn relative_path(key: &str, next: &Inventory) -> io::Result<PathBuf> {
     Err(io::Error::other(format!("invalid path {key:?} in {INDEX}")))
 }
 
-fn publish(root: &Path, stage: &Path, next: &Inventory) -> io::Result<bool> {
+fn publish(root: &Path, stage: &Path, current: Current, next: &Inventory) -> io::Result<bool> {
     let index = root.join(INDEX);
-    if index.is_symlink() || (index.try_exists()? && !index.is_file()) {
-        return Err(io::Error::other(format!("expected a regular file at {}", index.display())));
-    }
-    let original = index.try_exists()?.then(|| fs::read(&index)).transpose()?;
-    let old = if let Some(bytes) = &original {
-        let saved: Inventory =
-            serde_json::from_slice(bytes).map_err(|e| io::Error::other(format!("invalid {}: {e}", index.display())))?;
-        if saved.variant != next.variant {
-            return Err(io::Error::other(format!("{} belongs to {}", root.display(), saved.variant)));
-        }
-        Some(saved)
-    } else {
-        None
-    };
+    let Current { original, old } = current;
     let mut replace = Vec::new();
     let mut install = Vec::new();
     let mut unchanged = BTreeSet::new();
@@ -274,7 +327,7 @@ fn publish(root: &Path, stage: &Path, next: &Inventory) -> io::Result<bool> {
     if install.is_empty()
         && replace.is_empty()
         && root.join("lib").is_dir()
-        && old.as_ref().is_some_and(|o| o.previous.is_empty() && o.files == next.files)
+        && old.as_ref().is_some_and(|o| o.previous.is_empty() && o.files == next.files && o.inputs == next.inputs)
     {
         return Ok(false);
     }

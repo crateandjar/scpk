@@ -349,6 +349,12 @@ testDependencies: {tests: 'workspace:*'}
     assert!(entries(&dir.join("lib/0000-runtime.jar")).contains_key("Helper.class"));
     let again = package(root, &args, 0);
     assert!(statuses(&again).contains(&("app@jvm#package".into(), "upToDate".into())));
+    let resources = root.join("modules/runtime/src/main/resources");
+    fs::create_dir_all(&resources).unwrap();
+    fs::write(resources.join("runtime.conf"), "changed").unwrap();
+    let updated = package(root, &args, 0);
+    assert_eq!(doc["artifacts"][0]["sha256"], updated["artifacts"][0]["sha256"]);
+    assert_eq!(entries(&dir.join("lib/0000-runtime.jar"))["runtime.conf"], b"changed");
     let moved = root.join("with spaces ! % #");
     fs::rename(&dir, &moved).unwrap();
     let launch = moved.join("bin").join(if cfg!(windows) { "app.bat" } else { "app" });

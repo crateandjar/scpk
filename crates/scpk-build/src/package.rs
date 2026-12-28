@@ -327,17 +327,7 @@ impl Job<'_> {
         entries: Entries,
         reporter: &Reporter,
     ) -> io::Result<bool> {
-        // Resource-only edits can leave the Zinc fingerprint unchanged. Hash the
-        // actual entries, including relative names, separately for each classifier.
-        let mut hash = Sha256::new();
-        hash.update(b"scpk-jar-v3\0");
-        hash.update(manifest);
-        for (name, file) in &entries {
-            hash.update(name.as_bytes());
-            hash.update([0]);
-            hash.update(fs_util::sha256_file(file)?);
-        }
-        let fingerprint = fs_util::hex(&hash.finalize());
+        let fingerprint = jar_fingerprint(manifest, &entries)?;
         let stamp = match kind {
             Kind::Jar | Kind::App => self.out.jar_fingerprint(),
             Kind::Sources => self.out.sources_jar_fingerprint(),
@@ -364,6 +354,20 @@ impl Job<'_> {
         }));
         Ok(hit.is_none())
     }
+}
+
+fn jar_fingerprint(manifest: &[u8], entries: &Entries) -> io::Result<String> {
+    // Resource-only edits can leave the Zinc fingerprint unchanged. Hash the
+    // actual entries, including relative names, separately for each classifier.
+    let mut hash = Sha256::new();
+    hash.update(b"scpk-jar-v3\0");
+    hash.update(manifest);
+    for (name, file) in entries {
+        hash.update(name.as_bytes());
+        hash.update([0]);
+        hash.update(fs_util::sha256_file(file)?);
+    }
+    Ok(fs_util::hex(&hash.finalize()))
 }
 
 fn owned_jar(path: &Path) -> io::Result<bool> {
