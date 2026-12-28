@@ -84,6 +84,8 @@ pub enum RestoreSystems {
     /// This system's only, not the host's (`scpk classpath --system`): the host may well be
     /// outside the lock's set, as when packaging for Linux on a Mac.
     Only(String),
+    /// Compile on the host and stage this variant's runtime from the same lock snapshot.
+    Package { variant: String, system: String },
     /// Restore no artifact files: only ensure the lockfile is up to date (`scpk why`, which
     /// queries POMs via the resolver's `graph` method and works offline without cached JARs).
     MetadataOnly(String),
@@ -96,6 +98,8 @@ pub struct Installed {
     /// From the same lock snapshot as the projected classpath, for metadata-only queries.
     pub graphs: Option<crate::lock_graph::Index>,
     pub lock: ProjectedLock,
+    /// Additional target projection when packaging for an explicit system.
+    pub package_lock: Option<ProjectedLock>,
     pub summary: InstallSummary,
     /// Metadata-only callers report this in their own notices.
     pub outside_note: Option<String>,
@@ -549,6 +553,7 @@ fn lock_stamp(ws: &Workspace) -> Option<(SystemTime, u64)> {
 
 struct RestoreOutcome {
     projection: ProjectedLock,
+    package_lock: Option<ProjectedLock>,
     outside_note: Option<String>,
     lock_stamp: Option<(SystemTime, u64)>,
     lockfile_written: bool,
@@ -980,6 +985,24 @@ fn write_and_restore(
     msgs.notes.extend(env.host.note.clone());
     let RestorePlan { lock: mut projection, mut keys, outside_note } =
         restore_plan(&lock, &env.host.system, &env.opts.restore, &mut msgs.notes)?;
+    let package_lock = if let RestoreSystems::Package { variant, system } = &env.opts.restore {
+        if !lock.systems.contains(system) {
+            return Err(InstallError::Systems(format!(
+                "{system} is not locked. Add it to `lock.systems` in {} and run `scpk install`",
+                env.ws.settings_file()
+            )));
+        }
+        let target = lock.project(system).expect("locked system");
+        let v = target.variant(variant).ok_or_else(|| InstallError::Stale(vec![variant.clone()]))?;
+        for entry in ClasspathKind::Runtime.entries(v) {
+            if let ClasspathEntry::Artifact(key) = entry {
+                keys.insert(key.clone());
+            }
+        }
+        Some(target)
+    } else {
+        None
+    };
     // No helper resolution, graph evidence or persisted entries. Attach before writing so
     // conflicting pins fail without changing the workspace. The projection carries metadata
     // for all systems, including the additional keys of --all-systems.
@@ -1056,6 +1079,7 @@ fn write_and_restore(
 
     Ok(RestoreOutcome {
         projection,
+        package_lock,
         outside_note,
         lock_stamp,
         lockfile_written,
@@ -1113,8 +1137,16 @@ fn install_moving(
     if !matches!(&opts.restore, RestoreSystems::MetadataOnly(system) if lock.systems.contains(system)) {
         graphs = None;
     }
-    let RestoreOutcome { projection, outside_note, lock_stamp, lockfile_written, fetch, notices, fetch_ms } =
-        write_and_restore(&env, &plan, lock, install_lock, written_lock, &mut msgs)?;
+    let RestoreOutcome {
+        projection,
+        package_lock,
+        outside_note,
+        lock_stamp,
+        lockfile_written,
+        fetch,
+        notices,
+        fetch_ms,
+    } = write_and_restore(&env, &plan, lock, install_lock, written_lock, &mut msgs)?;
 
     let up_to_date = plan.hashes.len() - plan.stale.len();
     let summary = InstallSummary {
@@ -1130,7 +1162,7 @@ fn install_moving(
         resolve_ms,
         fetch_ms,
     };
-    Ok(Installed { graphs, lock: projection, summary, outside_note, lock_stamp })
+    Ok(Installed { graphs, lock: projection, package_lock, summary, outside_note, lock_stamp })
 }
 
 /// Adds the notice about ignored settings of other tools to an error from contacting the

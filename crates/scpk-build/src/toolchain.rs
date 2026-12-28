@@ -72,8 +72,19 @@ pub fn ensure_with_cancel(
     frozen: bool,
     cancelled: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<Installed, InstallError> {
+    ensure_build(ws, graph, frozen, cancelled, install::RestoreSystems::Host)
+}
+
+pub fn ensure_build(
+    ws: &Workspace,
+    graph: &Graph,
+    frozen: bool,
+    cancelled: Option<&std::sync::atomic::AtomicBool>,
+    restore: install::RestoreSystems,
+) -> Result<Installed, InstallError> {
     jdk::check_worker().map_err(InstallError::Systems)?;
     let mut opts = install_options();
+    opts.restore = restore;
     opts.frozen = frozen || scpk_fs::fs_util::in_ci();
     install::install_with_cancel(ws, graph, jdk::host(), opts, cancelled)
 }

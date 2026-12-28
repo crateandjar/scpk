@@ -78,7 +78,7 @@ pub fn prepare<'a>(
     if matches!(program, Program::Console { .. }) {
         console::validate_console(variant).map_err(|error| setup.failure(InstallError::Usage(error)))?;
     }
-    let (lock, install) = setup.finish(&graph, request.preview)?;
+    let (lock, _, install) = setup.finish(&graph, request.preview, Default::default())?;
     execution.emit(Message::Prepared { install: &install, test_dep_notice: None });
     let tc = Toolchain::new(&ws, &lock)?;
     if let Some(outcome) = execution.compile_for_launch(&tc, &graph, &id, tests, name)? {

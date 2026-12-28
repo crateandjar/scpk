@@ -146,10 +146,21 @@ fn run(cli: Cli) -> Result<(), Failure> {
             selectors.extend(targets);
             build::execute(&start, &selectors, cli.json, Operation::Compile { tests, frozen }, use_daemon)
         }
-        Command::Package { targets, sources, main, output, output_dir, frozen } => {
+        Command::Package { mut targets, app, system, sources, main, output, output_dir, frozen } => {
             let mut selectors = cli.filter;
-            selectors.extend(targets);
-            let options = scpk_api::build::PackageOptions { sources, main, output, output_dir };
+            let app = if app {
+                if targets.len() > 1 {
+                    return Err(Failure::usage("--app takes a single application".into()));
+                }
+                Some(scpk_api::build::AppOptions { target: targets.pop(), system })
+            } else {
+                if system.is_some() {
+                    return Err(Failure::usage("--system requires --app".into()));
+                }
+                selectors.extend(targets);
+                None
+            };
+            let options = scpk_api::build::PackageOptions { sources, main, output, output_dir, app };
             build::execute(&start, &selectors, cli.json, Operation::Package { options, frozen }, use_daemon)
         }
         Command::Test(args) => {

@@ -229,9 +229,9 @@ fn lookup_plugin(fqcn: &str) -> Option<PluginSpec<'_>> {
             Some(PluginSpec {
                 display_name: "sbt-native-packager",
                 kind: PluginMappingKind::Manual,
-                summary: "Docker/native packaging is not built into `scpk`",
+                summary: "Docker and native installer settings require manual migration",
                 help: Some(
-                    "package outputs with a `Dockerfile` / `mise` task consuming `scpk compile` and `scpk classpath --kind runtime`",
+                    "stage a JVM application with `scpk package <module> --app --output-dir dist` and copy `dist/` into your Docker image",
                 ),
                 warn: true,
             })

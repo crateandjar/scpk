@@ -1,0 +1,291 @@
+//! Relocatable JVM distributions. The classpath order comes from the runtime
+//! projection, never a directory listing or a second dependency traversal.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use scpk_fs::{fs_util, journal::Writer};
+use scpk_model::lockfile::{ClasspathEntry, ClasspathKind};
+use scpk_model::out_layout::VariantOut;
+use serde::{Deserialize, Serialize};
+
+use super::{Artifact, Event, Job, Kind, Reporter, Toolchain, classes, jar_stem, manifest, write_jar};
+
+const INDEX: &str = ".scpk-app.json";
+const JAR: &str = "app.jar";
+const OPTIONS: &str = "jvm.options";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Distribution {
+    pub directory: PathBuf,
+    pub main_class: String,
+    pub system: String,
+    pub launchers: [PathBuf; 2],
+    pub classpath: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Inventory {
+    variant: String,
+    files: BTreeMap<String, String>,
+}
+
+pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::Result<bool> {
+    let root = job.binary.parent().expect("app.jar has a parent");
+    let v = job.variant;
+    let main = job.main.as_deref().expect("validated application main class");
+    if root.is_symlink() || (job.managed && job.out.package_dir().is_symlink()) {
+        return Err(io::Error::other("the application directory cannot be a symlink"));
+    }
+    fs::create_dir_all(root)?;
+    for dir in ["lib", "bin"] {
+        let path = root.join(dir);
+        if path.is_symlink() || (path.try_exists()? && !path.is_dir()) {
+            return Err(io::Error::other(format!("expected a regular directory at {}", path.display())));
+        }
+    }
+    let stage = tempfile::Builder::new().prefix(".scpk-stage-").tempdir_in(root)?;
+    let dir = stage.path();
+    let lib = dir.join("lib");
+    let bin = dir.join("bin");
+    fs::create_dir(&lib)?;
+    fs::create_dir(&bin)?;
+    let mut files = BTreeMap::new();
+    let mut classpath = Vec::new();
+    let locked = tc.lock.variant(&v.id).ok_or_else(|| io::Error::other("missing application in lockfile"))?;
+    for (i, entry) in ClasspathKind::Runtime.entries(locked).into_iter().enumerate() {
+        let (name, digest) = match entry {
+            ClasspathEntry::Module { module, test: false } => {
+                let upstream =
+                    tc.ws.variant(module).ok_or_else(|| io::Error::other(format!("unknown module {module}")))?;
+                let stem = jar_stem(upstream).map_err(|e| io::Error::other(e.message))?;
+                let name = library_name(i, &format!("{stem}.jar"));
+                let out = VariantOut::new(&tc.ws.root, module);
+                let digest = write_jar(&lib.join(&name), &manifest(None, &[]), classes(&out.classes())?)?;
+                (name, digest)
+            }
+            ClasspathEntry::Module { test: true, .. } => {
+                return Err(io::Error::other("unexpected test classes on application runtime classpath"));
+            }
+            ClasspathEntry::Artifact(key) => {
+                let source = tc.file(key).map_err(io::Error::other)?;
+                let file = source
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or_else(|| io::Error::other(format!("invalid artifact path for {key}")))?;
+                let name = library_name(i, file);
+                let dest = lib.join(&name);
+                fs::copy(&source, &dest).map_err(|e| io::Error::other(format!("copying {key}: {e}")))?;
+                let digest = fs_util::sha256_file(&dest)?;
+                if !tc.lock.artifact(key).is_some_and(|pin| pin.sha256 == digest) {
+                    return Err(io::Error::other(format!(
+                        "{key} differs from the lockfile. Run scpk install --verify"
+                    )));
+                }
+                (name, digest)
+            }
+        };
+        let relative = format!("lib/{name}");
+        files.insert(relative.clone(), digest);
+        classpath.push(relative);
+    }
+    let sha256 = write_jar(&dir.join(JAR), &manifest(Some(main), &classpath), classes(&job.out.classes())?)?;
+    files.insert(JAR.into(), sha256.clone());
+    let unix = bin.join(&v.module);
+    let batch = bin.join(format!("{}.bat", v.module));
+    fs::write(&unix, UNIX)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&unix, fs::Permissions::from_mode(0o755))?;
+    }
+    fs::write(&batch, WINDOWS.replace('\n', "\r\n"))?;
+    let options = dir.join(OPTIONS);
+    fs::write(&options, java_options(&v.jvm_options)?)?;
+    for file in [&unix, &batch, &options] {
+        files.insert(fs_util::rel_slash_path(dir, file), fs_util::sha256_file(file)?);
+    }
+    let launchers = [unix, batch].map(|p| root.join("bin").join(p.file_name().unwrap()));
+    let next = Inventory { variant: v.id.clone(), files };
+    let changed = publish(root, dir, &next)?;
+    reporter.emit(Event::Artifact(Artifact {
+        variant: v.id.clone(),
+        kind: Kind::App,
+        path: job.binary.clone(),
+        size: fs::metadata(&job.binary)?.len(),
+        sha256,
+        distribution: Some(Distribution {
+            directory: root.to_owned(),
+            main_class: main.to_owned(),
+            system: tc.lock.system().into(),
+            launchers,
+            classpath,
+        }),
+    }));
+    Ok(changed)
+}
+
+// Different groups can publish the same filename. An ordinal preserves their
+// identities, and URL-safe names keep manifest Class-Path independent of the OS.
+fn library_name(index: usize, filename: &str) -> String {
+    let safe: String = filename
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+        .collect();
+    format!("{index:04}-{safe}")
+}
+
+// Keep configuration out of both shell interpreters. Java reads one quoted
+// option per line from this argument file, including spaces and literal quotes.
+fn java_options(options: &[String]) -> io::Result<String> {
+    let mut text = String::new();
+    for opt in options {
+        text.push('"');
+        for c in opt.chars() {
+            match c {
+                '\0' => return Err(io::Error::other("NUL in jvmOptions")),
+                '\n' => text.push_str("\\n"),
+                '\r' => text.push_str("\\r"),
+                '\\' | '"' => {
+                    text.push('\\');
+                    text.push(c);
+                }
+                _ => text.push(c),
+            }
+        }
+        text.push_str("\"\n");
+    }
+    Ok(text)
+}
+
+const UNIX: &str = r#"#!/bin/sh
+set -eu
+base=$(CDPATH= cd -P "$(dirname "$0")/.." && pwd)
+exec "${JAVA_HOME:+$JAVA_HOME/bin/}java" "@$base/jvm.options" -jar "$base/app.jar" "$@"
+"#;
+
+const WINDOWS: &str = r#"@echo off
+setlocal DisableDelayedExpansion
+set "java_exe=java.exe"
+if defined JAVA_HOME set "java_exe=%JAVA_HOME%\bin\java.exe"
+"%java_exe%" "@%~dp0..\jvm.options" -jar "%~dp0..\app.jar" %*
+exit /b %errorlevel%
+"#;
+
+// Never take arbitrary filesystem paths from a previous distribution's index.
+fn relative_path(key: &str, next: &Inventory) -> io::Result<PathBuf> {
+    if matches!(key, JAR | OPTIONS) {
+        return Ok(PathBuf::from(key));
+    }
+    if let Some((dir @ ("lib" | "bin"), name)) = key.split_once('/')
+        && (if dir == "bin" {
+            next.files.contains_key(key)
+        } else {
+            name.split_once('-').is_some_and(|(n, _)| n.len() >= 4 && n.bytes().all(|b| b.is_ascii_digit()))
+        })
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        return Ok(Path::new(dir).join(name));
+    }
+    Err(io::Error::other(format!("invalid path {key:?} in {INDEX}")))
+}
+
+fn publish(root: &Path, stage: &Path, next: &Inventory) -> io::Result<bool> {
+    let index = root.join(INDEX);
+    if index.is_symlink() || (index.try_exists()? && !index.is_file()) {
+        return Err(io::Error::other(format!("expected a regular file at {}", index.display())));
+    }
+    let old = if index.try_exists()? {
+        let saved: Inventory = serde_json::from_slice(&fs::read(&index)?)
+            .map_err(|e| io::Error::other(format!("invalid {}: {e}", index.display())))?;
+        if saved.variant != next.variant {
+            return Err(io::Error::other(format!("{} belongs to {}", root.display(), saved.variant)));
+        }
+        Some(saved)
+    } else {
+        None
+    };
+    let mut replace = Vec::new();
+    let mut install = Vec::new();
+    let mut unchanged = std::collections::BTreeSet::new();
+    if let Some(previous) = &old {
+        for (key, hash) in &previous.files {
+            let relative = relative_path(key, next)?;
+            let path = root.join(&relative);
+            if !path.is_symlink() && !path.try_exists()? {
+                continue;
+            }
+            if path.is_symlink() || !path.is_file() || fs_util::sha256_file(&path)? != *hash {
+                return Err(io::Error::other(format!("refusing to replace modified file {}", path.display())));
+            }
+            #[cfg(unix)]
+            let executable_matches = {
+                use std::os::unix::fs::PermissionsExt;
+                !key.starts_with("bin/")
+                    || (path.metadata()?.permissions().mode() & 0o111)
+                        == (stage.join(&relative).metadata()?.permissions().mode() & 0o111)
+            };
+            #[cfg(not(unix))]
+            let executable_matches = true;
+            if next.files.get(key) == Some(hash) && executable_matches {
+                unchanged.insert(key);
+            } else {
+                replace.push(relative);
+            }
+        }
+    }
+    for key in next.files.keys() {
+        if unchanged.contains(key) {
+            continue;
+        }
+        let relative = relative_path(key, next)?;
+        let path = root.join(&relative);
+        if path.is_symlink() || (path.try_exists()? && !replace.contains(&relative)) {
+            return Err(io::Error::other(format!("refusing to overwrite unrelated file {}", path.display())));
+        }
+        install.push(relative);
+    }
+    if install.is_empty()
+        && replace.is_empty()
+        && root.join("lib").is_dir()
+        && old.as_ref().is_some_and(|o| o.files == next.files)
+    {
+        return Ok(false);
+    }
+    fs::write(stage.join(INDEX), serde_json::to_vec_pretty(next)?)?;
+    if old.is_some() {
+        replace.push(INDEX.into());
+    }
+    install.push(INDEX.into());
+
+    // Rename on the destination filesystem and roll back in reverse order if
+    // publication fails. Backups stay outside staging until rollback succeeds.
+    let backup = tempfile::Builder::new().prefix(".scpk-backup-").tempdir_in(root)?;
+    let mut writer = Writer::default();
+    let result = (|| {
+        writer.create_dir_all(&root.join("lib"))?;
+        writer.create_dir_all(&root.join("bin"))?;
+        for (i, path) in replace.iter().enumerate() {
+            writer.rename(&root.join(path), &backup.path().join(i.to_string()))?;
+        }
+        for path in install {
+            writer.rename(&stage.join(&path), &root.join(path))?;
+        }
+        Ok::<_, scpk_fs::journal::WriteError>(())
+    })();
+    if let Err(e) = result {
+        if !writer.undo_checked().is_empty() {
+            return Err(io::Error::other(format!(
+                "{}. Incomplete rollback, backups in {}",
+                e.0,
+                backup.keep().display()
+            )));
+        }
+        return Err(io::Error::other(e.0));
+    }
+    Ok(true)
+}
