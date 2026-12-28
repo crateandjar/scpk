@@ -83,13 +83,18 @@ impl Rules {
         {
             return None;
         }
-        let file = upper.rsplit('/').next().unwrap();
-        if !file.ends_with(".CLASS")
-            && !file.ends_with(".TASTY")
-            && (upper.starts_with("META-INF/LICENSES/")
-                || ["LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT"].iter().any(|prefix| {
-                    file.strip_prefix(prefix)
-                        .is_some_and(|tail| tail.is_empty() || tail.starts_with(['.', '-', '_', ' ']) || tail == "S")
+        // A nested resource such as com/acme/license.properties or a
+        // provider descriptor can be part of the program's runtime contract.
+        let file = upper.strip_prefix("META-INF/").unwrap_or(&upper);
+        if upper.starts_with("META-INF/LICENSES/")
+            || (!file.contains('/')
+                && !file.ends_with(".CLASS")
+                && !file.ends_with(".TASTY")
+                && ["LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT"].iter().any(|prefix| {
+                    file.strip_prefix(prefix).is_some_and(|tail| {
+                        matches!(tail, "" | "S" | ".TXT" | ".MD" | ".HTML" | ".RST")
+                            || tail.starts_with(['-', '_', ' '])
+                    })
                 }))
         {
             return Some(Strategy::Notices);
@@ -130,6 +135,12 @@ pub(super) fn write(job: &Job<'_>, tc: &Toolchain, rules: &Rules, reporter: &Rep
                 (variant.id.as_str(), Source::Workspace(entries), digest)
             }
             RuntimeEntry::Jar { key, source, digest } => {
+                // ZIP-based types such as AAR have different classpath semantics.
+                if !crate::sources::is_jar(key) {
+                    return Err(io::Error::other(format!(
+                        "cannot assemble {key}: --assembly requires runtime dependencies in JAR format"
+                    )));
+                }
                 if fs_util::sha256_file(&source)? != *digest {
                     return Err(io::Error::other(format!(
                         "{key} differs from the lockfile. Run scpk install --verify"

@@ -574,7 +574,9 @@ fn fixture_jar(files: &[(&str, &str)]) -> Vec<u8> {
 fn assembly_workspace(dependency: &[(&str, &str)]) -> (tempfile::TempDir, crate::support::Server) {
     use crate::support::{Server, hello_repo_files};
     let ws = tempfile::tempdir().unwrap();
-    let server = Server::maven(hello_repo_files(&fixture_jar(dependency)), None);
+    let mut files = hello_repo_files(&fixture_jar(dependency));
+    files.insert("/maven/com/example/hello/1.0/hello-1.0.aar".into(), fixture_jar(&[("classes.jar", "nested")]));
+    let server = Server::maven(files, None);
     fs::write(
         ws.path().join("scpk.yaml"),
         format!(
@@ -596,6 +598,21 @@ runtimeDependencies:
 }
 
 #[test]
+fn assembly_rejects_non_jar_archives_instead_of_unpacking_them() {
+    if !prerequisites() {
+        return;
+    }
+    let (ws, _server) = assembly_workspace(&[]);
+    let manifest = ws.path().join("scpk.yaml");
+    let config =
+        fs::read_to_string(&manifest).unwrap().replace("'1.0'", "{version: '1.0', type: aar, transitive: false}");
+    fs::write(manifest, config).unwrap();
+    let doc = package(ws.path(), &["--assembly"], 1);
+    let error = doc["error"]["message"].as_str().unwrap();
+    assert!(error.contains("com.example:hello:1.0@aar") && error.contains("JAR format"), "{error}");
+}
+
+#[test]
 fn assembly_merges_library_resources_and_preserves_notices() {
     if !prerequisites() {
         return;
@@ -603,6 +620,8 @@ fn assembly_merges_library_resources_and_preserves_notices() {
     let (ws, _server) = assembly_workspace(&[
         ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nMain-Class: Wrong\r\nMulti-Release: true\r\n\r\n"),
         ("META-INF/versions/11/runtime.txt", "new"),
+        ("META-INF/versions/11/LICENSE", "versioned"),
+        ("com/acme/license.properties", "embedded"),
         ("META-INF/versions/9/module-info.class", "descriptor"),
         ("META-INF/services/test.Service", "test.B # comment\ntest.C\ntest.B\n"),
         ("META-INF/NOTICE", "locked notice"),
@@ -658,10 +677,23 @@ fn assembly_merges_library_resources_and_preserves_notices() {
     assert_eq!(changed["same.txt"], b"different");
     assert_eq!(changed["META-INF/MANIFEST.MF"], b"Manifest-Version: 1.0\r\nMain-Class: New\r\n\r\n");
     assert!(!changed.contains_key("META-INF/versions/11/runtime.txt"));
+    assert!(!changed.contains_key("META-INF/versions/11/LICENSE"));
     package(root, &["--assembly", "--merge", "same.txt=last"], 0);
     assert_eq!(entries(&jar)["same.txt"], b"same");
     package(root, &["--assembly", "--merge", "same.txt=concat"], 0);
     assert_eq!(entries(&jar)["same.txt"], b"different\nsame");
+    fs::create_dir_all(res.join("com/acme")).unwrap();
+    fs::write(res.join("com/acme/license.properties"), "local").unwrap();
+    let rejected = package(root, &["--assembly", "--exclude", "same.txt"], 1);
+    assert!(rejected["error"]["message"].as_str().unwrap().contains("com/acme/license.properties"));
+    package(
+        root,
+        &["--assembly", "--exclude", "**/*.properties", "--exclude", "same.txt", "--exclude", "META-INF/NOTICE"],
+        0,
+    );
+    let filtered = entries(&jar);
+    assert!(!filtered.contains_key("com/acme/license.properties"));
+    assert_eq!(filtered["META-INF/NOTICE"], b"mine");
 }
 
 #[test]

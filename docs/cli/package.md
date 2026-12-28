@@ -82,7 +82,7 @@ java -jar dist/app.jar
 scpk package jobs@jvm-3 --assembly --system linux-x86_64 --frozen --output-dir dist
 ```
 
-The manifest uses `--main` or the module's `mainClass`. Leave both unset for a library assembly. Pass JVM options directly to Java before `-jar`. Use `--system` for a locked target system or omit it for the host.
+The manifest uses `--main` or the module's `mainClass`. Leave both unset for a library assembly. Pass JVM options directly to Java before `-jar`. Use `--system` for a locked target system or omit it for the host. External runtime dependencies must be JARs. Other artifact types such as Android AARs cause an error.
 
 The default output is `.scpk/out/<variant>/package/assembly/<stem>-assembly.jar`. The stem follows the thin JAR naming rules. Use `--output-dir` to keep that filename in another directory or `-o` to choose a file. Run separate commands for `--assembly`, `--app` and `--sources`.
 
@@ -106,7 +106,7 @@ Quote paths and globs so the shell passes them through. Patterns match the full 
 | `services` | Read UTF-8 provider names, remove comments and blanks, and list each provider once in first-seen order. |
 | `deduplicate` | Require byte-identical copies. |
 
-scpk preserves license and notice files even when a rule matches them. The first copy keeps its path and distinct additional copies go under `META-INF/scpk-notices/<classpath-index>/`. The assembly gets a fresh manifest. Obsolete signature files, JAR indexes and module descriptors are discarded. This produces a classpath JAR without relocating or shading classes.
+scpk protects conventional license and notice files at the JAR root, directly under `META-INF/` and in `META-INF/licenses/` even when a rule matches them. The first copy keeps its path and distinct additional copies go under `META-INF/scpk-notices/<classpath-index>/`. The assembly gets a fresh manifest. Obsolete signature files, JAR indexes and module descriptors are discarded. This produces a classpath JAR without relocating or shading classes.
 
 Versioned entries from multi-release dependencies retain their paths and enable `Multi-Release: true` in the output. scpk rejects inactive or invalid versioned entries and overrides that would shadow a base entry from a different source. Review these conflicts before excluding a specific override. Unsafe archive paths and symlinks are rejected even when excluded.
 
