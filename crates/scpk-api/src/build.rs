@@ -16,7 +16,7 @@ use scpk_jvm::helpers::Helper;
 use crate::prepare::{BuildPlan, BuildRequest, PreparationError};
 use crate::{CommandError, ErrorKind, InstallReport, compile_error};
 
-pub use scpk_build::package::Options as PackageOptions;
+pub use scpk_build::package::{AppOptions, Options as PackageOptions};
 pub use scpk_build::report::github::emit_failure as emit_github_failure;
 pub use scpk_build::report::{Event, Mode, TaskStatus};
 pub use scpk_build::session::BuildOutcome;
@@ -276,7 +276,9 @@ pub fn execute<'a>(
 ) -> Result<Report<'a>, Failure> {
     let (request, test_options, package_options) = match operation {
         Operation::Compile { tests, frozen } => (BuildRequest::Compile { tests, frozen }, None, None),
-        Operation::Package { options, frozen } => (BuildRequest::Package { frozen }, None, Some(options)),
+        Operation::Package { ref options, frozen } => {
+            (BuildRequest::Package { frozen, app: options.app.as_ref() }, None, Some(options))
+        }
         Operation::Test(test) => {
             (BuildRequest::Test { preview: false, frozen: test.frozen }, Some(test.options()?), None)
         }
@@ -339,11 +341,19 @@ pub fn execute<'a>(
             let Some(opts) = test_options else {
                 let tests = matches!(request, BuildRequest::Compile { tests: true, .. });
                 execution.helper(Helper::CompileWorker);
-                let scope = compile::Scope { tests, runtime: false };
+                let scope =
+                    compile::Scope { tests, runtime: matches!(request, BuildRequest::Package { app: Some(_), .. }) };
                 let compiled = compile::compile(&tc, build.graph, build.selected, scope, &session.worker(&tc))
                     .map_err(compile_error)?;
                 if compiled && let Some(packages) = packages {
-                    packages.write(session.reporter())?;
+                    let target;
+                    let runtime = if let Some(lock) = &build.package_lock {
+                        target = Toolchain::new(build.workspace, lock).map_err(compile_error)?;
+                        &target
+                    } else {
+                        &tc
+                    };
+                    packages.write(runtime, session.reporter())?;
                 }
                 return Ok(compiled);
             };

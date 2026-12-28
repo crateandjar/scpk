@@ -43,7 +43,8 @@ scpk import sbt --from-export sbt-export.json --dry-run
 | `sbt-bloop`, `sbt-metals` | Replaced by `scpk ide metals-v2`, `scpk ide idea`, and `scpk ide bsp` |
 | `sbt-scalafmt`, `sbt-scalafix` | Warned; run standalone `scalafmt` / `scalafix` via `mise` |
 | `sbt-buildinfo`, `sbt-protoc`, `smithy4s`, `sbt-twirl` | Warned with detected hints (migrate to declarative `generators:`) |
-| `sbt-assembly`, `sbt-native-packager` | Warned with recipe using `scpk classpath --kind runtime` / `mise` |
+| `sbt-native-packager` | Use [`scpk package <module> --app --output-dir dist`](/cli/package#runnable-applications) and copy `dist/` into your image. Configure Docker and native installers separately. |
+| `sbt-assembly` | Warned with recipe using `scpk classpath --kind runtime` / `mise` |
 | `ScalaJSPlugin`, `ScalaNativePlugin`, `scalajs-bundler` | Skips non-JVM targets with warning (`platforms: [js, native]` planned in Phase 2, `#46`) |
 | `sbt-ci-release`, `sbt-pgp`, `sbt-sonatype`, `sbt-dynver`, `sbt-mima` | Preserves `publish:` & `versionScheme:`; warns (`scpk publish` / `change` planned in Phase 4, `#54`) |
 | `sbt-updates`, `sbt-dependency-check` | Warned (planned `scpk outdated`/`update` and `scpk audit`) |

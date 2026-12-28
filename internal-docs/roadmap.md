@@ -66,7 +66,7 @@ Kill the riskiest assumptions with throwaway code before committing to the archi
 
 **JVM packaging** ships independently of publishing (#54).
 - [x] [Thin JARs and sources](https://github.com/gatorcse/scpk/issues/274) with `scpk package`, per-variant manifests, deterministic archives and JSON artifact reports.
-- [ ] [Application distributions](https://github.com/gatorcse/scpk/issues/275) with `--app`, launchers and separate runtime dependencies for the target system.
+- [x] [Application distributions](https://github.com/gatorcse/scpk/issues/275) with `--app`, launchers and separate runtime dependencies for the target system.
 - [ ] [Fat JARs](https://github.com/gatorcse/scpk/issues/276) with `--assembly`, resource merge rules and conflict diagnostics.
 
 - [x] **M6:** Shared compile daemon with idle timeout and heap cap; `scpk daemon ls|top|stop|logs`. `scpk mcp` and `scpk bsp` use it. (Unix sockets only; Windows transport still to do.)

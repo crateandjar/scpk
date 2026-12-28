@@ -10,19 +10,19 @@ use scpk_model::filter;
 use scpk_model::graph::Graph;
 use scpk_model::lockfile::ProjectedLock;
 use scpk_model::workspace::{self, Workspace};
-use scpk_resolve::install::{InstallError as EngineError, Installed};
+use scpk_resolve::install::{InstallError as EngineError, Installed, RestoreSystems};
 
 use crate::{InstallError, InstallReport, check_project_jdk};
 
 #[derive(Clone, Copy, Debug)]
-pub enum BuildRequest {
+pub enum BuildRequest<'a> {
     Compile { tests: bool, frozen: bool },
-    Package { frozen: bool },
+    Package { frozen: bool, app: Option<&'a scpk_build::package::AppOptions> },
     Test { preview: bool, frozen: bool },
     Ci,
 }
 
-impl BuildRequest {
+impl BuildRequest<'_> {
     pub fn command(self) -> &'static str {
         match self {
             Self::Compile { .. } => "compile",
@@ -43,8 +43,8 @@ impl BuildRequest {
 }
 
 #[derive(Debug)]
-pub struct BuildPlan {
-    request: BuildRequest,
+pub struct BuildPlan<'a> {
+    request: BuildRequest<'a>,
     workspace: Workspace,
     graph: Graph,
     selected: BTreeSet<String>,
@@ -56,6 +56,7 @@ pub struct PreparedBuild<'a> {
     pub graph: &'a Graph,
     pub selected: &'a BTreeSet<String>,
     pub lock: ProjectedLock,
+    pub package_lock: Option<ProjectedLock>,
     pub install: InstallReport,
     /// Separate from explicit-install notes, which implicit installs don't display.
     pub test_dep_notice: Option<String>,
@@ -71,8 +72,8 @@ pub struct PreparationError {
     pub test_dep_notice: Option<String>,
 }
 
-impl BuildPlan {
-    pub fn select(start: &Path, selectors: &[String], request: BuildRequest) -> Result<Self, PreparationError> {
+impl<'a> BuildPlan<'a> {
+    pub fn select(start: &Path, selectors: &[String], request: BuildRequest<'a>) -> Result<Self, PreparationError> {
         let workspace = workspace::load(start).map_err(|error| PreparationError {
             error: error.into(),
             warnings: Vec::new(),
@@ -85,11 +86,27 @@ impl BuildPlan {
             test_dep_notice: request.test_dep_notice(&workspace),
         };
         let graph = Graph::build(&workspace).map_err(|error| fail(error.into()))?;
-        let here = start
-            .canonicalize()
-            .map_err(|e| fail(InstallError::Usage(format!("cannot access {}: {e}", start.display()))))?;
-        let selected = filter::select(&workspace, &graph, selectors, &here)
-            .map_err(|e| fail(InstallError::Usage(e.to_string())))?;
+        let selected = if let BuildRequest::Package { app: Some(app), .. } = request {
+            if let Some(system) = &app.system {
+                crate::check_system_name(system).map_err(fail)?;
+            }
+            let id = crate::query::select_single_variant(
+                &workspace,
+                &graph,
+                app.target.clone(),
+                selectors,
+                start,
+                "package",
+            )
+            .map_err(fail)?;
+            BTreeSet::from([id])
+        } else {
+            let here = start
+                .canonicalize()
+                .map_err(|e| fail(InstallError::Usage(format!("cannot access {}: {e}", start.display()))))?;
+            filter::select(&workspace, &graph, selectors, &here)
+                .map_err(|e| fail(InstallError::Usage(e.to_string())))?
+        };
         Ok(Self { request, workspace, graph, selected })
     }
 
@@ -110,19 +127,27 @@ impl BuildPlan {
         let ws = &self.workspace;
         let frozen = match request {
             BuildRequest::Compile { frozen, .. }
-            | BuildRequest::Package { frozen }
+            | BuildRequest::Package { frozen, .. }
             | BuildRequest::Test { frozen, .. } => frozen,
             BuildRequest::Ci => true,
         };
         let test_dep_notice = request.test_dep_notice(ws);
         let preview = matches!(request, BuildRequest::Test { preview: true, .. });
         let setup = ImplicitInstall::check(ws, frozen, cancelled, test_dep_notice.as_deref())?;
-        let (lock, install) = setup.finish(&self.graph, preview)?;
+        let restore = match request {
+            BuildRequest::Package { app: Some(app), .. } if let Some(system) = &app.system => RestoreSystems::Package {
+                variant: self.selected.first().expect("selected single application").clone(),
+                system: system.clone(),
+            },
+            _ => RestoreSystems::Host,
+        };
+        let (lock, package_lock, install) = setup.finish(&self.graph, preview, restore)?;
         Ok(PreparedBuild {
             workspace: ws,
             graph: &self.graph,
             selected: &self.selected,
             lock,
+            package_lock,
             install,
             test_dep_notice,
         })
@@ -168,13 +193,14 @@ impl<'a> ImplicitInstall<'a> {
         self,
         graph: &Graph,
         preview: bool,
-    ) -> Result<(ProjectedLock, InstallReport), PreparationError> {
-        let Installed { lock, mut summary, .. } =
-            toolchain::ensure_with_cancel(self.workspace, graph, self.frozen, self.cancelled)
+        restore: RestoreSystems,
+    ) -> Result<(ProjectedLock, Option<ProjectedLock>, InstallReport), PreparationError> {
+        let Installed { lock, package_lock, mut summary, .. } =
+            toolchain::ensure_build(self.workspace, graph, self.frozen, self.cancelled, restore)
                 .map_err(|error| self.failure(error.into()))?;
         summary.warnings.splice(0..0, self.warnings);
         let install = InstallReport::finish(self.workspace, &lock, summary, !self.frozen && !preview);
-        Ok((lock, install))
+        Ok((lock, package_lock, install))
     }
 }
 

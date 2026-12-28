@@ -1094,7 +1094,7 @@ We copy pnpm 12's semantics almost verbatim, so the docs can say "same as pnpm".
 **Built-in tasks** are implemented natively rather than as shell commands, and need no `run:`. A custom task that wants a built-in with arguments writes `run: builtin:<name> <args>`:
 - `compile`, `test`, `run`, `console`
 - `fmt`, `fmt:check`, `lint` (scalafix)
-- `package` (thin JAR, optional sources, planned app distribution and assembly), `link` (Scala.js / Native)
+- `package` (thin JAR, optional sources, runnable app distribution, planned assembly), `link` (Scala.js / Native)
 - `mima`, `doc`, `publish`
 
 **Custom tasks** are either:

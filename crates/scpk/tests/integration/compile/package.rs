@@ -271,3 +271,236 @@ fn packaging_errors_preserve_inputs_and_last_good_artifacts() {
         assert_eq!(item["sha256"], scpk_fs::fs_util::sha256_file(Path::new(item["path"].as_str().unwrap())).unwrap());
     }
 }
+
+#[test]
+fn app_relocates_with_ordered_workspace_and_locked_dependencies() {
+    if !prerequisites() {
+        return;
+    }
+    let ws = compiled_app();
+    let root = ws.path();
+    let doc = package(root, &["app", "--app", "--frozen"], 0);
+    let item = &doc["artifacts"][0];
+    assert_eq!(item["kind"], "app");
+    let distribution = &item["distribution"];
+    assert_eq!(distribution["mainClass"], "app.Main");
+    let cp = distribution["classpath"].as_array().unwrap().iter().map(|s| s.as_str().unwrap()).collect::<Vec<_>>();
+    assert!(cp.iter().any(|p| p.ends_with("-util_3.jar")));
+    assert!(cp.iter().any(|p| p.ends_with("-javalib.jar")));
+    assert!(cp.iter().any(|p| p.contains("cats-core")));
+    assert!(!cp.iter().any(|p| p.contains("munit")));
+    let dist = root.join(".scpk/out/app@jvm-3/package/app");
+    let files = entries(&dist.join("app.jar"));
+    let mf = String::from_utf8(files["META-INF/MANIFEST.MF"].clone()).unwrap();
+    assert!(mf.lines().all(|line| line.len() <= 72));
+    assert!(mf.replace("\r\n ", "").contains(&format!("Class-Path: {}\r\n", cp.join(" "))));
+    assert!(!mf.contains(root.to_str().unwrap()));
+    let moved = root.join("another folder #1");
+    fs::rename(dist, &moved).unwrap();
+    let out = Command::new(scpk_jvm::worker::java().unwrap().path)
+        .current_dir(root)
+        .arg("-jar")
+        .arg(moved.join("app.jar"))
+        .args(["first name", "second"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "HELLO, FIRST NAME; HELLO, SECOND!");
+}
+
+#[test]
+fn app_launcher_preserves_options_arguments_and_runtime_scope() {
+    if !prerequisites() {
+        return;
+    }
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    fs::write(root.join("scpk-workspace.yaml"), "modules: ['modules/*']\n").unwrap();
+    for module in ["app", "runtime", "provided", "tests"] {
+        let dir = root.join("modules").join(module);
+        fs::create_dir_all(dir.join("src/main/java")).unwrap();
+        fs::write(dir.join("scpk.yaml"), "scala: none\n").unwrap();
+    }
+    let manifest = root.join("modules/app/scpk.yaml");
+    let config = r#"scala: none
+mainClass: Other
+jvmOptions: ['-Ddemo=two words "quoted" $home %PATH% ! # back\slash']
+providedDependencies: {provided: 'workspace:*'}
+testDependencies: {tests: 'workspace:*'}
+"#;
+    fs::write(&manifest, format!("{config}runtimeDependencies: {{runtime: 'workspace:*'}}\n")).unwrap();
+    fs::write(root.join("modules/runtime/src/main/java/Helper.java"), "public class Helper {}").unwrap();
+    fs::write(
+        root.join("modules/app/src/main/java/Main.java"),
+        r#"public class Main {
+        public static void main(String[] args) throws Exception {
+            Class.forName("Helper");
+            System.out.println(System.getProperty("demo"));
+            for (String s : args) System.out.println("[" + s + "]");
+        }
+    }"#,
+    )
+    .unwrap();
+    let args = ["app", "--app", "--main", "Main", "--output-dir", "build output"];
+    let doc = package(root, &args, 0);
+    let dir = root.join("build output");
+    let cp = &doc["artifacts"][0]["distribution"]["classpath"];
+    assert_eq!(cp, &serde_json::json!(["lib/0000-runtime.jar"]));
+    assert!(entries(&dir.join("lib/0000-runtime.jar")).contains_key("Helper.class"));
+    let again = package(root, &args, 0);
+    assert!(statuses(&again).contains(&("app@jvm#package".into(), "upToDate".into())));
+    let resources = root.join("modules/runtime/src/main/resources");
+    fs::create_dir_all(&resources).unwrap();
+    fs::write(resources.join("runtime.conf"), "changed").unwrap();
+    let updated = package(root, &args, 0);
+    assert_eq!(doc["artifacts"][0]["sha256"], updated["artifacts"][0]["sha256"]);
+    assert_eq!(entries(&dir.join("lib/0000-runtime.jar"))["runtime.conf"], b"changed");
+    let moved = root.join("with spaces ! % #");
+    fs::rename(&dir, &moved).unwrap();
+    let launch = moved.join("bin").join(if cfg!(windows) { "app.bat" } else { "app" });
+    let out = Command::new(launch).current_dir(root).args(["a b", "", "last"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).lines().collect::<Vec<_>>(),
+        [r#"two words "quoted" $home %PATH% ! # back\slash"#, "[a b]", "[]", "[last]"]
+    );
+    let batch = fs::read_to_string(moved.join("bin/app.bat")).unwrap();
+    assert!(batch.contains("DisableDelayedExpansion") && batch.contains("%~dp0") && batch.contains("%*"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let links = root.join("local bin");
+        fs::create_dir(&links).unwrap();
+        symlink(moved.join("bin/app"), links.join("actual app")).unwrap();
+        symlink("actual app", links.join("alias")).unwrap();
+        let linked = Command::new(links.join("alias")).current_dir(root).args(["a b", "", "last"]).output().unwrap();
+        assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+        assert_eq!(linked.stdout, out.stdout);
+    }
+    fs::rename(moved, &dir).unwrap();
+    let other = dir.join("lib/keep.jar");
+    fs::write(&other, "unrelated").unwrap();
+    // Simulate an interruption partway through removing the runtime dependency.
+    // The old runtime JAR remains but the new launcher has yet to be installed.
+    let index = dir.join(".scpk-app.json");
+    let mut pending: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+    let old_hash = pending["files"].as_object_mut().unwrap().remove("lib/0000-runtime.jar").unwrap();
+    pending["previous"] = serde_json::json!({"lib/0000-runtime.jar": old_hash});
+    fs::write(&index, serde_json::to_vec(&pending).unwrap()).unwrap();
+    fs::remove_file(dir.join("bin/app")).unwrap();
+    fs::write(&manifest, config).unwrap();
+    package(root, &args, 0);
+    assert!(!dir.join("lib/0000-runtime.jar").exists());
+    assert!(dir.join("bin/app").is_file());
+    assert_eq!(fs::read(&other).unwrap(), b"unrelated");
+    let original = fs::read(&index).unwrap();
+    let mut forged: Value = serde_json::from_slice(&original).unwrap();
+    assert!(forged.get("previous").is_none());
+    forged["files"]["lib/keep.jar"] = scpk_fs::fs_util::sha256_file(&other).unwrap().into();
+    fs::write(&index, serde_json::to_vec(&forged).unwrap()).unwrap();
+    package(root, &args, 1);
+    assert_eq!(fs::read(&other).unwrap(), b"unrelated");
+    fs::write(&index, original).unwrap();
+    fs::write(dir.join("bin/app"), "my script").unwrap();
+    let denied = package(root, &args, 1);
+    assert!(denied["error"]["message"].as_str().unwrap().contains("modified file"));
+    assert_eq!(fs::read(dir.join("bin/app")).unwrap(), b"my script");
+}
+
+#[test]
+fn app_rejects_invalid_combinations_and_protects_existing_files() {
+    if !prerequisites() {
+        return;
+    }
+    let ws = compiled_app();
+    let root = ws.path();
+    for args in [
+        &["--app"][..],
+        &["app", "util", "--app"],
+        &["util", "--app"],
+        &["app", "--app", "--sources"],
+        &["app", "--app", "-o", "a.jar"],
+        &["app", "--system", "linux-x86_64"],
+        &["app", "--app", "--system", "unknown"],
+    ] {
+        assert_eq!(package(root, args, 2)["error"]["kind"], "usage");
+    }
+    let excluded = package(root, &["app", "--app", "-F", "util"], 2);
+    assert!(excluded["error"]["message"].as_str().unwrap().contains("excluded by --filter"));
+    let missing = package(root, &["javalib", "--app"], 1);
+    assert!(missing["error"]["message"].as_str().unwrap().contains("mainClass"));
+    let bin = root.join("dist/bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("app"), b"keep").unwrap();
+    package(root, &["app", "--app", "--output-dir", "dist"], 1);
+    assert_eq!(fs::read(bin.join("app")).unwrap(), b"keep");
+    assert!(!root.join("dist/app.jar").exists());
+}
+
+#[test]
+fn app_system_restores_the_locked_target_runtime() {
+    if !prerequisites() {
+        return;
+    }
+    use crate::support::{Server, hello_repo_files};
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let mut files = hello_repo_files(b"common");
+    for (path, data) in hello_repo_files(b"other") {
+        let data = if path.ends_with(".pom") {
+            String::from_utf8(data).unwrap().replace("com.example", "com.other").into_bytes()
+        } else {
+            data
+        };
+        files.insert(path.replace("com/example", "com/other"), data);
+    }
+    let native = "/maven/com/example/hello/1.0/hello-1.0-target.jar";
+    files.insert(native.into(), b"target".to_vec());
+    let server = Server::maven(files, None);
+    let host = scpk_jvm::jdk::host().system.as_str();
+    let target = if host == "linux-x86_64" { "macos-aarch64" } else { "linux-x86_64" };
+    fs::write(
+        root.join("scpk.yaml"),
+        format!(
+            r#"name: sample
+scala: none
+mainClass: Main
+repositories:
+  - id: local
+    url: '{}'
+    exclusiveGroups: [com.example, com.other]
+  - central
+runtimeDependencies:
+  com.example:hello: '1.0'
+  com.other:hello: '1.0'
+lock:
+  systems: [{host}, {target}]
+  nativeClassifiers:
+    - module: com.example:hello
+      natives: {{{target}: target}}
+"#,
+            server.url("/maven")
+        ),
+    )
+    .unwrap();
+    let first = package(root, &["--app"], 0);
+    assert_eq!(
+        first["artifacts"][0]["distribution"]["classpath"],
+        serde_json::json!(["lib/0000-hello-1.0.jar", "lib/0001-hello-1.0.jar"])
+    );
+    let lib = root.join(".scpk/out/sample@jvm/package/app/lib");
+    assert_eq!(fs::read(lib.join("0000-hello-1.0.jar")).unwrap(), b"common");
+    assert_eq!(fs::read(lib.join("0001-hello-1.0.jar")).unwrap(), b"other");
+    let target_doc = package(root, &["--app", "--system", target, "--frozen"], 0);
+    assert_eq!(target_doc["artifacts"][0]["distribution"]["system"], target);
+    let native = target_doc["artifacts"][0]["distribution"]["classpath"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|name| name.ends_with("-target.jar"))
+        .unwrap();
+    assert_eq!(fs::read(root.join(".scpk/out/sample@jvm/package/app").join(native)).unwrap(), b"target");
+    let rejected = package(root, &["--app", "--system", "windows-aarch64", "--frozen"], 1);
+    assert!(rejected["error"]["message"].as_str().unwrap().contains("not locked"));
+}

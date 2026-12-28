@@ -33,6 +33,8 @@ For Scala 3, scpk sets `-sourceroot` to the workspace root so source paths stay 
 
 Run [`scpk package`](/cli/package) to compile and package each selected JVM variant. For example, `scpk package core --sources --output-dir dist` writes the binary and source JARs for every Scala version of `core` into `dist/`.
 
+To deploy one application, run `scpk package app --app --output-dir dist`. Copy the directory to a machine with Java and run `dist/bin/app` or `dist/bin/app.bat`. See [runnable applications](/cli/package#runnable-applications) for targeting a different system.
+
 ### Code & resource generators (`generators:`)
 
 Declare [generators](/configuration/module#generators-generatordef) in `scpk.yaml` to produce sources or resources before compilation. Use `run` for an external command or `tool` for a Maven tool. scpk locks tool dependencies under `boot` and can reuse a Leyden AOT cache on JDK 25 and later.

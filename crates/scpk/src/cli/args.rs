@@ -236,10 +236,16 @@ pub(super) enum Command {
         #[arg(long)]
         frozen: bool,
     },
-    /// Build a thin JAR for each selected JVM variant, compiling dependencies first.
+    /// Build thin JVM JARs or a runnable application directory with --app.
     Package {
-        /// Module names or variant ids (shorthand for `-F`). Defaults to all variants.
+        /// Module names or variant ids. With --app, name one application as for run.
         targets: Vec<String>,
+        /// Package one runnable application with dependencies and launchers.
+        #[arg(long)]
+        app: bool,
+        /// Use this locked system's runtime dependencies with --app (default: host).
+        #[arg(long)]
+        system: Option<String>,
         /// Also package main Scala and Java sources, including generated sources.
         #[arg(long)]
         sources: bool,
@@ -249,7 +255,7 @@ pub(super) enum Command {
         /// Write a single JAR to this file (one variant without --sources).
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
-        /// Collect all JARs in this directory instead of each variant's package directory.
+        /// Collect JARs here, or use this directory as the application root with --app.
         #[arg(long, value_name = "DIR")]
         output_dir: Option<PathBuf>,
         /// Fail if the lockfile is stale (default when CI=true).

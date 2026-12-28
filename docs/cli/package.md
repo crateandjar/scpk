@@ -1,6 +1,6 @@
 # `scpk package`
 
-Build a thin JAR for each selected JVM variant. scpk compiles upstream dependencies and runs generators first. Only selected variants produce JARs. With no selectors, scpk packages the whole workspace.
+Build thin JARs for selected JVM variants or use [`--app`](#runnable-applications) to package one application with its runtime dependencies. scpk compiles upstream dependencies and runs generators first. Only selected variants produce JARs. In thin JAR mode, omitting selectors packages the whole workspace.
 
 ```bash
 scpk package
@@ -34,32 +34,72 @@ After writing all requested JARs for a variant, scpk removes obsolete scpk-gener
 
 For custom destinations, scpk checks for its archive marker before replacing a file and leaves other artifacts in place. Choose a directory outside `.scpk/out/` and the workspace's resource directories so the output cannot become an input on the next build.
 
+## Runnable applications
+
+Use `--app` to build a directory you can copy to a machine or container with a compatible Java runtime.
+
+```bash
+scpk package server --app --output-dir dist
+dist/bin/server --port 8080
+java -jar dist/app.jar --port 8080
+```
+
+Select a single JVM variant as you would with [`scpk run`](/cli/run). For a cross-built module, specify a variant such as `server@jvm-3`. Set `mainClass` in `scpk.yaml` or pass `--main com.example.Server` to override it. Use `--output-dir` for the application root, which defaults to `.scpk/out/<variant>/package/app/`. The `--sources` and `-o` flags apply only to thin JARs.
+
+```text
+dist/
+  app.jar
+  lib/
+    0000-core_3.jar
+    0001-scala3-library_3-3.3.6.jar
+    ...
+  bin/
+    server
+    server.bat
+  jvm.options
+  .scpk-app.json
+```
+
+The manifest in `app.jar` lists relative paths to workspace JARs and locked dependencies in runtime classpath order. Numbered names keep dependencies with identical filenames separate. Runtime-only dependencies are included. Test and provided dependencies stay out.
+
+From the application directory, run `bin/server` on Unix or `bin\server.bat` on Windows. Both launchers require Java 9 or later to read the module's `jvmOptions` from `@jvm.options`. They forward your arguments and use Java from `JAVA_HOME` if set or from `PATH` otherwise. Supply environment variables at deployment time.
+
+Running `java -jar app.jar` skips `jvm.options`. This also works on Java 8 if your application and its dependencies support it. Pass any required JVM options before `-jar`.
+
+By default scpk packages the host runtime. To build for a different OS or architecture, choose a system in `lock.systems`. For example, run `scpk package server --app --system linux-x86_64 --frozen --output-dir dist` and copy the entire `dist/` directory into a Linux x86-64 image. scpk compiles on the host and restores the target system's runtime JARs from the lockfile.
+
+Keep `.scpk-app.json` in the build directory. scpk uses its file hashes to remove obsolete dependencies and protect local edits when rebuilding. Unrelated files are preserved. If an output conflicts with an existing file, choose a different directory or move that file first.
+
+Choose a writable parent directory for the application root. scpk stages files and backups beside the application on the same filesystem. If packaging is interrupted, rerun the command before deploying.
+
 ## Incremental builds and CI
 
 Packaging follows [compile](/cli/compile) selection and lockfile rules. A stale lock fails under `--frozen` or `CI=true`. scpk writes entries in a stable order with fixed timestamps and replaces each JAR atomically. It checks the contents of the inputs and the existing JAR before skipping a write.
 
-With `--json`, the build summary includes an `artifacts` array. Each record contains `variant`, `kind` (`jar` or `sources`), `path`, `size` in bytes and `sha256`. Check `ok` before using the artifacts.
+With `--json`, the build summary includes an `artifacts` array. Each record contains `variant`, `kind` (`jar`, `sources` or `app`), `path`, `size` in bytes and `sha256`. For `app`, these fields describe `app.jar`. The additional `distribution` object reports `directory`, `mainClass`, `system`, `launchers` and the ordered `classpath` relative to that directory. Check `ok` before using the artifacts.
 
 ## Reference
 
 <!-- BEGIN:CLI:package -->
 ```text
-Build a thin JAR for each selected JVM variant, compiling dependencies first
+Build thin JVM JARs or a runnable application directory with --app
 
 Usage: scpk package [OPTIONS] [TARGETS]...
 
 Arguments:
-  [TARGETS]...  Module names or variant ids (shorthand for `-F`). Defaults to all variants
+  [TARGETS]...  Module names or variant ids. With --app, name one application as for run
 
 Options:
+      --app                Package one runnable application with dependencies and launchers
   -C, --dir <DIR>          Run as if started in this directory
-      --sources            Also package main Scala and Java sources, including generated sources
       --json               Machine-readable JSON output (including errors)
-      --main <CLASS>       Override the manifest Main-Class (defaults to the module's mainClass)
+      --system <SYSTEM>    Use this locked system's runtime dependencies with --app (default: host)
       --no-daemon          Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)
-  -o, --output <FILE>      Write a single JAR to this file (one variant without --sources)
+      --sources            Also package main Scala and Java sources, including generated sources
   -F, --filter <SELECTOR>  Select modules/variants with pnpm-style selectors (repeatable): `core`, `core...`, `...core`, `core@jvm-3`, `./modules/**`, `[origin/main]`, `!core`
-      --output-dir <DIR>   Collect all JARs in this directory instead of each variant's package directory
+      --main <CLASS>       Override the manifest Main-Class (defaults to the module's mainClass)
+  -o, --output <FILE>      Write a single JAR to this file (one variant without --sources)
+      --output-dir <DIR>   Collect JARs here, or use this directory as the application root with --app
       --frozen             Fail if the lockfile is stale (default when CI=true)
   -h, --help               Print help
 ```
