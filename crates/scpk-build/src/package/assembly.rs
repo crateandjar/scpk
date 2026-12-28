@@ -115,9 +115,9 @@ impl Rules {
     }
 }
 
-enum Source {
+enum Source<'a> {
     Workspace(Entries),
-    Dependency(PathBuf),
+    Dependency { path: PathBuf, digest: &'a str },
 }
 
 pub(super) fn write(job: &Job<'_>, tc: &Toolchain, rules: &Rules, reporter: &Reporter) -> io::Result<bool> {
@@ -141,12 +141,8 @@ pub(super) fn write(job: &Job<'_>, tc: &Toolchain, rules: &Rules, reporter: &Rep
                         "cannot assemble {key}: --assembly requires runtime dependencies in JAR format"
                     )));
                 }
-                if fs_util::sha256_file(&source)? != *digest {
-                    return Err(io::Error::other(format!(
-                        "{key} differs from the lockfile. Run scpk install --verify"
-                    )));
-                }
-                (key, Source::Dependency(source), digest.clone())
+                // A cache hit verifies the assembled JAR and consumes no dependency bytes.
+                (key, Source::Dependency { path: source, digest }, digest.clone())
             }
         };
         hash.update(serde_json::to_vec(&(origin, digest))?);
@@ -208,30 +204,38 @@ impl Part {
     }
 
     fn digest(self, file: &File) -> io::Result<[u8; 32]> {
-        let mut reader = self.read(file)?;
-        let mut hash = Sha256::new();
-        let mut buf = [0; 16384];
-        loop {
-            let n = reader.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            hash.update(&buf[..n]);
-        }
-        Ok(hash.finalize().into())
+        sha256(self.read(file)?)
     }
 }
 
+fn sha256(mut reader: impl Read) -> io::Result<[u8; 32]> {
+    let mut hash = Sha256::new();
+    let mut buf = [0; 16384];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+    }
+    Ok(hash.finalize().into())
+}
+
 impl Assembly<'_> {
-    fn add_source(&mut self, source: Source) -> io::Result<()> {
+    fn add_source(&mut self, source: Source<'_>) -> io::Result<()> {
         match source {
             Source::Workspace(entries) => {
                 for (name, path) in entries {
                     self.add(&name, false, File::open(path)?)?;
                 }
             }
-            Source::Dependency(path) => {
-                let mut jar = ZipArchive::new(BufReader::new(File::open(path)?))?;
+            Source::Dependency { path, digest } => {
+                let mut file = File::open(path)?;
+                if fs_util::hex(&sha256(&mut file)?) != digest {
+                    return Err(io::Error::other("JAR differs from the lockfile. Run scpk install --verify"));
+                }
+                file.rewind()?;
+                let mut jar = ZipArchive::new(BufReader::new(file))?;
                 if jar.has_duplicate_names() {
                     return Err(io::Error::other("duplicate entries within a single dependency JAR"));
                 }
@@ -283,18 +287,25 @@ impl Assembly<'_> {
 
     fn finish(mut self, path: &Path, main: Option<&str>) -> io::Result<String> {
         let mut output = BTreeMap::new();
+        let mut identical = BTreeMap::new();
         for (name, (strategy, parts)) in std::mem::take(&mut self.groups) {
-            let mut unique = parts;
-            if unique.len() > 1 && !matches!(strategy, Strategy::First | Strategy::Last) {
+            let unique = if parts.len() > 1 && !matches!(strategy, Strategy::First | Strategy::Last) {
                 let mut seen = BTreeSet::new();
                 let mut distinct = Vec::new();
-                for part in unique {
+                for &part in &parts {
                     if seen.insert(part.digest(&self.data)?) {
                         distinct.push(part);
                     }
                 }
-                unique = distinct;
-            }
+                // Collapsing identical bytes must retain all possible sources
+                // for the multi-release check, on both sides of the match.
+                if distinct.len() == 1 {
+                    identical.insert(name.clone(), parts.iter().map(|p| p.origin).collect::<Vec<_>>());
+                }
+                distinct
+            } else {
+                parts
+            };
             let first = unique[0];
             let chosen = match strategy {
                 Strategy::First => first,
@@ -318,13 +329,14 @@ impl Assembly<'_> {
             };
             insert(&mut output, name, chosen)?;
         }
-        // A versioned dependency class must never silently override a class
-        // chosen from another JAR (including the application's own code).
+        // At least one source must supply both entries. Explicit first/last
+        // rules keep only the chosen source, even when other copies exist.
         for (name, part) in &output {
-            if let Some((_, base)) = versioned(name)
-                && let Some(other) = output.get(base)
-                && other.origin != part.origin
-            {
+            let Some((_, base)) = versioned(name) else { continue };
+            let Some(other) = output.get(base) else { continue };
+            let overrides = identical.get(name).map_or(std::slice::from_ref(&part.origin), Vec::as_slice);
+            let bases = identical.get(base).map_or(std::slice::from_ref(&other.origin), Vec::as_slice);
+            if !overrides.iter().any(|origin| bases.contains(origin)) {
                 return Err(io::Error::other(format!(
                     "multi-release entry {name:?} from {} conflicts with {base:?} from {}. Use --exclude to omit the override",
                     self.origins[part.origin], self.origins[other.origin]
