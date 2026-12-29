@@ -19,13 +19,15 @@ def require(condition, message):
 
 def load_report(report):
     doc = json.loads(report.read_bytes())
+    require(isinstance(doc, dict), "expected a package report JSON object")
     require(doc.get("ok") is True and doc.get("command") == "package", "package did not succeed")
     [artifact] = doc["artifacts"]
     require(artifact["kind"] == "app", "expected one application directory")
     app = artifact["distribution"]
     require(type(app["schemaVersion"]) is int and app["schemaVersion"] == 1, "unsupported distribution version")
     # Deliberately small intersection of the naming rules for the three examples.
-    require(re.fullmatch(r"[a-z][a-z0-9-]+", app["module"]), "use a simple lowercase module name")
+    require(re.fullmatch(r"[a-z][a-z0-9-]*[a-z0-9]", app["module"]),
+            "use a simple lowercase module name ending with a letter or digit")
     require(re.fullmatch(r"[1-9]\d*\.\d+\.\d+", app["version"] or "", re.ASCII), "expected version like 1.2.3")
     return app
 
@@ -63,8 +65,10 @@ def stage(app, root, dest, roles):
 
 
 def host_system():
-    os_name = {"Darwin": "macos", "Linux": "linux"}[platform.system()]
-    arch = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64"}[platform.machine()]
+    os_name = {"Darwin": "macos", "Linux": "linux"}.get(platform.system())
+    arch = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64"}.get(platform.machine())
+    require(os_name and arch, f"unsupported jpackage host {platform.system()} {platform.machine()}, "
+                             "use macOS or Linux on arm64 or x86-64")
     return f"{os_name}-{arch}"
 
 

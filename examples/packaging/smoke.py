@@ -38,6 +38,7 @@ def deliver(tool, report, output, *args, failure=None):
     else:
         result = subprocess.run(command, stderr=subprocess.PIPE, text=True)
         assert result.returncode and failure in result.stderr and not output.exists(), result.stderr
+        assert "Traceback" not in result.stderr, result.stderr
 
 
 def check_payload(archive, root, app, launcher):
@@ -126,8 +127,15 @@ def main(work):
     check_jib(work, report, app)
     check_deb(work, report, app)
 
-    app["system"] = "windows-x86_64"
     wrong = work / "wrong.json"
+    for value in ["null", "[]"]:
+        wrong.write_text(value)
+        deliver("deb", wrong, work / "invalid", failure="expected a package report JSON object")
+    app["module"] = "demo-"
+    wrong.write_text(json.dumps(doc))
+    deliver("jib", wrong, work / "bad-name", "--base", "scratch", failure="ending with a letter or digit")
+    app["module"] = "demo"
+    app["system"] = "windows-x86_64"
     wrong.write_text(json.dumps(doc))
     deliver("jib", wrong, work / "bad-oci", "--base", "scratch", failure="select a Linux system")
     (dist / app["classpath"][0]).write_bytes(b"changed")

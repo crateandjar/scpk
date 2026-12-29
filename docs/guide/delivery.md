@@ -61,7 +61,7 @@ The OCI entry point runs `java @/opt/demo/jvm.options -jar /opt/demo/app.jar`. T
 
 Use only reports and builds you trust. The adapter checks version, system, file roles, paths, modes and hashes. It copies the selected files into an empty staging area. A missing file or stale hash stops delivery. After moving a whole application directory, pass `--root "/new/path"` alongside its original report. Supply secrets at runtime. JVM options ship with the application.
 
-The shared example accepts simple lowercase names starting with a letter, at least two characters long, with digits and hyphens allowed. Use a three-part numeric version with a positive major component such as `1.2.3`. These are example restrictions. Map other names and versions to each tool's rules explicitly. Review base image defaults, runtime modules, JVM options and package metadata for your application.
+Use at least two characters for the module name. Start with a lowercase letter and end with a lowercase letter or digit. Lowercase letters, digits and hyphens are allowed in between. Use a three-part numeric version with a positive major component such as `1.2.3`. These are example restrictions. Map other names and versions to each tool's rules explicitly. Review base image defaults, runtime modules, JVM options and package metadata for your application.
 
 ### Migrating from sbt-native-packager
 
