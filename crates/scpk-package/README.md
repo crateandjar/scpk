@@ -14,12 +14,15 @@ stamps and reporting. It supplies stable inputs for the duration of a write.
   `Jar::sources` and `add_file`. Each source root determines its relative paths.
 - For an assembly, construct `assembly::Rules` and call `plan` with the main
   class, target system and ordered inputs. Put the program's classes first.
-  Class directory names identify origins in conflict diagnostics.
+  In `RuntimeEntry::Classes { name, dir }`, `dir` supplies the files and `name`
+  identifies their origin in conflict diagnostics.
 - For a distribution, call `Application::plan` with a launcher name, main
   class, JVM options, program classes and ordered runtime dependencies.
-  Class directory names supply library filenames. External JARs carry an
-  identifier, path and expected SHA-256. Use `write_directory` with a stable
-  owner ID, or use `Archive::write` for ZIP or tar.gz.
+  For `RuntimeEntry::Classes`, the writer sanitizes the supplied `name` and
+  prefixes it with its classpath position to form a library filename.
+  External JARs carry an identifier, path and expected SHA-256. Use
+  `write_directory` with a stable owner ID, or use `Archive::write` for ZIP
+  or tar.gz.
 
 Keep input files stable between fingerprinting and writing. A caller reusing a
 cached JAR or archive must check both the input fingerprint and the output

@@ -71,9 +71,9 @@ Kill the riskiest assumptions with throwaway code before committing to the archi
 - [x] [Application distributions](https://github.com/crateandjar/scpk/issues/275) with `--app`, launchers and separate runtime dependencies for the target system.
 - [x] [Fat JARs](https://github.com/crateandjar/scpk/issues/276) with `--assembly`, resource merge rules and conflict diagnostics.
 - [x] [Application archives](https://github.com/crateandjar/scpk/issues/370) with `--app --archive zip` or `--app --archive tar.gz`, reproducible metadata, executable launchers and per-system release filenames.
-- [x] [Phase 5 — Packaging library](https://github.com/crateandjar/scpk/issues/373) isolates JVM artifact generation in the internal [`scpk-package` crate](../crates/scpk-package/README.md). The build supplies resolved inputs and manages incremental builds.
-- [ ] [Phase 6 — Application and distribution contract](https://github.com/crateandjar/scpk/issues/374) tests two external consumers against `package --json` and versions the smallest addition they need for reliable handoff.
-- [ ] [Phase 7 — Delivery integrations](https://github.com/crateandjar/scpk/issues/375) provides tested examples or small adapters for Jib CLI, `jpackage` and nFPM, with tool provisioning and orchestration left to mise or CI.
+- [x] [Packaging phase 5 — Internal library](https://github.com/crateandjar/scpk/issues/373) isolates JVM artifact generation in the internal [`scpk-package` crate](../crates/scpk-package/README.md). The build supplies resolved inputs and manages incremental builds.
+- [ ] [Packaging phase 6 — Application and distribution contract](https://github.com/crateandjar/scpk/issues/374) tests two external consumers against `package --json` and versions the smallest addition they need for reliable handoff.
+- [ ] [Packaging phase 7 — Delivery integrations](https://github.com/crateandjar/scpk/issues/375) provides tested examples or small adapters for Jib CLI, `jpackage` and nFPM, with tool provisioning and orchestration left to mise or CI.
 
 - [x] **M6:** Shared compile daemon with idle timeout and heap cap; `scpk daemon ls|top|stop|logs`. `scpk mcp` and `scpk bsp` use it. (Unix sockets only; Windows transport still to do.)
 - [x] **`scpk doctor` (`#42`):** environment and config checks (JDKs, Leyden AOT availability, cache health, credentials, stale daemons, Scala 3 versions below the Metals v2 floor). Remaining in `#42`: `mise`/Aqua registry packaging once `v0.1.0` releases (`#55`).

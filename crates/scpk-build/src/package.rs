@@ -119,6 +119,9 @@ impl<'a> Plan<'a> {
                 return Err(RunError::usage(format!("{id}: package supports JVM variants only")));
             }
             let out = VariantOut::new(&ws.root, id);
+            if app && format.is_none() {
+                scpk_package::validate_launcher_name(&v.module).map_err(config_error)?;
+            }
             let archive = format
                 .map(|format| {
                     let system = opts

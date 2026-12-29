@@ -86,8 +86,24 @@ fn package_files_without_a_workspace() -> io::Result<()> {
 fn reject_unsafe_metadata_without_cli_validation() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
-    for name in ["../outside", "/outside", r"..\outside", "x:y", "two words", "", ".", ".."] {
+    for name in [
+        "../outside",
+        "/outside",
+        r"..\outside",
+        "x:y",
+        "two words",
+        "",
+        ".",
+        "..",
+        "con",
+        "NuL.txt",
+        "com1",
+        "server.",
+    ] {
         assert!(Application::plan(name, "Main", &[], dir, vec![]).is_err());
+    }
+    for name in ["console", "com10"] {
+        Application::plan(name, "Main", &[], dir, vec![])?;
     }
     let injected = "Main\r\nClass-Path: outside.jar";
     assert!(Jar::from_classes(dir, Some(injected)).is_err());

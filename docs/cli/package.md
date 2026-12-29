@@ -63,6 +63,8 @@ dist/
 
 The manifest in `app.jar` lists relative paths to workspace JARs and locked dependencies in runtime classpath order. Numbered names keep dependencies with identical filenames separate. Runtime-only dependencies are included. Test and provided dependencies stay out.
 
+Both directory and archive builds use the module name for the launchers. Choose a portable name without a trailing dot and avoid Windows device names such as `con` and `nul`.
+
 From the application directory, run `bin/server` on Unix or `bin\server.bat` on Windows. Both launchers require Java 9 or later to read the module's `jvmOptions` from `@jvm.options`. They forward your arguments and use Java from `JAVA_HOME` if set or from `PATH` otherwise. Supply environment variables at deployment time.
 
 Running `java -jar app.jar` skips `jvm.options`. This also works on Java 8 if your application and its dependencies support it. Pass any required JVM options before `-jar`.
@@ -95,7 +97,7 @@ tar -xzf dist/server-1.2.0-linux-x86_64.tar.gz
 ./server-1.2.0/bin/server --port 8080
 ```
 
-Each archive has one top-level directory named `<module>[-<version>]`. It contains `app.jar`, `lib/`, both launchers in `bin/` and `jvm.options`. Since the module name also names the launchers, choose a portable filename and avoid Windows device names such as `con` and `nul`.
+Each archive has one top-level directory named `<module>[-<version>]`. It contains `app.jar`, `lib/`, both launchers in `bin/` and `jvm.options`.
 
 Archive names omit the Scala binary suffix. When cross-building a module at the same version for one system, use separate `--output-dir` directories or distinct `-o` filenames so one Scala variant cannot replace another.
 

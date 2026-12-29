@@ -19,6 +19,18 @@ fn package(dir: &Path, args: &[&str], code: i32) -> Value {
     doc
 }
 
+#[test]
+fn both_app_modes_reject_reserved_launcher_names_before_install() {
+    let ws = tempfile::tempdir().unwrap();
+    fs::write(ws.path().join("scpk.yaml"), "name: con\nscala: none\nmainClass: Main\n").unwrap();
+    for args in [&["--app"][..], &["--app", "--archive", "zip"]] {
+        let invalid = package(ws.path(), args, 2);
+        assert_eq!(invalid["error"]["kind"], "config");
+        assert!(invalid["error"]["message"].as_str().unwrap().contains("invalid application launcher name"));
+    }
+    assert!(!ws.path().join("scpk-lock.yaml").exists());
+}
+
 fn entries(path: &Path) -> BTreeMap<String, Vec<u8>> {
     zip_entries(path, "META-INF/MANIFEST.MF")
 }

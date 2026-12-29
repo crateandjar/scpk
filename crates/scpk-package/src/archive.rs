@@ -69,11 +69,7 @@ impl Archive {
         system: &str,
     ) -> Result<Self, ArchiveNameError> {
         let root = version.map_or_else(|| module.to_owned(), |v| format!("{module}-{v}"));
-        if !safe_component(module) {
-            return Err(ArchiveNameError::Application(format!(
-                "invalid application launcher name {module:?}. Choose a module name that is a valid filename on Windows"
-            )));
-        }
+        super::validate_launcher_name(module).map_err(ArchiveNameError::Application)?;
         if !safe_component(&root) {
             return Err(ArchiveNameError::Application(format!(
                 "invalid module name or version for an application archive: {root:?}"
@@ -122,7 +118,7 @@ impl Archive {
     }
 
     pub fn write(&self, path: &Path, contents: Application<'_>) -> io::Result<String> {
-        if !safe_component(&self.root) || !safe_component(contents.name) {
+        if !safe_component(&self.root) {
             return Err(io::Error::other("invalid application archive root or launcher name"));
         }
         let parent = path.parent().ok_or_else(|| io::Error::other("missing output directory"))?;

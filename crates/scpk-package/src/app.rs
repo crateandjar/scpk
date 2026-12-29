@@ -95,7 +95,7 @@ enum Input<'a> {
 
 /// One planned inventory for both directory and archive outputs.
 pub struct Application<'a> {
-    pub(super) name: &'a str,
+    name: &'a str,
     main_class: &'a str,
     files: BTreeMap<String, Input<'a>>,
     hashes: BTreeMap<String, String>,
@@ -129,6 +129,16 @@ fn valid_filename(name: &str) -> bool {
     !matches!(name, "" | "." | "..") && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
 }
 
+/// Both distribution formats include Unix and Windows launchers.
+pub fn validate_launcher_name(name: &str) -> Result<(), String> {
+    if !valid_filename(name) || !super::archive::safe_component(name) {
+        return Err(format!(
+            "invalid application launcher name {name:?}. Choose a module name that is a valid filename on Windows"
+        ));
+    }
+    Ok(())
+}
+
 impl<'a> Application<'a> {
     pub fn plan(
         name: &'a str,
@@ -137,9 +147,7 @@ impl<'a> Application<'a> {
         classes: &Path,
         runtime: Vec<RuntimeEntry<'a>>,
     ) -> io::Result<Self> {
-        if !valid_filename(name) {
-            return Err(io::Error::other("invalid application launcher name"));
-        }
+        validate_launcher_name(name).map_err(io::Error::other)?;
         if !valid_main_class(main_class) {
             return Err(io::Error::other("invalid main class"));
         }
