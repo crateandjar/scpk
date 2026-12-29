@@ -1,6 +1,6 @@
 # `scpk package`
 
-Build thin JARs for selected JVM variants. Use [`--app`](#runnable-applications) for a runnable directory or [`--assembly`](#fat-jars) for a single JAR with runtime dependencies. scpk compiles upstream dependencies and runs generators first. Only selected variants produce JARs. In thin JAR mode, omitting selectors packages the whole workspace.
+Build thin JARs for selected JVM variants. Use [`--app`](#runnable-applications) for a runnable directory, [`--app --archive`](#application-archives) for a ZIP or tar.gz distribution, or [`--assembly`](#fat-jars) for a single JAR with runtime dependencies. scpk compiles upstream dependencies and runs generators first. Only selected variants produce JARs. In thin JAR mode, omitting selectors packages the whole workspace.
 
 ```bash
 scpk package
@@ -44,7 +44,7 @@ dist/bin/server --port 8080
 java -jar dist/app.jar --port 8080
 ```
 
-Select a single JVM variant as you would with [`scpk run`](/cli/run). For a cross-built module, specify a variant such as `server@jvm-3`. Set `mainClass` in `scpk.yaml` or pass `--main com.example.Server` to override it. Use `--output-dir` for the application root, which defaults to `.scpk/out/<variant>/package/app/`. The `--sources` and `-o` flags apply only to thin JARs.
+Select a single JVM variant as you would with [`scpk run`](/cli/run). For a cross-built module, specify a variant such as `server@jvm-3`. Set `mainClass` in `scpk.yaml` or pass `--main com.example.Server` to override it. Use `--output-dir` for the application root, which defaults to `.scpk/out/<variant>/package/app/`. The `-o` flag requires a single output file and `--sources` is available only for thin JARs.
 
 ```text
 dist/
@@ -76,6 +76,30 @@ You can use a writable mount point directly as `--output-dir`. scpk stages files
 If packaging is interrupted, rerun the command before deploying. After a successful build, scpk tries to remove marked `.scpk-app-txn-*` directories for this destination. If files are still in use, check for leftover directories before deploying. A failed recovery leaves earlier backups in place.
 
 The empty `.scpk-app.lock` file coordinates builds that share a destination and stays in place between runs. If another build holds the lock, scpk prints the destination once on stderr and waits for the lock to become available.
+
+## Application archives
+
+Use `--app --archive zip` or `--app --archive tar.gz` to produce one downloadable file. The recipient needs a compatible Java runtime. The same target selection, `--system`, `--main` and launcher behavior apply as for an application directory.
+
+```bash
+scpk package server --app --archive zip -o dist/server.zip
+scpk package server --app --archive tar.gz --system linux-x86_64 --output-dir dist --frozen
+```
+
+By default, scpk writes `<module>[-<version>]-<system>.<format>` under `.scpk/out/<variant>/package/`. The filename includes the system even when you build for the host. Use `--output-dir` to collect archives for multiple systems, or `-o` to choose a filename. The format comes from `--archive` regardless of the filename.
+
+For a module named `server` at version `1.2.0`, extract and run the Linux archive on a compatible host with these commands.
+
+```bash
+tar -xzf dist/server-1.2.0-linux-x86_64.tar.gz
+./server-1.2.0/bin/server --port 8080
+```
+
+Each archive has one top-level directory named `<module>[-<version>]`. It contains `app.jar`, `lib/`, both launchers in `bin/` and `jvm.options`. Since the module name also names the launchers, choose a portable filename and avoid Windows device names such as `con` and `nul`.
+
+Archive names omit the Scala binary suffix. When cross-building a module at the same version for one system, use separate `--output-dir` directories or distinct `-o` filenames so one Scala variant cannot replace another.
+
+scpk stages the files privately, leaving existing application directories untouched. The archive excludes build metadata, locks, backups and unrelated files. Both formats use stable ordering, timestamps and permissions, including the executable bit on the Unix launcher. scpk checks the existing file's ownership marker before replacement, writes atomically and verifies the output digest before reusing an unchanged archive.
 
 ## Fat JARs
 
@@ -123,13 +147,13 @@ Packaging follows [compile](/cli/compile) selection and lockfile rules. A stale 
 
 For `--assembly`, scpk checks workspace contents, packaging options, the ordered runtime classpath and the hashes in the lockfile. If these match, it verifies the existing output JAR before reusing it without rehashing every dependency. On a rebuild, scpk verifies each dependency JAR against its locked hash before reading its entries. Use `scpk install --verify` to check the dependency cache independently.
 
-With `--json`, the build summary includes an `artifacts` array. Each record contains `variant`, `kind` (`jar`, `sources`, `app` or `assembly`), `path`, `size` in bytes and `sha256`. For `app`, these fields describe `app.jar`. The additional `distribution` object reports `directory`, `mainClass`, `system`, `launchers` and the ordered `classpath` relative to that directory. Check `ok` before using the artifacts.
+With `--json`, the build summary includes an `artifacts` array. Each record contains `variant`, `kind` (`jar`, `sources`, `app`, `archive` or `assembly`), `path`, `size` in bytes and `sha256`. For `app`, these fields describe `app.jar`. The additional `distribution` object reports `directory`, `mainClass`, `system`, `launchers` and the ordered `classpath` relative to that directory. For `archive`, the path, size and digest describe the downloadable file. The `archive` object reports `format`, `system` and the top-level directory name in `root`. Check `ok` before using the artifacts.
 
 ## Reference
 
 <!-- BEGIN:CLI:package -->
 ```text
-Build thin JVM JARs, a runnable directory (--app) or a fat JAR (--assembly)
+Build thin JVM JARs, an application distribution (--app) or a fat JAR (--assembly)
 
 Usage: scpk package [OPTIONS] [TARGETS]...
 
@@ -139,17 +163,18 @@ Arguments:
 Options:
       --app                    Package one runnable application with dependencies and launchers
   -C, --dir <DIR>              Run as if started in this directory
-      --assembly               Combine a single JVM variant and its runtime dependencies into one JAR
+      --archive <FORMAT>       Write the application as a zip or tar.gz archive (requires --app)
       --json                   Machine-readable JSON output (including errors)
-      --merge <GLOB=STRATEGY>  Resolve matching entries in --assembly (first, last, concat, services or deduplicate). Repeatable
+      --assembly               Combine a single JVM variant and its runtime dependencies into one JAR
       --no-daemon              Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)
-      --exclude <GLOB>         Omit matching entries from --assembly. Repeatable
   -F, --filter <SELECTOR>      Select modules/variants with pnpm-style selectors (repeatable): `core`, `core...`, `...core`, `core@jvm-3`, `./modules/**`, `[origin/main]`, `!core`
+      --merge <GLOB=STRATEGY>  Resolve matching entries in --assembly (first, last, concat, services or deduplicate). Repeatable
+      --exclude <GLOB>         Omit matching entries from --assembly. Repeatable
       --system <SYSTEM>        Use this locked system's runtime dependencies with --app or --assembly (default: host)
       --sources                Also package main Scala and Java sources, including generated sources
       --main <CLASS>           Override the manifest Main-Class (defaults to the module's mainClass)
-  -o, --output <FILE>          Write a single JAR to this file (one variant without --sources)
-      --output-dir <DIR>       Collect JARs here, or use this directory as the application root with --app
+  -o, --output <FILE>          Write a single JAR or application archive to this file
+      --output-dir <DIR>       Collect JARs or archives here, or use as the application root with plain --app
       --frozen                 Fail if the lockfile is stale (default when CI=true)
   -h, --help                   Print help
 ```

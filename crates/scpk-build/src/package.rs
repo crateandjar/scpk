@@ -17,8 +17,10 @@ use sha2::{Digest, Sha256};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 mod app;
+mod archive;
 mod assembly;
 pub use app::Distribution;
+pub use archive::{Archive, ArchiveFormat};
 
 use crate::compile::source_files;
 use crate::report::{ErrorKind, Event, Reporter, RunError, TaskStatus};
@@ -38,6 +40,7 @@ pub struct AssemblyOptions {
 #[derive(Debug, Default)]
 pub struct RuntimeOptions {
     pub assembly: Option<AssemblyOptions>,
+    pub archive: Option<ArchiveFormat>,
     pub target: Option<String>,
     pub system: Option<String>,
 }
@@ -57,6 +60,7 @@ pub enum Kind {
     Jar,
     Sources,
     App,
+    Archive,
     Assembly,
 }
 
@@ -69,6 +73,8 @@ pub struct Artifact {
     pub sha256: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub distribution: Option<Distribution>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archive: Option<Archive>,
 }
 
 pub struct Plan<'a> {
@@ -85,19 +91,25 @@ struct Job<'a> {
     managed: bool,
     main: Option<String>,
     app: bool,
+    archive: Option<Archive>,
 }
 
 impl<'a> Plan<'a> {
     pub fn new(start: &Path, ws: &'a Workspace, selected: &BTreeSet<String>, opts: &Options) -> Result<Self, RunError> {
         let assembly = opts.runtime.as_ref().and_then(|r| r.assembly.as_ref()).map(assembly::Rules::new).transpose()?;
         let app = opts.runtime.is_some() && assembly.is_none();
+        let format = opts.runtime.as_ref().and_then(|r| r.archive);
+        if format.is_some() && !app {
+            return Err(RunError::usage("--archive requires --app"));
+        }
         if assembly.is_some() && (selected.len() != 1 || opts.sources) {
             return Err(RunError::usage("--assembly requires one JVM variant and cannot be combined with --sources"));
         }
-        if app && (selected.len() != 1 || opts.sources || opts.output.is_some()) {
-            return Err(RunError::usage(
-                "--app takes one application and cannot be combined with --sources or --output. Use --output-dir for its directory",
-            ));
+        if app && (selected.len() != 1 || opts.sources) {
+            return Err(RunError::usage("--app requires one JVM variant and cannot be combined with --sources"));
+        }
+        if app && opts.output.is_some() && format.is_none() {
+            return Err(RunError::usage("--app requires --archive to use --output. Use --output-dir for a directory"));
         }
         if opts.output.is_some() {
             if opts.output_dir.is_some() {
@@ -117,22 +129,34 @@ impl<'a> Plan<'a> {
                 return Err(RunError::usage(format!("{id}: package supports JVM variants only")));
             }
             let out = VariantOut::new(&ws.root, id);
+            let archive = format
+                .map(|format| {
+                    let system = opts
+                        .runtime
+                        .as_ref()
+                        .and_then(|r| r.system.as_deref())
+                        .unwrap_or(&scpk_jvm::jdk::host().system);
+                    Archive::new(&v.module, v.version.as_deref(), format, system)
+                })
+                .transpose()?;
             let dir = match &opts.output_dir {
                 Some(path) => start.join(path),
-                None if app => out.app_dir(),
+                None if app && archive.is_none() => out.app_dir(),
                 None if assembly.is_some() => out.package_dir().join("assembly"),
                 None => out.package_dir(),
             };
             let stem = jar_stem(v)?;
             let binary = match &opts.output {
                 Some(path) => start.join(path),
+                None if let Some(archive) = &archive => dir.join(archive.filename()),
                 None if app => dir.join("app.jar"),
                 None if assembly.is_some() => dir.join(format!("{stem}-assembly.jar")),
                 None => dir.join(format!("{stem}.jar")),
             };
             let sources = opts.sources.then(|| dir.join(format!("{stem}-sources.jar")));
             for path in std::iter::once(&binary).chain(&sources) {
-                let key = path.to_str().ok_or_else(|| RunError::usage("JAR paths must be UTF-8"))?.to_lowercase();
+                let key =
+                    path.to_str().ok_or_else(|| RunError::usage("package output paths must be UTF-8"))?.to_lowercase();
                 if let Some(other) = destinations.insert(key, id) {
                     return Err(RunError::usage(format!(
                         "{other} and {id} both produce {}. Use separate output directories",
@@ -156,7 +180,7 @@ impl<'a> Plan<'a> {
                 });
             }
             let managed = opts.output.is_none() && opts.output_dir.is_none();
-            jobs.push(Job { variant: v, out, binary, sources, managed, main: main.map(str::to_owned), app });
+            jobs.push(Job { variant: v, out, binary, sources, managed, main: main.map(str::to_owned), app, archive });
         }
         Ok(Self { ws, jobs, assembly })
     }
@@ -165,7 +189,8 @@ impl<'a> Plan<'a> {
         // All overrides share a destination directory. Check it once, after
         // compilation has materialized any generated resources and before writing.
         if let Some(first) = self.jobs.first().filter(|job| !job.managed) {
-            check_output_dir(self.ws, &first.binary, first.app).map_err(|e| RunError::new(e.to_string()))?;
+            check_output_dir(self.ws, &first.binary, first.app && first.archive.is_none())
+                .map_err(|e| RunError::new(e.to_string()))?;
         }
         for job in self.jobs {
             let task = format!("{}#package", job.variant.id);
@@ -399,6 +424,7 @@ impl Job<'_> {
     ) -> io::Result<bool> {
         let stamp = match kind {
             Kind::Assembly => self.out.assembly_fingerprint(),
+            Kind::Archive => self.archive.as_ref().expect("archive job").fingerprint_path(&self.out),
             Kind::Jar | Kind::App => self.out.jar_fingerprint(),
             Kind::Sources => self.out.sources_jar_fingerprint(),
         };
@@ -420,6 +446,7 @@ impl Job<'_> {
             size: fs::metadata(path)?.len(),
             sha256,
             distribution: None,
+            archive: self.archive.clone(),
         }));
         Ok(hit.is_none())
     }

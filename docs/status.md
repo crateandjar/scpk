@@ -32,7 +32,7 @@ Instead of silently ignoring unimplemented config keys, `scpk` validates them ag
 ### Compilation, Testing & Runtime
 - JVM builds for **Scala 3**, **Scala 2.13**, **Scala 2.12** (in workspace configs), and **Java-only** (`scala: none`)
 - Cross-building across multiple Scala versions on the JVM
-- [`scpk package`](/cli/package) builds thin JARs and optional source JARs for JVM variants ([#274](https://github.com/crateandjar/scpk/issues/274)), runnable distributions with [`--app`](https://github.com/crateandjar/scpk/issues/275) and fat JARs with [`--assembly`](https://github.com/crateandjar/scpk/issues/276).
+- [`scpk package`](/cli/package) builds thin JARs and optional source JARs for JVM variants ([#274](https://github.com/crateandjar/scpk/issues/274)), runnable distributions with [`--app`](https://github.com/crateandjar/scpk/issues/275) and an optional [ZIP or tar.gz archive](https://github.com/crateandjar/scpk/issues/370), and fat JARs with [`--assembly`](https://github.com/crateandjar/scpk/issues/276).
 - `toolchain.jdk` enforcement: warns locally and fails under `--frozen` / `scpk ci` (with GitHub annotations) when the active JDK major version does not match
 - Rust SHA-256 input fingerprinting (skips unchanged variants with zero JVM launches)
 - Incremental compilation via Zinc `2.1.0` (`compile-worker`)
