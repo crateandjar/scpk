@@ -101,7 +101,7 @@ Options:
 
 ## Versioned JSON contracts
 
-Use the release tag matching your scpk executable. In the [development schema directory](https://github.com/gatorcse/scpk/tree/main/schema/api), switch from `main` to that tag before copying files from `schema/api`. Each response contract has its own `schemaVersion`, currently `1`.
+Use the release tag matching your scpk executable. In the [development schema directory](https://github.com/crateandjar/scpk/tree/main/schema/api), switch from `main` to that tag before copying files from `schema/api`. Each response contract has its own `schemaVersion`, currently `1`.
 
 | Document | Schema under `schema/api` |
 | --- | --- |

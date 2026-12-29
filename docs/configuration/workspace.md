@@ -143,7 +143,7 @@ To require reviews from the teams that maintain each file, protect the delegatio
 ## `toolchain`
 
 ::: warning `toolchain.jdk` Is Not Enforced Yet
-Setting `toolchain.jdk` (e.g. `temurin:25`) sets the default JDK major version used for `lock.jdk`, `release`, and IntelliJ `misc.xml` fallback. Enforcement against your ambient JDK is planned in [`#39`](https://github.com/gatorcse/scpk/issues/39); JDK installation is delegated to `mise` (ensure JDK 17+ is available).
+Setting `toolchain.jdk` (e.g. `temurin:25`) sets the default JDK major version used for `lock.jdk`, `release`, and IntelliJ `misc.xml` fallback. Enforcement against your ambient JDK is planned in [`#39`](https://github.com/crateandjar/scpk/issues/39); JDK installation is delegated to `mise` (ensure JDK 17+ is available).
 :::
 
 <!-- BEGIN:SCHEMA:workspace-toolchain -->

@@ -1,6 +1,6 @@
 # What is scpk?
 
-`scpk` is a **Cargo-like build and workspace tool for Scala**. Instead of compiling and executing a Scala meta-build just to understand your project, `scpk` reads declarative YAML manifests (`scpk-workspace.yaml` and `scpk.yaml`), locks dependencies into `scpk-lock.yaml` in pure Rust using [`rustier`](https://github.com/gatorcse/rustier), and orchestrates Zinc and test runners from a native Rust CLI.
+`scpk` is a **Cargo-like build and workspace tool for Scala**. Instead of compiling and executing a Scala meta-build just to understand your project, `scpk` reads declarative YAML manifests (`scpk-workspace.yaml` and `scpk.yaml`), locks dependencies into `scpk-lock.yaml` in pure Rust using [`rustier`](https://github.com/crateandjar/rustier), and orchestrates Zinc and test runners from a native Rust CLI.
 
 ::: warning Pre-Alpha Status
 `scpk` is under heavy active development. Core JVM dependency locking, incremental compilation, `generators:`, forked testing, `scpk console`, `scpk add`/`update`, CI reporting, `scpk doctor`, IDE generation, BSP, and MCP work today; Scala.js/Native, portable remote compile caching, and `scpk publish` are still on the roadmap. Read [Current Status & Roadmap](/status) for the full breakdown.

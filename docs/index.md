@@ -14,7 +14,7 @@ hero:
       link: /status
     - theme: alt
       text: View on GitHub
-      link: https://github.com/gatorcse/scpk
+      link: https://github.com/crateandjar/scpk
 
 features:
   - icon: 📄

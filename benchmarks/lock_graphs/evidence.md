@@ -1,6 +1,6 @@
 # Full Rustier evidence
 
-[Issue #244](https://github.com/gatorcse/scpk/issues/244) asks how much it costs to preserve
+[Issue #244](https://github.com/crateandjar/scpk/issues/244) asks how much it costs to preserve
 the requests behind each ordered classpath. On the [three Scala 3 subsets](README.md#what-the-inputs-represent),
 the most compact lossless prototype added **9–22 kB (49–61%)**. The earlier 21–24%
 figure covered sorted roots and a subset of edge data. [Complete v2 locks](#version-2-lockfiles) include the cost of nesting this data in YAML.

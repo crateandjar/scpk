@@ -20,7 +20,7 @@
 | CLI language | **Rust.** It owns everything that does not need a JVM: config, graph, hashing, no-op detection, lockfile fetch, cache restore, reporting. |
 | Compiler side | A **Scala JVM worker** (“`scpkd`”) that embeds **Zinc 2.1** directly — *not* Bloop. Narrow protocol: compile/test/run requests in, structured events out. All scheduling stays in Rust. |
 | Daemon? | **Yes locally** (one shared per-user daemon per `(scpk version, worker JDK)`, idle-timeout, serves every workspace and worktree). **In CI, the same worker runs in the foreground for the life of the job** with a JDK 25 AOT cache. Zinc cannot be made fast enough cold: JIT warmup is 3.4–5× (*measured*). |
-| Dependencies | **In-process pure-Rust resolution via [`rustier`](https://github.com/gatorcse/rustier)** (Coursier-compatible semantics) with universal locking across standard OS/arch systems (§5.4). Replaced the earlier `cs` CLI (`#37`) and JVM `worker/resolver` sidecar (§5.2.1). |
+| Dependencies | **In-process pure-Rust resolution via [`rustier`](https://github.com/crateandjar/rustier)** (Coursier-compatible semantics) with universal locking across standard OS/arch systems (§5.4). Replaced the earlier `cs` CLI (`#37`) and JVM `worker/resolver` sidecar (§5.2.1). |
 | Lockfile | **Yes**, our own (`scpk-lock.yaml`), because nothing in the Scala ecosystem has one. Restoring from the lock needs no resolver, only intransitive downloads with sha256 verification, so the Rust CLI does it itself from Phase 1, writing a coursier-compatible cache layout. |
 | Semver ranges | **Exact versions only** in manifests, catalogs, and BOMs (ranges are rejected at load time). `scpk config` preserves a `source` provenance chain (`inline`, `catalog`) with each step's `declared` string; bounded compatible upgrades belong in future `scpk outdated`/`update` commands. |
 | Agents | **`scpk mcp`** is a first-class front-end from Phase 1. It is a thin layer over `--json` and the event stream, owns a foreground worker in Phase 1 and uses the shared daemon from Phase 2, and is token-frugal by default (§9.3). |
@@ -155,7 +155,7 @@ Only the Rust box runs on every command. Everything in "Out-of-process helpers" 
 
 This is the Pants/Bazel shape: a native orchestrator with persistent JVM workers, which is proven at scale.
 
-**Resolver.** In-process pure-Rust [`rustier`](https://github.com/gatorcse/rustier) with Coursier-compatible semantics (see [§5](#5-dependencies-and-coursier)). A frozen install skips resolution. For direct anonymous HTTP(S) repositories, scpk supplies Rustier's replay API with the selected lock entries, byte lengths, SHA-256 digests and repository hints. Each replay checks current group routing. New downloads must verify before publication. A size mismatch on a complete response terminates the transfer immediately. Cache-only lookup reconstructs classpaths without downloading, including from a new BSP process.
+**Resolver.** In-process pure-Rust [`rustier`](https://github.com/crateandjar/rustier) with Coursier-compatible semantics (see [§5](#5-dependencies-and-coursier)). A frozen install skips resolution. For direct anonymous HTTP(S) repositories, scpk supplies Rustier's replay API with the selected lock entries, byte lengths, SHA-256 digests and repository hints. Each replay checks current group routing. New downloads must verify before publication. A size mismatch on a complete response terminates the transfer immediately. Cache-only lookup reconstructs classpaths without downloading, including from a new BSP process.
 
 The existing scpk fetcher handles the entire projection if a repository needs credentials or a mirror, a proxy is configured, a repository URL is outside replay’s supported HTTP(S) roots, or a v1 key names a snapshot (including a timestamped snapshot). Choose the implementation before starting a transfer. A failed transfer never switches implementations. Both paths leave lock parsing, system selection, workspace outputs and rollback in scpk.
 
@@ -245,7 +245,7 @@ The reverse (a one-module workspace back to a single file) is not implemented.
 
 ```yaml
 # scpk-workspace.yaml
-$schema: https://raw.githubusercontent.com/gatorcse/scpk/main/schema/workspace.json
+$schema: https://raw.githubusercontent.com/crateandjar/scpk/main/schema/workspace.json
 scpk: 0.4.2                       # Phase 3: pinned tool version; older/newer binaries re-exec this one
 
 modules:
@@ -508,7 +508,7 @@ Coursier 2.1.27 is a compatibility reference. scpk runs `rustier` in process (§
 
 ### 5.2 Using coursier from Rust
 
-> Historical decision table below: `scpk` initially shipped Phase 1 using `cs` and then the JVM `worker/resolver` sidecar (§5.2.1), before superseding both with in-process pure-Rust [`rustier`](https://github.com/gatorcse/rustier) resolution (PR #127).
+> Historical decision table below: `scpk` initially shipped Phase 1 using `cs` and then the JVM `worker/resolver` sidecar (§5.2.1), before superseding both with in-process pure-Rust [`rustier`](https://github.com/crateandjar/rustier) resolution (PR #127).
 
 | Option | Verdict |
 |---|---|
@@ -516,7 +516,7 @@ Coursier 2.1.27 is a compatibility reference. scpk runs `rustier` in process (§
 | Own resolver sidecar: a small Scala 3 app on the coursier API (`worker/resolver`), JSON lines over stdio | **Interim (retired in PR #127).** Structured errors, the repository and file of every artifact, `groups` enforced inside resolution, the whole resolution context (OS, arch, JDK) for every system of a universal lock, version listing and the dependency graph. Design and measurements: §5.2.1. |
 | Host the resolver inside `scpkd` | Rejected. Dependency resolution would depend on a running JVM. |
 | JNI or GraalVM `--shared` C library | Possible but adds little over a sidecar process. Skip. |
-| Reimplement in Rust | **Initially rejected, later realized via [`rustier`](https://github.com/gatorcse/rustier).** Originally skipped because reimplementing profiles, BOM import cycles, relocations, Gradle variant matching, and coursier's latest-wins semantics inside `scpk` risked divergence and months of work; `gatorcse/rustier` later filled this gap as a standalone Coursier-compatible Rust crate, replacing `worker/resolver` in PR #127. |
+| Reimplement in Rust | **Initially rejected, later realized via [`rustier`](https://github.com/crateandjar/rustier).** Originally skipped because reimplementing profiles, BOM import cycles, relocations, Gradle variant matching, and coursier's latest-wins semantics inside `scpk` risked divergence and months of work; `crateandjar/rustier` later filled this gap as a standalone Coursier-compatible Rust crate, replacing `worker/resolver` in PR #127. |
 
 **Current implementation.** [scpk-resolve](../crates/scpk-resolve/src/resolver/mod.rs) calls `rustier` in process. The planner supplies ordered typed roots with cross-version names, classifiers, types, exclusions and transitivity. Requests include the applicable BOMs and overrides. Compile and test-runtime classpaths reconcile independently. The resolver shares a runtime and host throttle, with repository, cache and machine settings supplied explicitly. Resolution requires neither `cs` nor a JVM.
 
@@ -538,7 +538,7 @@ Both paths share the Coursier cache layout (§5.3). The [cache interoperability 
 
 **Current packaging.** [`sbt embedHelpers`](../worker/build.sbt) copies exactly two plain JARs, `scpk-compile-worker.jar` and `scpk-test-runner.jar`. The [release workflow](../.github/workflows/release.yml) sets `SCPK_EMBED_HELPERS_DIR` when building the Rust binary. At runtime [helper lookup](../crates/scpk-jvm/src/helpers.rs) materializes the embedded bytes atomically at `<cache>/scpk/helpers/<sha256>.jar` without a download. Development builds can use the checkout outputs or the `SCPK_WORKER_JAR` and `SCPK_TEST_RUNNER_JAR` overrides. See [releasing](releasing.md) for the build procedure.
 
-**Decision history.** The original `cs` subprocess could not independently control OS and architecture profile activation per target system. The interim Scala sidecar added structured requests, repository routing and multi-system resolution. It also introduced JVM startup costs, a third embedded JAR and a pinned bootstrap list. In-process Rustier retained those resolution capabilities and removed the resolver process. The [archived sidecar design and measurements](https://github.com/gatorcse/scpk/blob/9e53ef26129c0f359295ac5b9fcfdaf7c64624b8/internal-docs/design.md#L566-L816) describe that retired implementation.
+**Decision history.** The original `cs` subprocess could not independently control OS and architecture profile activation per target system. The interim Scala sidecar added structured requests, repository routing and multi-system resolution. It also introduced JVM startup costs, a third embedded JAR and a pinned bootstrap list. In-process Rustier retained those resolution capabilities and removed the resolver process. The [archived sidecar design and measurements](https://github.com/crateandjar/scpk/blob/9e53ef26129c0f359295ac5b9fcfdaf7c64624b8/internal-docs/design.md#L566-L816) describe that retired implementation.
 
 ### 5.3 Cache sharing
 
@@ -610,13 +610,13 @@ Each variant locks four ordered classpaths:
 
 Restore adds the helper entries to the read-only projection before downloading through the same cache, repository routing, mirror and verification paths. Shared coordinates must agree on size and digest. The workspace repository hint wins on overlap. No helper graph or pin participates in workspace staleness. Older locks are accepted without writes under `--frozen` when otherwise current. A writable install prunes obsolete helper entries, their graph contexts and unreferenced artifacts.
 
-#### Shared dependency graphs ([#244](https://github.com/gatorcse/scpk/issues/244))
+#### Shared dependency graphs ([#244](https://github.com/crateandjar/scpk/issues/244))
 
 The ordered classpaths answer *which files load, in what order?* A graph answers *who asked for this module and why did this version win?* Capture those facts from the same resolution that produces each classpath. Offline `why`, tree views, SBOMs and GitHub dependency snapshots can then use the reviewed lock even with an empty cache. Keep the existing artifact table, digest verification and classpath order authoritative for restore.
 
 **What to preserve.** For each root and parent → child relationship, retain the pre-management request when present, the effective request before reconciliation, the selection and any exceptional decision such as an override or eviction. A declaration of `bom`, a managed request of `1.4` and a selection of `1.6` are three different facts. Join declarations from the workspace by their effective inputs so moving an unchanged pin into a catalog does not invalidate the lock. Record the supplying BOM only when the resolver identifies it. A winning BOM group, artifact and version suffice where known. Leave the source unknown where attribution is unavailable. Omit solver traces and precomputed chains.
 
-**Capture boundary.** [`ResolverContext::resolve_with_evidence`](../crates/scpk-resolve/src/resolver/mod.rs) opts into [Rustier graph capture](https://github.com/gatorcse/rustier/blob/68bae277e897b7d79073c6b7adc310838b0b3574/docs/locked-resolution.md) for each request and system. It captures the graph and ordered publication outcomes from the same fetch that produces the classpath, before merging systems. Root order preserves separate requests even when they select one module. Keep graph IDs local to each capture. Publication positions include omitted native siblings and repeated requests, so they cannot index the merged classpath. A failed capture fails that request. New workspaces default to v1 and skip capture.
+**Capture boundary.** [`ResolverContext::resolve_with_evidence`](../crates/scpk-resolve/src/resolver/mod.rs) opts into [Rustier graph capture](https://github.com/crateandjar/rustier/blob/68bae277e897b7d79073c6b7adc310838b0b3574/docs/locked-resolution.md) for each request and system. It captures the graph and ordered publication outcomes from the same fetch that produces the classpath, before merging systems. Root order preserves separate requests even when they select one module. Keep graph IDs local to each capture. Publication positions include omitted native siblings and repeated requests, so they cannot index the merged classpath. A failed capture fails that request. New workspaces default to v1 and skip capture.
 
 **How to share data.** Resolve independently first. Share only equivalent results.
 
@@ -753,7 +753,7 @@ artifacts:                           # every system's files, one entry each, all
 
 **Default systems and compatibility.** The [lock writer](../crates/scpk-model/src/lockfile.rs) defaults to `lockfileVersion: 1` and supports version 2 with graphs. With no explicit `lock.systems`, scpk remembers the default set recorded by an existing lock. An explicit non-frozen install can advance an older default. `--reset-systems` requests the current default when no explicit set is configured. See [system selection](../crates/scpk-resolve/src/install/mod.rs) and [install options](../docs/cli/install.md).
 
-The [earlier migration plan](https://github.com/gatorcse/scpk/blob/9e53ef26129c0f359295ac5b9fcfdaf7c64624b8/internal-docs/design.md#L998-L1027) described switching between the Coursier CLI and the resolver sidecar. Its version 2 markers and resolver switches are historical.
+The [earlier migration plan](https://github.com/crateandjar/scpk/blob/9e53ef26129c0f359295ac5b9fcfdaf7c64624b8/internal-docs/design.md#L998-L1027) described switching between the Coursier CLI and the resolver sidecar. Its version 2 markers and resolver switches are historical.
 
 #### Resolution context and repositories
 
@@ -808,7 +808,7 @@ Transitive Maven ranges inside third-party POMs continue to be resolved by Rusti
 
 #### Release-age evidence and ownership
 
-[Rustier #92](https://github.com/gatorcse/rustier/issues/92) owns versioned POM `Last-Modified` retrieval. Reuse evidence from successful downloads and issue a lazy HEAD on a cache miss. Candidate queries use the first eligible repository listing that exact version spelling, even if another repository has an older copy. During resolution use the selected POM's repository, which can differ from the artifact download source. Check explicit BOM imports separately. Respect mirrors, exclusive groups and credentials throughout. Keep dates out of locks. No separate Central search, directory parsing or local file timestamps.
+[Rustier #92](https://github.com/crateandjar/rustier/issues/92) owns versioned POM `Last-Modified` retrieval. Reuse evidence from successful downloads and issue a lazy HEAD on a cache miss. Candidate queries use the first eligible repository listing that exact version spelling, even if another repository has an older copy. During resolution use the selected POM's repository, which can differ from the artifact download source. Check explicit BOM imports separately. Respect mirrors, exclusive groups and credentials throughout. Keep dates out of locks. No separate Central search, directory parsing or local file timestamps.
 
 Mirror entries default to `releaseDatesFrom: mirror`. With [`releaseDatesFrom: upstream`](../docs/configuration/user-config.md#release-dates-through-a-mirror), the eligible logical source ID determines the original repository for date probes. Check eligibility against the full repository set before switching endpoints. Keep the original credential scope and HTTP opt-in separate from the mirror. Preserve the selected snapshot filename and bind BOM checks to their resolved project. Missing upstream evidence stays unknown. The setting never changes version discovery, file downloads, lock inputs or frozen restores.
 
@@ -898,13 +898,13 @@ The following proposed repository integrations would accelerate metadata and che
 
 ### 5.8 Dependency inventory and automated updates
 
-[Dependency automation](dependency-automation.md) connects offline inspection, repository queries and guarded edits. [#250](https://github.com/gatorcse/scpk/pull/250) shipped the inventory and targeted edits. The [Renovate preset and lock fix-up Action](../docs/guide/dependencies.md#renovate-automation) remain available.
+[Dependency automation](dependency-automation.md) connects offline inspection, repository queries and guarded edits. [#250](https://github.com/crateandjar/scpk/pull/250) shipped the inventory and targeted edits. The [Renovate preset and lock fix-up Action](../docs/guide/dependencies.md#renovate-automation) remain available.
 
 1. Read [`scpk deps --json`](../docs/cli/deps.md) to find effective declarations and their consumers. No lock, JDK, repository access or project code is needed. A current v1 lock adds selected artifacts by variant, classpath and system. Use `--locked` to require them. Parent edges need the graph evidence described in §5.4.
 2. Query [`scpk outdated --json`](../docs/cli/outdated.md) for compatible and latest releases. One catalog entry can supply multiple Scala suffixes. Distinct pins of the same coordinate can have different compatibility constraints.
 3. Preview and apply a [guarded update](../docs/cli/update.md#targeted-updates) using each owner's opaque ID, expected old version and exact target. scpk validates the batch before editing, refreshes the universal lock once and rolls back on installation failure. Explicit pins require the caller to check eligibility first.
 
-The [workstream tracker](https://github.com/gatorcse/scpk/issues/257) separates versioned CLI contracts, first-party GitHub Actions, shared lock graphs and [native Dependabot integration](dependabot.md). Submission and first-party update PRs can ship on lock v1.
+The [workstream tracker](https://github.com/crateandjar/scpk/issues/257) separates versioned CLI contracts, first-party GitHub Actions, shared lock graphs and [native Dependabot integration](dependabot.md). Submission and first-party update PRs can ship on lock v1.
 
 ### 5.9 Machine-local settings
 
@@ -919,7 +919,7 @@ Some settings legitimately differ between a laptop and CI: a developer reaches A
 
 A machine setting therefore decides whether a download *succeeds*, not *what* a restore downloads: the lock's sha256 values settle that. A difference between a laptop and CI fails loudly (a 401 naming the repository) instead of silently building something else. One caveat for re-locking: a mirror is another server and may not hold exactly what the repository does. A mirror for one id that points at a Nexus group can serve artifacts the real repository lacks (the lock then names a repository that, reached directly, answers 404; a restore without the mirror then asks the other repositories allowed for the artifact, §5.4, and fails only if none has it), and stale mirror metadata can change which version a range or `latest` picks. The re-lock is reviewed like any other lock change. sbt draws this line less firmly: `~/.sbt/1.0/global.sbt` can add plugins and change settings, so the same commit builds differently per machine. scpk has no user-level file that can do that.
 
-**Machine settings for resolution and restore.** scpk resolves machine configuration in Rust before passing explicit repositories, credentials, cache settings and proxies to the in-process resolver or restore path. A project can therefore use the same mirror for a fresh resolution and a later frozen restore. The [old subprocess isolation rules](https://github.com/gatorcse/scpk/blob/9e53ef26129c0f359295ac5b9fcfdaf7c64624b8/internal-docs/design.md#L1201-L1225) documented how the retired `cs` adapter isolated the same inputs.
+**Machine settings for resolution and restore.** scpk resolves machine configuration in Rust before passing explicit repositories, credentials, cache settings and proxies to the in-process resolver or restore path. A project can therefore use the same mirror for a fresh resolution and a later frozen restore. The [old subprocess isolation rules](https://github.com/crateandjar/scpk/blob/9e53ef26129c0f359295ac5b9fcfdaf7c64624b8/internal-docs/design.md#L1201-L1225) documented how the retired `cs` adapter isolated the same inputs.
 
 **Where machine settings come from**, highest precedence first:
 
@@ -1450,7 +1450,7 @@ Rust.
 
 **Can we call coursier from Rust?**
 - Initially: not directly (no C ABI), so `scpk` started by spawning `cs` (~40–130 ms per warm resolve) and then moved to a JVM resolver sidecar on the coursier API (§5.2.1) rather than reimplementing Maven resolution from scratch inside `scpk`.
-- **Current (PR #127):** `scpk` now uses [`rustier`](https://github.com/gatorcse/rustier), a standalone Coursier-compatible Maven resolver in pure Rust, in-process—eliminating the JVM dependency for resolution while preserving Coursier semantics.
+- **Current (PR #127):** `scpk` now uses [`rustier`](https://github.com/crateandjar/rustier), a standalone Coursier-compatible Maven resolver in pure Rust, in-process—eliminating the JVM dependency for resolution while preserving Coursier semantics.
 
 **Rust CLI with a Scala daemon?**
 Yes. That's the recommended architecture, with the daemon kept deliberately narrow.

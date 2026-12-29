@@ -10,7 +10,7 @@ pub use scpk_model::config::CENTRAL_URL;
 use scpk_model::config::{Credentials, Repository};
 
 pub(crate) fn user_agent() -> String {
-    format!("scpk/{} (+https://github.com/gatorcse/scpk)", env!("CARGO_PKG_VERSION"))
+    format!("scpk/{} (+https://github.com/crateandjar/scpk)", env!("CARGO_PKG_VERSION"))
 }
 
 #[derive(Debug, thiserror::Error)]
