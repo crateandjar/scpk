@@ -10,6 +10,7 @@ Start with the checks your CI runs. [Importing sbt](/cli/import) captures evalua
 
 | sbt task or plugin | Migration path |
 | --- | --- |
+| sbt-native-packager | Compare [app directories, Jib, jpackage and nFPM](/guide/delivery#migrating-from-sbt-native-packager) with the existing archive, image and installer jobs. |
 | sbt-scalafmt, sbt-java-formatter, sbt-header | Use [Scalafmt](https://scalameta.org/scalafmt/docs/installation.html), [google-java-format](https://github.com/google/google-java-format) or the formatter your build used, and a header checker such as [SkyWalking Eyes](https://github.com/apache/skywalking-eyes). Compare file selection, dialects and header templates. |
 | sbt-tpolecat, Typelevel settings, WartRemover | Review imported flags and `compilerPlugins` per Scala version. Preserve CI-only fatal warnings explicitly. |
 | sbt-scalafix, typelevel-scalafix | Run syntax-only rules directly. For semantic rules use [compiled outputs](#semantic-scalafix) and supply custom rule JARs separately. |

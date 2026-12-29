@@ -155,6 +155,8 @@ With `--json`, the build summary includes an `artifacts` array. Each record cont
 
 ## Application distribution JSON v1
 
+See [Delivering JVM applications](/guide/delivery) for tested Jib, jpackage and nFPM examples.
+
 Use the successful output of `package --app --json` to stage files for an external tool. This example lists the files to install.
 
 ```sh

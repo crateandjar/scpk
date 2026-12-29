@@ -1,0 +1,3 @@
+modules: ['modules/*']
+toolchain:
+  scala: 3.9.0

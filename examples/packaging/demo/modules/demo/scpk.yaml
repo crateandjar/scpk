@@ -1,0 +1,6 @@
+version: 1.2.3
+mainClass: demo.Main
+jvmOptions: ['-Ddemo.greeting=hello world', '-Ddemo.count=2']
+runtimeDependencies:
+  alpha: workspace:*
+  zeta: workspace:*
