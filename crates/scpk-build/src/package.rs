@@ -501,22 +501,36 @@ fn check_output_dir(ws: &Workspace, path: &Path, app: bool) -> io::Result<()> {
 }
 
 fn write_jar(path: &Path, manifest: &[u8], entries: Entries) -> io::Result<String> {
-    write_archive(path, manifest, entries, |path| {
-        let file = File::open(path)?;
-        Ok((file.metadata()?.len(), file))
-    })
+    write_archive(path, manifest, entries, open_entry)
+}
+
+fn open_entry(path: PathBuf) -> io::Result<(u64, File)> {
+    let file = File::open(path)?;
+    Ok((file.metadata()?.len(), file))
 }
 
 fn write_archive<T, R: io::Read>(
     path: &Path,
     manifest: &[u8],
     entries: BTreeMap<String, T>,
-    mut open: impl FnMut(T) -> io::Result<(u64, R)>,
+    open: impl FnMut(T) -> io::Result<(u64, R)>,
 ) -> io::Result<String> {
     let dir = path.parent().ok_or_else(|| io::Error::other("missing output directory"))?;
     fs::create_dir_all(dir)?;
     let mut tmp = tempfile::Builder::new().make_in(dir, |p| File::create_new(p))?;
-    let mut jar = ZipWriter::new(BufWriter::new(tmp.as_file_mut()));
+    write_jar_contents(tmp.as_file_mut(), manifest, entries, open)?;
+    let digest = fs_util::sha256_file(tmp.path())?;
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(digest)
+}
+
+fn write_jar_contents<T, R: io::Read>(
+    file: &mut File,
+    manifest: &[u8],
+    entries: BTreeMap<String, T>,
+    mut open: impl FnMut(T) -> io::Result<(u64, R)>,
+) -> io::Result<()> {
+    let mut jar = ZipWriter::new(BufWriter::new(file));
     let options = SimpleFileOptions::DEFAULT.compression_method(CompressionMethod::Deflated).unix_permissions(0o644);
     jar.set_comment(OWNER)?;
     jar.start_file(MANIFEST, options)?;
@@ -536,8 +550,5 @@ fn write_archive<T, R: io::Read>(
         jar.start_file(name, options.large_file(size >= u32::MAX as u64))?;
         io::copy(&mut input, &mut jar)?;
     }
-    jar.finish()?.flush()?;
-    let digest = fs_util::sha256_file(tmp.path())?;
-    tmp.persist(path).map_err(|e| e.error)?;
-    Ok(digest)
+    jar.finish()?.flush()
 }

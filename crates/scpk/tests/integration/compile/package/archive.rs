@@ -179,18 +179,20 @@ fn archive_preserves_last_good_output_on_dependency_failure() {
     }
     let (ws, server) = assembly_workspace(&[("data.txt", "dependency")]);
     let root = ws.path();
-    let args = ["--app", "--archive", "tar.gz", "-o", "release.tar.gz", "--main", "Main"];
-    let first = package(root, &args, 0);
     let url = server.url(crate::support::HELLO_JAR_PATH);
     let cached = scpk_fs::cache::cache_path(&crate::test_cache::coursier_cache(), &url, None).unwrap();
-    let bytes = fs::read(&cached).unwrap();
-    fs::write(&cached, vec![0; bytes.len()]).unwrap();
-    let hit = package(root, &args, 0);
-    let mut changed = args;
-    changed[6] = "Changed";
-    let miss = package(root, &changed, 1);
-    fs::write(&cached, bytes).unwrap();
-    assert_eq!(hit["artifacts"], first["artifacts"]);
-    assert!(miss["error"]["message"].as_str().unwrap().contains("differs from the lockfile"));
-    assert_eq!(sha256_file(&root.join("release.tar.gz")).unwrap(), first["artifacts"][0]["sha256"]);
+    for format in ["zip", "tar.gz"] {
+        let file = format!("release.{format}");
+        let args = |main| ["--app", "--archive", format, "-o", file.as_str(), "--main", main];
+        let first = package(root, &args("Main"), 0);
+        let bytes = fs::read(&cached).unwrap();
+        fs::write(&cached, vec![0; bytes.len()]).unwrap();
+        let hit = package(root, &args("Main"), 0);
+        let miss = package(root, &args("Changed"), 1);
+        fs::write(&cached, bytes).unwrap();
+        assert_eq!(hit["artifacts"], first["artifacts"]);
+        let message = miss["error"]["message"].as_str().unwrap();
+        assert!(message.contains("com.example:hello") && message.contains("differs from the lockfile"), "{message}");
+        assert_eq!(sha256_file(&root.join(file)).unwrap(), first["artifacts"][0]["sha256"]);
+    }
 }

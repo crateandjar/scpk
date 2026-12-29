@@ -5,16 +5,17 @@ mod transaction;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io;
+use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 
 use scpk_fs::{fs_util, journal::Writer};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use transaction::Transaction;
 
 use super::{
     Artifact, Entries, Event, Job, Kind, Reporter, RuntimeEntry, Toolchain, classes, jar_fingerprint, jar_stem,
-    manifest, runtime_entries, write_jar,
+    manifest, open_entry, runtime_entries, write_jar, write_jar_contents,
 };
 
 const INDEX: &str = ".scpk-app.json";
@@ -85,7 +86,7 @@ enum Input<'a> {
     Generated(String),
 }
 
-struct Contents<'a> {
+pub(super) struct Contents<'a> {
     files: BTreeMap<String, Input<'a>>,
     hashes: BTreeMap<String, String>,
     classpath: Vec<String>,
@@ -95,7 +96,27 @@ struct Contents<'a> {
 struct Staged {
     inventory: Inventory,
     classpath: Vec<String>,
-    launcher: String,
+}
+
+fn lock_mismatch(key: &str) -> io::Error {
+    io::Error::other(format!("{key} differs from the lockfile. Run scpk install --verify"))
+}
+
+// Verify the bytes consumed by the archive writer, even if the cached file
+// changes while it is being read. A mismatch discards the temporary archive.
+struct LockedJar {
+    file: fs::File,
+    hash: Sha256,
+    bytes: u64,
+}
+
+impl Read for LockedJar {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.file.read(buf)?;
+        self.hash.update(&buf[..n]);
+        self.bytes += n as u64;
+        Ok(n)
+    }
 }
 
 impl<'a> Contents<'a> {
@@ -148,7 +169,39 @@ impl<'a> Contents<'a> {
         Ok(())
     }
 
-    fn stage(self, variant: &str, dir: &Path, reuse: Option<(&Current, &Path)>) -> io::Result<Staged> {
+    pub(super) fn stream(
+        self,
+        scratch: &Path,
+        mut append: impl FnMut(&str, u32, u64, &mut dyn Read) -> io::Result<()>,
+    ) -> io::Result<()> {
+        for (name, input) in self.files {
+            let mode = if name == self.launcher { 0o755 } else { 0o644 };
+            match input {
+                Input::Locked { key, source } => {
+                    let file = fs::File::open(source).map_err(|e| io::Error::other(format!("opening {key}: {e}")))?;
+                    let size = file.metadata()?.len();
+                    let mut jar = LockedJar { file, hash: Sha256::new(), bytes: 0 };
+                    append(&name, mode, size, &mut jar)?;
+                    if jar.bytes != size || fs_util::hex(&jar.hash.finalize()) != self.hashes[&name] {
+                        return Err(lock_mismatch(key));
+                    }
+                }
+                Input::Workspace { manifest, entries } => {
+                    // Nested ZIPs need a seekable writer and a known size.
+                    // Keep only one workspace JAR beside the output at a time.
+                    let mut jar = tempfile::tempfile_in(scratch)?;
+                    write_jar_contents(&mut jar, &manifest, entries, open_entry)?;
+                    let size = jar.metadata()?.len();
+                    jar.rewind()?;
+                    append(&name, mode, size, &mut jar)?;
+                }
+                Input::Generated(text) => append(&name, mode, text.len() as u64, &mut text.as_bytes())?,
+            }
+        }
+        Ok(())
+    }
+
+    fn stage(self, variant: &str, dir: &Path, current: &Current, root: &Path) -> io::Result<Staged> {
         fs::create_dir(dir.join("lib"))?;
         fs::create_dir(dir.join("bin"))?;
         let mut files = BTreeMap::new();
@@ -156,7 +209,7 @@ impl<'a> Contents<'a> {
         for (name, input) in self.files {
             let relative: PathBuf = name.split('/').collect();
             let dest = dir.join(&relative);
-            let saved = reuse.and_then(|(current, root)| current.reusable(&root.join(&relative)));
+            let saved = current.reusable(&root.join(&relative));
             let hash = &self.hashes[&name];
             let digest = match input {
                 Input::Workspace { manifest, entries } => {
@@ -174,9 +227,7 @@ impl<'a> Contents<'a> {
                     if saved.and_then(|old| old.files.get(&name)) != Some(hash) {
                         fs::copy(source, &dest).map_err(|e| io::Error::other(format!("copying {key}: {e}")))?;
                         if fs_util::sha256_file(&dest)? != *hash {
-                            return Err(io::Error::other(format!(
-                                "{key} differs from the lockfile. Run scpk install --verify"
-                            )));
+                            return Err(lock_mismatch(key));
                         }
                     }
                     hash.clone()
@@ -196,7 +247,6 @@ impl<'a> Contents<'a> {
         Ok(Staged {
             inventory: Inventory { variant: variant.to_owned(), files, inputs, previous: BTreeMap::new() },
             classpath: self.classpath,
-            launcher: self.launcher,
         })
     }
 }
@@ -213,9 +263,7 @@ pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::R
         archive.check_output(&job.binary)?;
         let fingerprint = archive.fingerprint(&contents.hashes)?;
         return job.cached_archive(Kind::Archive, &job.binary, fingerprint, reporter, || {
-            let stage = tempfile::tempdir()?;
-            let staged = contents.stage(&v.id, stage.path(), None)?;
-            archive.write(&job.binary, stage.path(), staged.inventory.files.keys(), &staged.launcher)
+            archive.write(&job.binary, contents)
         });
     }
     if root.is_symlink() {
@@ -230,8 +278,7 @@ pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::R
         }
     }
     let current = Current::read(root, &v.id)?;
-    let Staged { inventory: next, classpath, .. } =
-        contents.stage(&v.id, transaction.path(), Some((&current, root)))?;
+    let Staged { inventory: next, classpath } = contents.stage(&v.id, transaction.path(), &current, root)?;
     let sha256 = next.files[JAR].clone();
     let launchers = [v.module.clone(), format!("{}.bat", v.module)].map(|name| root.join("bin").join(name));
     let changed = publish(root, &mut transaction, current, &next)?;
@@ -419,4 +466,35 @@ fn publish(root: &Path, transaction: &mut Transaction, current: Current, next: &
         return Err(io::Error::other(e.0));
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_hashes_the_dependency_bytes_consumed_without_staging_a_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("input.jar");
+        fs::write(&source, b"original").unwrap();
+        let name = "lib/0000-input.jar";
+        let locked = Input::Locked { key: "example:input", source: source.clone() };
+        let contents = Contents {
+            files: BTreeMap::from([(name.into(), locked)]),
+            hashes: BTreeMap::from([(name.into(), fs_util::sha256_file(&source).unwrap())]),
+            classpath: vec![name.into()],
+            launcher: "bin/demo".into(),
+        };
+        let mut received = Vec::new();
+        let no_scratch = tmp.path().join("missing");
+        let result = contents.stream(&no_scratch, |_, _, _, reader| {
+            // Change the opened file between reading its size and streaming it.
+            fs::write(&source, b"tampered")?;
+            reader.read_to_end(&mut received)?;
+            Ok(())
+        });
+        assert_eq!(received, b"tampered");
+        assert!(result.unwrap_err().to_string().contains("example:input differs from the lockfile"));
+        assert!(!no_scratch.exists());
+    }
 }
