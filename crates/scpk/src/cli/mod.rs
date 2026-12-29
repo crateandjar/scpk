@@ -149,6 +149,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
         Command::Package {
             mut targets,
             app,
+            archive,
             assembly,
             merge,
             exclude,
@@ -163,6 +164,13 @@ fn run(cli: Cli) -> Result<(), Failure> {
             if app && assembly {
                 return Err(Failure::usage("--app and --assembly are mutually exclusive".into()));
             }
+            let archive = match archive.as_deref() {
+                None => None,
+                Some(_) if !app => return Err(Failure::usage("--archive requires --app".into())),
+                Some("zip") => Some(scpk_api::build::ArchiveFormat::Zip),
+                Some("tar.gz") => Some(scpk_api::build::ArchiveFormat::TarGz),
+                Some(_) => return Err(Failure::usage("--archive expects zip or tar.gz".into())),
+            };
             if !assembly && (!merge.is_empty() || !exclude.is_empty()) {
                 return Err(Failure::usage("--merge and --exclude require --assembly".into()));
             }
@@ -173,6 +181,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
                 Some(scpk_api::build::RuntimeOptions {
                     target: targets.pop(),
                     system,
+                    archive,
                     assembly: assembly.then_some(scpk_api::build::AssemblyOptions { merge, exclude }),
                 })
             } else {

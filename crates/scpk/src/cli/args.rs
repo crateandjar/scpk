@@ -236,13 +236,16 @@ pub(super) enum Command {
         #[arg(long)]
         frozen: bool,
     },
-    /// Build thin JVM JARs, a runnable directory (--app) or a fat JAR (--assembly).
+    /// Build thin JVM JARs, an application distribution (--app) or a fat JAR (--assembly).
     Package {
         /// Module names or variant ids. With --app or --assembly, select one as for run.
         targets: Vec<String>,
         /// Package one runnable application with dependencies and launchers.
         #[arg(long)]
         app: bool,
+        /// Write the application as a zip or tar.gz archive (requires --app).
+        #[arg(long, value_name = "FORMAT")]
+        archive: Option<String>,
         /// Combine a single JVM variant and its runtime dependencies into one JAR.
         #[arg(long)]
         assembly: bool,
@@ -261,10 +264,10 @@ pub(super) enum Command {
         /// Override the manifest Main-Class (defaults to the module's mainClass).
         #[arg(long, value_name = "CLASS")]
         main: Option<String>,
-        /// Write a single JAR to this file (one variant without --sources).
+        /// Write a single JAR or application archive to this file.
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
-        /// Collect JARs here, or use this directory as the application root with --app.
+        /// Collect JARs or archives here, or use as the application root with plain --app.
         #[arg(long, value_name = "DIR")]
         output_dir: Option<PathBuf>,
         /// Fail if the lockfile is stale (default when CI=true).

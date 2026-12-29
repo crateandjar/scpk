@@ -10,6 +10,8 @@ use zip::ZipArchive;
 
 use super::{compiled_app, prerequisites, scpk, statuses};
 
+mod archive;
+
 fn package(dir: &Path, args: &[&str], code: i32) -> Value {
     let result = scpk(dir).args(["package", "--json"]).args(args).assert().code(code);
     let doc: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
@@ -18,12 +20,16 @@ fn package(dir: &Path, args: &[&str], code: i32) -> Value {
 }
 
 fn entries(path: &Path) -> BTreeMap<String, Vec<u8>> {
+    zip_entries(path, "META-INF/MANIFEST.MF")
+}
+
+fn zip_entries(path: &Path, first: &str) -> BTreeMap<String, Vec<u8>> {
     let mut jar = ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
     let mut entries = BTreeMap::new();
     for i in 0..jar.len() {
         let mut file = jar.by_index(i).unwrap();
         if i == 0 {
-            assert_eq!(file.name().unwrap(), "META-INF/MANIFEST.MF");
+            assert_eq!(file.name().unwrap(), first);
         }
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).unwrap();
@@ -513,6 +519,11 @@ lock:
         .find(|name| name.ends_with("-target.jar"))
         .unwrap();
     assert_eq!(fs::read(root.join(".scpk/out/sample@jvm/package/app").join(native)).unwrap(), target_jar);
+    let archive =
+        package(root, &["--app", "--archive", "zip", "--system", target, "--frozen", "--output-dir", "dist"], 0);
+    let zip = root.join("dist").join(format!("sample-{target}.zip"));
+    assert_eq!(archive["artifacts"][0]["archive"]["system"], target);
+    assert_eq!(zip_entries(&zip, "sample/")[&format!("sample/{native}")], target_jar);
     let assembly = root.join("dist/sample-assembly.jar");
     package(root, &["--assembly", "--frozen", "--output-dir", "dist"], 0);
     assert!(!entries(&assembly).contains_key("native.bin"));

@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use transaction::Transaction;
 
 use super::{
-    Artifact, Event, Job, Kind, Reporter, RuntimeEntry, Toolchain, classes, jar_fingerprint, jar_stem, manifest,
-    runtime_entries, write_jar,
+    Artifact, Entries, Event, Job, Kind, Reporter, RuntimeEntry, Toolchain, classes, jar_fingerprint, jar_stem,
+    manifest, runtime_entries, write_jar,
 };
 
 const INDEX: &str = ".scpk-app.json";
@@ -77,34 +77,148 @@ impl Current {
     }
 }
 
-struct Staging<'a> {
-    current: &'a Current,
-    root: &'a Path,
-    dir: &'a Path,
-    inputs: BTreeMap<String, String>,
+// Both output modes use this exact inventory. Keep the input hashes separate
+// from the produced JAR hashes so a cache hit never has to build or copy JARs.
+enum Input<'a> {
+    Workspace { manifest: Vec<u8>, entries: Entries },
+    Locked { key: &'a str, source: PathBuf },
+    Generated(String),
 }
 
-impl Staging<'_> {
-    fn jar(&mut self, relative: &Path, manifest: &[u8], classes_dir: &Path) -> io::Result<String> {
-        let key = fs_util::slash_path(relative);
-        let entries = classes(classes_dir)?;
-        let input = jar_fingerprint(manifest, &entries)?;
-        self.inputs.insert(key.to_owned(), input.clone());
-        if let Some(saved) = self.current.reusable(&self.root.join(relative))
-            && saved.inputs.get(&key) == Some(&input)
-            && let Some(hash) = saved.files.get(&key)
-        {
-            return Ok(hash.clone());
+struct Contents<'a> {
+    files: BTreeMap<String, Input<'a>>,
+    hashes: BTreeMap<String, String>,
+    classpath: Vec<String>,
+    launcher: String,
+}
+
+struct Staged {
+    inventory: Inventory,
+    classpath: Vec<String>,
+    launcher: String,
+}
+
+impl<'a> Contents<'a> {
+    fn plan(job: &Job<'_>, tc: &'a Toolchain) -> io::Result<Self> {
+        let v = job.variant;
+        let mut contents = Self {
+            files: BTreeMap::new(),
+            hashes: BTreeMap::new(),
+            classpath: Vec::new(),
+            launcher: format!("bin/{}", v.module),
+        };
+        for (i, entry) in runtime_entries(tc, &v.id)?.into_iter().enumerate() {
+            let relative = match entry {
+                RuntimeEntry::Module { variant, classes } => {
+                    let stem = jar_stem(variant).map_err(|e| io::Error::other(e.message))?;
+                    let name = library_name(i, &format!("{stem}.jar"));
+                    let relative = format!("lib/{name}");
+                    contents.jar(&relative, manifest(None, &[]), &classes)?;
+                    relative
+                }
+                RuntimeEntry::Jar { key, source, digest } => {
+                    let file = source
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .ok_or_else(|| io::Error::other(format!("invalid artifact path for {key}")))?;
+                    let relative = format!("lib/{}", library_name(i, file));
+                    contents.hashes.insert(relative.clone(), digest.clone());
+                    contents.files.insert(relative.clone(), Input::Locked { key, source });
+                    relative
+                }
+            };
+            contents.classpath.push(relative);
         }
-        write_jar(&self.dir.join(relative), manifest, entries)
+        contents.jar(JAR, manifest(job.main.as_deref(), &contents.classpath), &job.out.classes())?;
+        for (path, text) in [
+            (contents.launcher.clone(), UNIX.to_owned()),
+            (format!("{}.bat", contents.launcher), WINDOWS.replace('\n', "\r\n")),
+            (OPTIONS.into(), java_options(&v.jvm_options)?),
+        ] {
+            contents.hashes.insert(path.clone(), fs_util::sha256_hex(text.as_bytes()));
+            contents.files.insert(path, Input::Generated(text));
+        }
+        Ok(contents)
+    }
+
+    fn jar(&mut self, name: &str, manifest: Vec<u8>, dir: &Path) -> io::Result<()> {
+        let entries = classes(dir)?;
+        self.hashes.insert(name.into(), jar_fingerprint(&manifest, &entries)?);
+        self.files.insert(name.into(), Input::Workspace { manifest, entries });
+        Ok(())
+    }
+
+    fn stage(self, variant: &str, dir: &Path, reuse: Option<(&Current, &Path)>) -> io::Result<Staged> {
+        fs::create_dir(dir.join("lib"))?;
+        fs::create_dir(dir.join("bin"))?;
+        let mut files = BTreeMap::new();
+        let mut inputs = BTreeMap::new();
+        for (name, input) in self.files {
+            let relative: PathBuf = name.split('/').collect();
+            let dest = dir.join(&relative);
+            let saved = reuse.and_then(|(current, root)| current.reusable(&root.join(&relative)));
+            let hash = &self.hashes[&name];
+            let digest = match input {
+                Input::Workspace { manifest, entries } => {
+                    inputs.insert(name.clone(), hash.clone());
+                    if let Some(saved) = saved
+                        && saved.inputs.get(&name) == Some(hash)
+                        && let Some(digest) = saved.files.get(&name)
+                    {
+                        digest.clone()
+                    } else {
+                        write_jar(&dest, &manifest, entries)?
+                    }
+                }
+                Input::Locked { key, source } => {
+                    if saved.and_then(|old| old.files.get(&name)) != Some(hash) {
+                        fs::copy(source, &dest).map_err(|e| io::Error::other(format!("copying {key}: {e}")))?;
+                        if fs_util::sha256_file(&dest)? != *hash {
+                            return Err(io::Error::other(format!(
+                                "{key} differs from the lockfile. Run scpk install --verify"
+                            )));
+                        }
+                    }
+                    hash.clone()
+                }
+                Input::Generated(text) => {
+                    fs::write(&dest, text.as_bytes())?;
+                    #[cfg(unix)]
+                    if name == self.launcher {
+                        use std::os::unix::fs::PermissionsExt;
+                        fs::set_permissions(&dest, fs::Permissions::from_mode(0o755))?;
+                    }
+                    hash.clone()
+                }
+            };
+            files.insert(name, digest);
+        }
+        Ok(Staged {
+            inventory: Inventory { variant: variant.to_owned(), files, inputs, previous: BTreeMap::new() },
+            classpath: self.classpath,
+            launcher: self.launcher,
+        })
     }
 }
 
 pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::Result<bool> {
-    let root = job.binary.parent().expect("app.jar has a parent");
+    let root = job.binary.parent().expect("application output has a parent");
     let v = job.variant;
     let main = job.main.as_deref().expect("validated application main class");
-    if root.is_symlink() || (job.managed && job.out.package_dir().is_symlink()) {
+    if job.managed && job.out.package_dir().is_symlink() {
+        return Err(io::Error::other("the managed package directory cannot be a symlink"));
+    }
+    let contents = Contents::plan(job, tc)?;
+    if let Some(archive) = &job.archive {
+        archive.check_output(&job.binary)?;
+        let fingerprint = archive.fingerprint(&contents.hashes)?;
+        return job.cached_archive(Kind::Archive, &job.binary, fingerprint, reporter, || {
+            let stage = tempfile::tempdir()?;
+            let staged = contents.stage(&v.id, stage.path(), None)?;
+            archive.write(&job.binary, stage.path(), staged.inventory.files.keys(), &staged.launcher)
+        });
+    }
+    if root.is_symlink() {
         return Err(io::Error::other("the application directory cannot be a symlink"));
     }
     fs::create_dir_all(root)?;
@@ -115,66 +229,11 @@ pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::R
             return Err(io::Error::other(format!("expected a regular directory at {}", path.display())));
         }
     }
-    let dir = transaction.path();
-    let lib = dir.join("lib");
-    let bin = dir.join("bin");
-    fs::create_dir(&lib)?;
-    fs::create_dir(&bin)?;
     let current = Current::read(root, &v.id)?;
-    let mut staging = Staging { current: &current, root, dir, inputs: BTreeMap::new() };
-    let mut files = BTreeMap::new();
-    let mut classpath = Vec::new();
-    for (i, entry) in runtime_entries(tc, &v.id)?.into_iter().enumerate() {
-        let (relative, digest) = match entry {
-            RuntimeEntry::Module { variant, classes } => {
-                let stem = jar_stem(variant).map_err(|e| io::Error::other(e.message))?;
-                let name = library_name(i, &format!("{stem}.jar"));
-                let relative = Path::new("lib").join(&name);
-                let digest = staging.jar(&relative, &manifest(None, &[]), &classes)?;
-                (fs_util::slash_path(&relative), digest)
-            }
-            RuntimeEntry::Jar { key, source, digest } => {
-                let file = source
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .ok_or_else(|| io::Error::other(format!("invalid artifact path for {key}")))?;
-                let name = library_name(i, file);
-                let relative = format!("lib/{name}");
-                if current.reusable(&root.join("lib").join(&name)).and_then(|old| old.files.get(&relative))
-                    != Some(digest)
-                {
-                    let dest = lib.join(&name);
-                    fs::copy(&source, &dest).map_err(|e| io::Error::other(format!("copying {key}: {e}")))?;
-                    if fs_util::sha256_file(&dest)? != *digest {
-                        return Err(io::Error::other(format!(
-                            "{key} differs from the lockfile. Run scpk install --verify"
-                        )));
-                    }
-                }
-                (relative, digest.clone())
-            }
-        };
-        files.insert(relative.clone(), digest);
-        classpath.push(relative);
-    }
-    let sha256 = staging.jar(Path::new(JAR), &manifest(Some(main), &classpath), &job.out.classes())?;
-    files.insert(JAR.into(), sha256.clone());
-    let unix = bin.join(&v.module);
-    let batch = bin.join(format!("{}.bat", v.module));
-    fs::write(&unix, UNIX)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&unix, fs::Permissions::from_mode(0o755))?;
-    }
-    fs::write(&batch, WINDOWS.replace('\n', "\r\n"))?;
-    let options = dir.join(OPTIONS);
-    fs::write(&options, java_options(&v.jvm_options)?)?;
-    for file in [&unix, &batch, &options] {
-        files.insert(fs_util::rel_slash_path(dir, file), fs_util::sha256_file(file)?);
-    }
-    let launchers = [unix, batch].map(|p| root.join("bin").join(p.file_name().unwrap()));
-    let next = Inventory { variant: v.id.clone(), files, inputs: staging.inputs, previous: BTreeMap::new() };
+    let Staged { inventory: next, classpath, .. } =
+        contents.stage(&v.id, transaction.path(), Some((&current, root)))?;
+    let sha256 = next.files[JAR].clone();
+    let launchers = [v.module.clone(), format!("{}.bat", v.module)].map(|name| root.join("bin").join(name));
     let changed = publish(root, &mut transaction, current, &next)?;
     let size = fs::metadata(&job.binary)?.len();
     transaction.finish();
@@ -184,6 +243,7 @@ pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::R
         path: job.binary.clone(),
         size,
         sha256,
+        archive: None,
         distribution: Some(Distribution {
             directory: root.to_owned(),
             main_class: main.to_owned(),

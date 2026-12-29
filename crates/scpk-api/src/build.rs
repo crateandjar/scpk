@@ -16,7 +16,7 @@ use scpk_jvm::helpers::Helper;
 use crate::prepare::{BuildPlan, BuildRequest, PreparationError};
 use crate::{CommandError, ErrorKind, InstallReport, compile_error};
 
-pub use scpk_build::package::{AssemblyOptions, Options as PackageOptions, RuntimeOptions};
+pub use scpk_build::package::{ArchiveFormat, AssemblyOptions, Options as PackageOptions, RuntimeOptions};
 pub use scpk_build::report::github::emit_failure as emit_github_failure;
 pub use scpk_build::report::{Event, Mode, TaskStatus};
 pub use scpk_build::session::BuildOutcome;
