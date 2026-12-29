@@ -4,9 +4,9 @@
 > - **`scpk` owns:** workspace & cross-variant dependency graph, universal `scpk-lock.yaml`, dependency management, compilation via the shared Zinc daemon, forked test execution, declarative per-module code `generators:`, publishing/MiMa, IDE/agent bridges (`mbt.json`, `.idea`, BSP, MCP), and stable `--json` metadata.
 > - **`mise` owns:** tool provisioning (JDKs, `scpk`, `scalafmt`, `scalafix`, polyglot tools) and repo-wide multi-tool workflows (`fmt` → `lint` → `scpk ci`).
 
-Workspace configuration ownership is tracked in [#195](https://github.com/gatorcse/scpk/issues/195). [Root file delegation](../docs/configuration/workspace.md#include) covers #197. [Named settings](../docs/configuration/workspace.md#settings) and [explicit module and variant selections](../docs/configuration/module.md#use) cover #198.
+Workspace configuration ownership is tracked in [#195](https://github.com/crateandjar/scpk/issues/195). [Root file delegation](../docs/configuration/workspace.md#include) covers #197. [Named settings](../docs/configuration/workspace.md#settings) and [explicit module and variant selections](../docs/configuration/module.md#use) cover #198.
 
-For performance comparisons with sbt and Bleep, follow the [JVM benchmark methodology](../benchmarks/README.md) tracked in [#111](https://github.com/gatorcse/scpk/issues/111).
+For performance comparisons with sbt and Bleep, follow the [JVM benchmark methodology](../benchmarks/README.md) tracked in [#111](https://github.com/crateandjar/scpk/issues/111).
 
 Each phase must be useful on its own and has an explicit exit criterion. Rough sizes assume
 one to two people.
@@ -40,7 +40,7 @@ Kill the riskiest assumptions with throwaway code before committing to the archi
 - [x] `scpk install` / `--frozen` and `scpk-lock.yaml` (§5.4): variant ids even for single-variant modules, four classpaths per variant, joint resolution over the workspace closure, per-variant `inputsHash`, a fixed resolution context, the boot section, sha256 values.
 - [x] Stale lock: locally `compile`/`test`/`run` install first and print what changed; with `CI=true` or `--frozen` it is an error.
 - [x] `scpk ci` = `scpk install --frozen`, then `compile` and `test` over the whole workspace (or the `-F` selection), as one run with one summary. With an up-to-date lock it restores in pure Rust (no resolution) and needs only a JDK to compile and test.
-- [x] Opt-in v2 dependency graphs across variants, classpaths and systems, with incremental updates and `scpk why --offline` ([#244](https://github.com/gatorcse/scpk/issues/244)).
+- [x] Opt-in v2 dependency graphs across variants, classpaths and systems, with incremental updates and `scpk why --offline` ([#244](https://github.com/crateandjar/scpk/issues/244)).
 - [x] Pure-Rust in-process resolution via `rustier` (universal multi-system locking, `why` graph, `sources` fetching, `exclusiveGroups`/`alsoServes` routing, and version listing with zero JVM required); replaced both the legacy `cs` CLI (`#37`) and the interim JVM resolver sidecar (`#127`).
 - [x] **Toolchain enforcement (`#39`):** validate the active project JDK major version against configured `toolchain.jdk` (warning locally, erroring under `--frozen` / `scpk ci` with a hint pointing to `mise` / `SCPK_JAVA_HOME`). JDK provisioning itself is delegated to `mise`.
 - [x] Rust lock-restore fetcher: direct jar downloads into the coursier cache layout, no POMs, with workspace/user-config `credentials`. Ships behind a compatibility suite that runs `cs` and Rust concurrently on one cache. (Legacy ambient `COURSIER_CREDENTIALS` / `credentials.properties` support was subsequently dropped and surfaced as ignored foreign settings in `#125`.)
@@ -65,9 +65,9 @@ Kill the riskiest assumptions with throwaway code before committing to the archi
 ## Phase 2 — Daily driver
 
 **JVM packaging** ships independently of publishing (#54).
-- [x] [Thin JARs and sources](https://github.com/gatorcse/scpk/issues/274) with `scpk package`, per-variant manifests, deterministic archives and JSON artifact reports.
-- [x] [Application distributions](https://github.com/gatorcse/scpk/issues/275) with `--app`, launchers and separate runtime dependencies for the target system.
-- [x] [Fat JARs](https://github.com/gatorcse/scpk/issues/276) with `--assembly`, resource merge rules and conflict diagnostics.
+- [x] [Thin JARs and sources](https://github.com/crateandjar/scpk/issues/274) with `scpk package`, per-variant manifests, deterministic archives and JSON artifact reports.
+- [x] [Application distributions](https://github.com/crateandjar/scpk/issues/275) with `--app`, launchers and separate runtime dependencies for the target system.
+- [x] [Fat JARs](https://github.com/crateandjar/scpk/issues/276) with `--assembly`, resource merge rules and conflict diagnostics.
 
 - [x] **M6:** Shared compile daemon with idle timeout and heap cap; `scpk daemon ls|top|stop|logs`. `scpk mcp` and `scpk bsp` use it. (Unix sockets only; Windows transport still to do.)
 - [x] **`scpk doctor` (`#42`):** environment and config checks (JDKs, Leyden AOT availability, cache health, credentials, stale daemons, Scala 3 versions below the Metals v2 floor). Remaining in `#42`: `mise`/Aqua registry packaging once `v0.1.0` releases (`#55`).
@@ -100,9 +100,9 @@ Kill the riskiest assumptions with throwaway code before committing to the archi
   - signed entries
   - portable Zinc analysis seeding (shared with `scpk worktree`)
 - Test sharding across matrix jobs, balanced by recorded duration; flaky retry reporting.
-- GitHub extras: Checks API reporter for more annotations than the workflow-command cap, SARIF output, [Dependency Submission #246](https://github.com/gatorcse/scpk/issues/246) from a current v1 lock for GitHub dependency review and alerts.
-- [Dependency automation](dependency-automation.md) ([#257](https://github.com/gatorcse/scpk/issues/257)). Use [CLI contracts #254](https://github.com/gatorcse/scpk/issues/254) and [candidate discovery #256](https://github.com/gatorcse/scpk/issues/256) for external clients.
-- [Shared dependency graphs #244](https://github.com/gatorcse/scpk/issues/244) for offline explanations and richer snapshots. Compare encodings across variants, classpaths and systems before choosing a lock format (design §5.4).
+- GitHub extras: Checks API reporter for more annotations than the workflow-command cap, SARIF output, [Dependency Submission #246](https://github.com/crateandjar/scpk/issues/246) from a current v1 lock for GitHub dependency review and alerts.
+- [Dependency automation](dependency-automation.md) ([#257](https://github.com/crateandjar/scpk/issues/257)). Use [CLI contracts #254](https://github.com/crateandjar/scpk/issues/254) and [candidate discovery #256](https://github.com/crateandjar/scpk/issues/256) for external clients.
+- [Shared dependency graphs #244](https://github.com/crateandjar/scpk/issues/244) for offline explanations and richer snapshots. Compare encodings across variants, classpaths and systems before choosing a lock format (design §5.4).
 - [x] `minimumReleaseAge` with exact-version, expiring exemptions for update selection and locking (#53). Mirrors can opt into upstream POM dates with [`releaseDatesFrom`](../docs/configuration/user-config.md#release-dates-through-a-mirror).
 - `scpk audit` (OSV querybatch) and `scpk audit --fix` with recorded exemptions.
 - [x] Pure-Rust in-process resolver (`rustier`, `#127`, superseding the interim JVM resolver sidecar in design §5.2.1) and embedded helper JARs (`#97`, embedding `compile-worker` and `test-runner` directly in release binaries; Maven Central helper publishing `#60` closed as not planned).
@@ -121,7 +121,7 @@ Kill the riskiest assumptions with throwaway code before committing to the archi
   - signs with PGP / Sigstore (`#54`), skipping unchanged/already-published modules automatically
   - targets Central Portal, GitHub Packages and Artifactory, with an atomic multi-module publish
 - `info.versionScheme` written to POMs automatically.
-- [First-party update bot #247](https://github.com/gatorcse/scpk/issues/247) in [scpk-actions](https://github.com/gatorcse/scpk-actions). Group by version owner and include the lock in each PR. Integrate explicit security exemptions (#53) and keep optional Scalafix migrations and MiMa risk analysis separate.
+- [First-party update bot #247](https://github.com/crateandjar/scpk/issues/247) in [scpk-actions](https://github.com/gatorcse/scpk-actions). Group by version owner and include the lock in each PR. Integrate explicit security exemptions (#53) and keep optional Scalafix migrations and MiMa risk analysis separate.
 
 **Exit:** a multi-module library publishes to Central from a GitHub Action using only scpk.
 
@@ -129,7 +129,7 @@ Kill the riskiest assumptions with throwaway code before committing to the archi
 
 - Config dependencies: presets and catalogs published as artifacts and pinned in the boot section of the lock.
 - scala-steward `BuildToolAlg` contribution for scpk.
-- [Native Dependabot version updates #248](https://github.com/gatorcse/scpk/issues/248). Coordinate with upstream early. Hosted availability depends on GitHub enablement.
+- [Native Dependabot version updates #248](https://github.com/crateandjar/scpk/issues/248). Coordinate with upstream early. Hosted availability depends on GitHub enablement.
 - Supply chain:
   - signature trust policy
   - a `paranoid` switch that turns on the strict settings together

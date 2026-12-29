@@ -3,9 +3,9 @@
 This harness measures the time a developer waits for a result. It builds the same
 source graph three ways, checks the results and reports each operation separately.
 It targets local development on POSIX machines. The first validation machine ran macOS
-on Apple Silicon. See [#111](https://github.com/gatorcse/scpk/issues/111) for the scope.
+on Apple Silicon. See [#111](https://github.com/crateandjar/scpk/issues/111) for the scope.
 
-[Archived 20 December 2026 results on Apple M2 Pro](https://github.com/gatorcse/scpk/tree/21ccd2ea0641209aa5475af56e5bd17023c300e4/benchmarks/results/2026-12-20-m2-pro)
+[Archived 20 December 2026 results on Apple M2 Pro](https://github.com/crateandjar/scpk/tree/21ccd2ea0641209aa5475af56e5bd17023c300e4/benchmarks/results/2026-12-20-m2-pro)
 include the raw observations, generated tables, environment and limitations.
 
 For the independent offline [lock graph size experiment](lock_graphs/README.md),

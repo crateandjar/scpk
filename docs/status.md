@@ -1,6 +1,6 @@
 # Current Status & Roadmap
 
-`scpk` is an **early work in progress**. Core JVM workflows (milestones M1–M9) have landed on `main`, while the remaining `v0.1.0` consolidation and Phase 2–5 work is tracked in [GitHub Milestones & Issues on `gatorcse/scpk`](https://github.com/gatorcse/scpk/milestones).
+`scpk` is an **early work in progress**. Core JVM workflows (milestones M1–M9) have landed on `main`, while the remaining `v0.1.0` consolidation and Phase 2–5 work is tracked in [GitHub Milestones & Issues on `crateandjar/scpk`](https://github.com/crateandjar/scpk/milestones).
 
 Instead of silently ignoring unimplemented config keys, `scpk` validates them against the schema and fails fast with a clear message telling you why they are gated.
 
@@ -32,7 +32,7 @@ Instead of silently ignoring unimplemented config keys, `scpk` validates them ag
 ### Compilation, Testing & Runtime
 - JVM builds for **Scala 3**, **Scala 2.13**, **Scala 2.12** (in workspace configs), and **Java-only** (`scala: none`)
 - Cross-building across multiple Scala versions on the JVM
-- [`scpk package`](/cli/package) builds thin JARs and optional source JARs for JVM variants ([#274](https://github.com/gatorcse/scpk/issues/274)), runnable distributions with [`--app`](https://github.com/gatorcse/scpk/issues/275) and fat JARs with [`--assembly`](https://github.com/gatorcse/scpk/issues/276).
+- [`scpk package`](/cli/package) builds thin JARs and optional source JARs for JVM variants ([#274](https://github.com/crateandjar/scpk/issues/274)), runnable distributions with [`--app`](https://github.com/crateandjar/scpk/issues/275) and fat JARs with [`--assembly`](https://github.com/crateandjar/scpk/issues/276).
 - `toolchain.jdk` enforcement: warns locally and fails under `--frozen` / `scpk ci` (with GitHub annotations) when the active JDK major version does not match
 - Rust SHA-256 input fingerprinting (skips unchanged variants with zero JVM launches)
 - Incremental compilation via Zinc `2.1.0` (`compile-worker`)
@@ -69,7 +69,7 @@ Instead of silently ignoring unimplemented config keys, `scpk` validates them ag
 
 ### Phase 3 — Remote Compile Cache & Supply Chain
 - **Portable Zinc compile cache & CI extras**: Local and remote content-addressed compile cache (Turborepo / Bazel / GHA cache backends), duration-balanced test sharding, GitHub Checks API reporter and SARIF (`#52`).
-- **Dependency automation** includes planned Actions for [dependency submission](https://github.com/gatorcse/scpk/issues/246) and [grouped update PRs](https://github.com/gatorcse/scpk/issues/247). [Native Dependabot support](https://github.com/gatorcse/scpk/issues/248) requires separate upstream approval.
+- **Dependency automation** includes planned Actions for [dependency submission](https://github.com/crateandjar/scpk/issues/246) and [grouped update PRs](https://github.com/crateandjar/scpk/issues/247). [Native Dependabot support](https://github.com/crateandjar/scpk/issues/248) requires separate upstream approval.
 - Supply-chain audit and self-bootstrap remain planned in #53. `policy.securityBypass` and the workspace `scpk:` pin are rejected at load time.
 
 ### Phase 4 — Release Management
@@ -89,4 +89,4 @@ Following the **"Cargo for Scala" paired with `mise`** model, these areas are de
 - **Formatting & linting (`scalafmt`, `scalafix`)**: Delegated to `mise` and standalone tools consuming `scpk`'s SemanticDB and `--json` metadata (`#47`).
 - **Bespoke `setup-scpk` GitHub Action**: Replaced by `jdx/mise-action` + `actions/cache` once `scpk` lands in the `mise` / Aqua registry (`#42`).
 
-For the full historical design notes and milestone log, see [`internal-docs/design.md`](https://github.com/gatorcse/scpk/blob/main/internal-docs/design.md) and [`internal-docs/roadmap.md`](https://github.com/gatorcse/scpk/blob/main/internal-docs/roadmap.md) in the repository.
+For the full historical design notes and milestone log, see [`internal-docs/design.md`](https://github.com/crateandjar/scpk/blob/main/internal-docs/design.md) and [`internal-docs/roadmap.md`](https://github.com/crateandjar/scpk/blob/main/internal-docs/roadmap.md) in the repository.

@@ -55,7 +55,7 @@ Local development builds without `SCPK_EMBED_HELPERS_DIR` find `scpk`'s helper J
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing      # macOS without coreutils: shasum -a 256 -c SHA256SUMS --ignore-missing
-gh attestation verify scpk-v0.2.0-x86_64-unknown-linux-musl.tar.gz --repo gatorcse/scpk
+gh attestation verify scpk-v0.2.0-x86_64-unknown-linux-musl.tar.gz --repo crateandjar/scpk
 ```
 
 The macOS binaries aren't signed or notarized. macOS quarantines a file downloaded through a browser, so remove the quarantine attribute (`xattr -d com.apple.quarantine scpk`) or download with `curl`.

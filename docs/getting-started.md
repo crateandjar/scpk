@@ -1,7 +1,7 @@
 # Getting Started
 
 ::: warning No Prebuilt Releases Yet
-There are no published GitHub releases yet. To try `scpk` today, [build it from a git checkout](https://github.com/gatorcse/scpk#try-it-from-a-checkout).
+There are no published GitHub releases yet. To try `scpk` today, [build it from a git checkout](https://github.com/crateandjar/scpk#try-it-from-a-checkout).
 :::
 
 ## Prerequisites
@@ -18,7 +18,7 @@ mise run build-local
 export PATH="$HOME/.local/share/scpk/local/bin:$PATH"
 ```
 
-The optimized binary includes the compile worker and test runner. You can use it outside the checkout. To enable it per project, follow the [one-time mise link instructions](https://github.com/gatorcse/scpk#try-it-from-a-checkout). Rebuild with `mise run build-local` whenever you want to try newer code.
+The optimized binary includes the compile worker and test runner. You can use it outside the checkout. To enable it per project, follow the [one-time mise link instructions](https://github.com/crateandjar/scpk#try-it-from-a-checkout). Rebuild with `mise run build-local` whenever you want to try newer code.
 
 Change to the directory where you want to create your project.
 

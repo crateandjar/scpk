@@ -2,7 +2,7 @@
 
 For the newer lossless measurements, see [Full Rustier evidence](evidence.md). The Python comparison below measures the earlier simplified graph.
 
-[#244](https://github.com/gatorcse/scpk/issues/244) explores how to keep request
+[#244](https://github.com/crateandjar/scpk/issues/244) explores how to keep request
 paths alongside the ordered classpaths in a universal lock. This experiment
 compares layouts on fixed resolver captures. It leaves scpk and lock v1 unchanged.
 

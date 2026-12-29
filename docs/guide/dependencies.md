@@ -1,6 +1,6 @@
 # Dependencies, Catalogs & BOMs
 
-`scpk` resolves Maven and Scala dependencies in pure Rust using [`rustier`](https://github.com/gatorcse/rustier) (Coursier-compatible semantics), with familiar coordinate syntax and centralized version management.
+`scpk` resolves Maven and Scala dependencies in pure Rust using [`rustier`](https://github.com/crateandjar/rustier) (Coursier-compatible semantics), with familiar coordinate syntax and centralized version management.
 
 ## Coordinate syntax
 
@@ -228,7 +228,7 @@ The shareable Renovate JSONata preset (`renovate/default.json`) finds exact vers
 ```json
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>gatorcse/scpk//renovate/default.json"]
+  "extends": ["github>crateandjar/scpk//renovate/default.json"]
 }
 ```
 
@@ -248,5 +248,5 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           install_args: java scpk
-      - uses: gatorcse/scpk/.github/actions/lock-fixup@main
+      - uses: crateandjar/scpk/.github/actions/lock-fixup@main
 ```

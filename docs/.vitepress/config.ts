@@ -36,11 +36,11 @@ export default defineConfig({
     },
 
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/gatorcse/scpk' },
+      { icon: 'github', link: 'https://github.com/crateandjar/scpk' },
     ],
 
     editLink: {
-      pattern: 'https://github.com/gatorcse/scpk/edit/main/docs/:path',
+      pattern: 'https://github.com/crateandjar/scpk/edit/main/docs/:path',
       text: 'Edit this page on GitHub',
     },
 

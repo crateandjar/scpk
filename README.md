@@ -86,8 +86,8 @@ arm64, static) and macOS (arm64 and Intel), with `SHA256SUMS` and build provenan
 attestations:
 
 ```bash
-curl -fsSLO https://github.com/gatorcse/scpk/releases/download/vX.Y.Z/scpk-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz
-gh attestation verify scpk-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz --repo gatorcse/scpk
+curl -fsSLO https://github.com/crateandjar/scpk/releases/download/vX.Y.Z/scpk-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz
+gh attestation verify scpk-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz --repo crateandjar/scpk
 mkdir -p ~/.local/bin
 tar -xzf scpk-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz scpk && mv scpk ~/.local/bin/
 ```

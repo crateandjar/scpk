@@ -1,4 +1,4 @@
-$schema: https://raw.githubusercontent.com/gatorcse/scpk/main/schema/workspace.json
+$schema: https://raw.githubusercontent.com/crateandjar/scpk/main/schema/workspace.json
 modules:
   - modules/*
   - apps/*
