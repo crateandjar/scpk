@@ -2,6 +2,8 @@
 
 Compile a single variant and its runtime dependencies, then execute its main class in **your current working directory** (not the module directory and not `-C`), passing arguments after `--` and forwarding the child process's exit code.
 
+Set `mainClass` in `scpk.yaml` or pass `--main <CLASS>` to choose the entry point. If neither is supplied, `run` and [`package --app`](/cli/package#runnable-applications) report a usage error (exit code `2`) before installing dependencies or compiling.
+
 ## Examples
 
 ```bash

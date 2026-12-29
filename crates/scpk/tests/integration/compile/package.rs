@@ -436,8 +436,8 @@ fn app_rejects_invalid_combinations_and_protects_existing_files() {
     }
     let excluded = package(root, &["app", "--app", "-F", "util"], 2);
     assert!(excluded["error"]["message"].as_str().unwrap().contains("excluded by --filter"));
-    let missing = package(root, &["javalib", "--app"], 1);
-    assert!(missing["error"]["message"].as_str().unwrap().contains("mainClass"));
+    let missing = package(root, &["javalib", "--app"], 2);
+    assert_eq!(missing["error"]["kind"], "usage");
     let bin = root.join("dist/bin");
     fs::create_dir_all(&bin).unwrap();
     fs::write(bin.join("app"), b"keep").unwrap();

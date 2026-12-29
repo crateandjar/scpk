@@ -141,19 +141,17 @@ impl<'a> Plan<'a> {
                     return Err(RunError::usage(format!("expected a regular output file at {}", path.display())));
                 }
             }
-            let main = opts.main.as_deref().or(v.main_class.as_deref());
+            let main = if app {
+                Some(crate::testing::required_main_class(v, opts.main.as_deref()).map_err(RunError::usage)?)
+            } else {
+                opts.main.as_deref().or(v.main_class.as_deref())
+            };
             if main.is_some_and(|name| name.is_empty() || name.chars().any(|c| c.is_control() || c.is_whitespace())) {
                 return Err(if opts.main.is_some() {
                     RunError::usage("--main requires a nonempty class name without whitespace or control characters")
                 } else {
                     config_error(format!("{id}: invalid mainClass in scpk.yaml"))
                 });
-            }
-            if app && main.is_none() {
-                return Err(RunError::new(format!(
-                    "{} has no `mainClass`; set it in scpk.yaml or pass --main",
-                    v.module
-                )));
             }
             let managed = opts.output.is_none() && opts.output_dir.is_none();
             jobs.push(Job { variant: v, out, binary, sources, managed, main: main.map(str::to_owned), app });

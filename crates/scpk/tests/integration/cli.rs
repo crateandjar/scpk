@@ -511,6 +511,21 @@ fn ci_github_actions_emits_error_annotations_for_missing_jdk() {
 }
 
 #[test]
+fn missing_application_main_is_usage_before_install() {
+    let ws = workspace(&[("scpk.yaml", "name: lib\nscala: none\n")]);
+    let expected = "module \"lib\" has no main class\n  help: pass --main <CLASS> or set mainClass in scpk.yaml";
+    for args in [&["run"][..], &["run", "--print-command"], &["package", "--app"]] {
+        let result = scpk(ws.path()).arg("--json").args(args).assert().code(2);
+        let doc: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+        assert_eq!(doc["error"]["kind"], "usage", "{doc}");
+        assert_eq!(doc["error"]["message"], expected, "{doc}");
+        scpk(ws.path()).args(args).assert().code(2).stderr(predicate::str::contains(expected));
+    }
+    assert!(!ws.path().join("scpk-lock.yaml").exists());
+    assert!(!ws.path().join(".scpk/out").exists());
+}
+
+#[test]
 fn run_target_must_also_pass_the_global_filter() {
     // An include filter that doesn't cover the target excludes it (no union with the target).
     scpk(&fixture("basic"))
