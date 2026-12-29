@@ -403,16 +403,20 @@ fn choose_seed_source(
 
 /// Returns true if `dir` exists and contains at least one seedable file.
 fn has_seedable_outputs(dir: &Path) -> bool {
+    has_seedable_files(dir, dir)
+}
+
+fn has_seedable_files(out: &Path, dir: &Path) -> bool {
     let Ok(entries) = fs::read_dir(dir) else { return false };
     for entry in entries.flatten() {
-        if should_skip_entry(&entry.file_name()) {
+        if should_skip_entry(out, &entry) {
             continue;
         }
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_file() {
             return true;
         }
-        if ft.is_dir() && has_seedable_outputs(&entry.path()) {
+        if ft.is_dir() && has_seedable_files(out, &entry.path()) {
             return true;
         }
     }
@@ -522,6 +526,42 @@ bare
         assert_eq!(list[1].branch, None);
         assert!(list[2].prunable);
         assert!(list[3].bare);
+    }
+
+    #[test]
+    fn app_transactions_and_locks_neither_select_nor_seed_a_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        let dst = tmp.path().join("dst").join("out");
+        let variant = Path::new("server@jvm");
+        let package = variant.join("package");
+        let app = package.join("app");
+        let lock = app.join(".scpk-app.lock");
+        let sibling = package.join(".scpk-app-txn-sibling");
+        let internal = app.join(".scpk-app-txn-inside");
+        for txn in [&sibling, &internal] {
+            fs::create_dir_all(src.join(txn)).unwrap();
+            fs::write(src.join(txn).join("app.jar"), "staged").unwrap();
+        }
+        fs::write(src.join(&lock), "").unwrap();
+        assert!(!has_seedable_outputs(&src));
+        assert_eq!(seed_out_dir(&src, &dst).unwrap(), (SeedMode::None, 0));
+        assert!(!dst.exists());
+
+        let classes = variant.join("classes");
+        fs::create_dir_all(src.join(&classes)).unwrap();
+        let keep = [app.join(".scpk-app.json"), app.join("app.jar"), classes.join(".scpk-app.lock")];
+        for path in &keep {
+            fs::write(src.join(path), "keep").unwrap();
+        }
+        assert!(has_seedable_outputs(&src));
+        assert_eq!(seed_out_dir(&src, &dst).unwrap().1, keep.len());
+        for path in keep {
+            assert_eq!(fs::read(dst.join(path)).unwrap(), b"keep");
+        }
+        for path in [lock, sibling, internal] {
+            assert!(!dst.join(path).exists());
+        }
     }
 
     #[test]

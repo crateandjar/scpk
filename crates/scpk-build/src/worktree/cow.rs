@@ -5,9 +5,24 @@ use std::io;
 use std::path::Path;
 
 use super::{SeedMode, WorktreeError};
+use crate::package::{APP_LOCK_FILE, APP_TRANSACTION_PREFIX};
 
-pub(super) fn should_skip_entry(name: &std::ffi::OsStr) -> bool {
+pub(super) fn should_skip_entry(out: &Path, entry: &fs::DirEntry) -> bool {
+    let name = entry.file_name();
     let Some(s) = name.to_str() else { return false };
+    // Only the managed package layout reserves these names. Identically named
+    // resources in the classes tree must still be seeded.
+    if s == APP_LOCK_FILE || s.starts_with(APP_TRANSACTION_PREFIX) {
+        let path = entry.path();
+        let Some(id) = path.strip_prefix(out).ok().and_then(|p| p.iter().next()) else { return false };
+        let variant = scpk_model::out_layout::VariantOut::from_dir(out.join(id));
+        let in_app = path.parent() == Some(variant.app_dir().as_path());
+        if s == APP_LOCK_FILE {
+            return in_app;
+        }
+        return (in_app || path.parent() == Some(variant.package_dir().as_path()))
+            && entry.file_type().is_ok_and(|t| t.is_dir());
+    }
     s == scpk_model::out_layout::OutLayout::LOCK_FILE
         || s == ".scpk-invalid"
         || s.starts_with(".scpk-backup-")
@@ -37,7 +52,7 @@ pub fn seed_out_dir(src_out: &Path, dst_out: &Path) -> Result<(SeedMode, usize),
         .map_err(|e| WorktreeError::Command(format!("cannot create staging directory in {}: {e}", parent.display())))?;
 
     let mut stats = CloneStats::default();
-    if let Err(e) = clone_tree(src_out, staging.path(), &mut stats) {
+    if let Err(e) = clone_tree(src_out, src_out, staging.path(), &mut stats) {
         drop(staging);
         let _ = fs::remove_dir(parent);
         return Err(e);
@@ -65,21 +80,20 @@ struct CloneStats {
     used_copy: bool,
 }
 
-fn clone_tree(src: &Path, dst: &Path, stats: &mut CloneStats) -> Result<(), WorktreeError> {
+fn clone_tree(out: &Path, src: &Path, dst: &Path, stats: &mut CloneStats) -> Result<(), WorktreeError> {
     let entries = fs::read_dir(src).map_err(|e| WorktreeError::Command(format!("reading {}: {e}", src.display())))?;
     for entry in entries {
         let entry = entry.map_err(|e| WorktreeError::Command(format!("reading {}: {e}", src.display())))?;
-        let name = entry.file_name();
-        if should_skip_entry(&name) {
+        if should_skip_entry(out, &entry) {
             continue;
         }
         let src_path = entry.path();
-        let dst_path = dst.join(&name);
+        let dst_path = dst.join(entry.file_name());
         let ft = entry.file_type().map_err(|e| WorktreeError::Command(format!("stat {}: {e}", src_path.display())))?;
         if ft.is_dir() {
             fs::create_dir_all(&dst_path)
                 .map_err(|e| WorktreeError::Command(format!("creating {}: {e}", dst_path.display())))?;
-            clone_tree(&src_path, &dst_path, stats)?;
+            clone_tree(out, &src_path, &dst_path, stats)?;
         } else if ft.is_file() {
             let cow = clone_or_copy_file(&src_path, &dst_path).map_err(|e| {
                 WorktreeError::Command(format!("cloning {} to {}: {e}", src_path.display(), dst_path.display()))

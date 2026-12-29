@@ -133,6 +133,10 @@ impl VariantOut {
         self.dir.join("package")
     }
 
+    pub fn app_dir(&self) -> PathBuf {
+        self.package_dir().join("app")
+    }
+
     pub fn jar_fingerprint(&self) -> PathBuf {
         self.dir.join("package.fingerprint")
     }

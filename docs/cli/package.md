@@ -73,7 +73,9 @@ Keep `.scpk-app.json` in the build directory. scpk uses its file hashes to remov
 
 You can use a writable mount point directly as `--output-dir`. scpk stages files and backups beside the application when possible. If the parent is read-only or the filesystem prevents renames across the mount, scpk stages inside the application directory.
 
-If packaging is interrupted, rerun the command before deploying. After a successful build, scpk tries to remove marked `.scpk-app-txn-*` directories for this destination. If files are still in use, check for leftover directories before deploying. A failed recovery leaves earlier backups in place. The empty `.scpk-app.lock` file coordinates builds that share a destination and stays in place between runs.
+If packaging is interrupted, rerun the command before deploying. After a successful build, scpk tries to remove marked `.scpk-app-txn-*` directories for this destination. If files are still in use, check for leftover directories before deploying. A failed recovery leaves earlier backups in place.
+
+The empty `.scpk-app.lock` file coordinates builds that share a destination and stays in place between runs. If another build holds the lock, scpk prints the destination once on stderr and waits for the lock to become available.
 
 ## Fat JARs
 

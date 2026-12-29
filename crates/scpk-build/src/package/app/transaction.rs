@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use scpk_fs::fs_util;
 use tempfile::{Builder, TempDir};
 
-const LOCK: &str = ".scpk-app.lock";
-const PREFIX: &str = ".scpk-app-txn-";
+use crate::package::{APP_LOCK_FILE, APP_TRANSACTION_PREFIX};
+
 const MARKER: &str = ".scpk-owner";
 
 pub(super) struct Transaction {
@@ -50,12 +50,22 @@ impl Transaction {
 }
 
 fn lock(root: &Path) -> io::Result<File> {
-    let path = root.join(LOCK);
+    let path = root.join(APP_LOCK_FILE);
     if path.is_symlink() || (path.try_exists()? && !path.is_file()) {
         return Err(io::Error::other(format!("expected a regular lock file at {}", path.display())));
     }
     let file = File::options().create(true).truncate(false).read(true).write(true).open(path)?;
-    file.lock()?;
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => {
+            scpk_fs::notify_lock_wait(&format!(
+                "waiting for another scpk package command to finish writing to {}…",
+                root.display()
+            ));
+            file.lock()?;
+        }
+        Err(fs::TryLockError::Error(e)) => return Err(e),
+    }
     Ok(file)
 }
 
@@ -63,7 +73,7 @@ fn lock(root: &Path) -> io::Result<File> {
 // device number. Both ends are private so the probe cannot overwrite user files.
 fn staging_dir(root: &Path, parent: &Path, rename: impl FnOnce(&Path, &Path) -> io::Result<()>) -> io::Result<TempDir> {
     let create = |location: &Path| -> io::Result<TempDir> {
-        let dir = Builder::new().prefix(PREFIX).tempdir_in(location)?;
+        let dir = Builder::new().prefix(APP_TRANSACTION_PREFIX).tempdir_in(location)?;
         fs::write(dir.path().join(MARKER), marker(root, dir.path()))?;
         Ok(dir)
     };
@@ -93,7 +103,7 @@ fn marker(root: &Path, dir: &Path) -> String {
 fn cleanup(root: &Path, location: &Path) {
     let Ok(entries) = fs::read_dir(location) else { return };
     for entry in entries.flatten() {
-        if !entry.file_name().to_str().is_some_and(|n| n.starts_with(PREFIX))
+        if !entry.file_name().to_str().is_some_and(|n| n.starts_with(APP_TRANSACTION_PREFIX))
             || !entry.file_type().is_ok_and(|t| t.is_dir())
         {
             continue;
@@ -115,6 +125,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn destination_lock_reports_contention_once_and_resumes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let holder = lock(root).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(move || {
+                scpk_fs::with_lock_wait_listener(
+                    move |msg| tx.send(msg.to_owned()).unwrap(),
+                    || {
+                        drop(lock(root).unwrap());
+                        // Reacquiring an uncontended lock must be silent.
+                        drop(lock(root).unwrap());
+                    },
+                );
+            });
+            let notice = rx.recv_timeout(std::time::Duration::from_secs(10));
+            drop(holder);
+            waiter.join().unwrap();
+            assert_eq!(
+                notice.unwrap(),
+                format!("waiting for another scpk package command to finish writing to {}…", root.display())
+            );
+            assert!(rx.try_recv().is_err());
+        });
+    }
+
+    #[test]
     fn fallback_and_recovery_are_scoped_to_the_locked_destination() {
         let tmp = tempfile::tempdir().unwrap();
         let parent = tmp.path().canonicalize().unwrap();
@@ -126,7 +164,7 @@ mod tests {
         let active = Transaction::begin(&other).unwrap();
         let mut old = Transaction::begin(&root).unwrap();
         assert_eq!(old.path().parent(), Some(parent.as_path()));
-        let contender = File::options().read(true).write(true).open(root.join(LOCK)).unwrap();
+        let contender = File::options().read(true).write(true).open(root.join(APP_LOCK_FILE)).unwrap();
         assert!(matches!(contender.try_lock(), Err(fs::TryLockError::WouldBlock)));
         drop(contender);
         let backup = old.path().join("backup");

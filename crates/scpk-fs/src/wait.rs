@@ -1,5 +1,4 @@
-//! Optional notification when this thread starts waiting for a workspace lock.
-//! Waits occur before a build has a reporter or a run log.
+//! Optional notification when this thread starts waiting for a workspace or package destination lock.
 
 use std::cell::RefCell;
 use std::rc::Rc;
