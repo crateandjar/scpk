@@ -72,7 +72,7 @@ Kill the riskiest assumptions with throwaway code before committing to the archi
 - [x] [Fat JARs](https://github.com/crateandjar/scpk/issues/276) with `--assembly`, resource merge rules and conflict diagnostics.
 - [x] [Application archives](https://github.com/crateandjar/scpk/issues/370) with `--app --archive zip` or `--app --archive tar.gz`, reproducible metadata, executable launchers and per-system release filenames.
 - [x] [Packaging phase 5 — Internal library](https://github.com/crateandjar/scpk/issues/373) isolates JVM artifact generation in the internal [`scpk-package` crate](../crates/scpk-package/README.md). The build supplies resolved inputs and manages incremental builds.
-- [ ] [Packaging phase 6 — Application and distribution contract](https://github.com/crateandjar/scpk/issues/374) tests two external consumers against `package --json` and versions the smallest addition they need for reliable handoff.
+- [x] [Packaging phase 6 — Application and distribution contract](https://github.com/crateandjar/scpk/issues/374) adds a [versioned application file list](../docs/cli/package.md#application-distribution-json-v1) to successful directory builds, based on [Jib and jpackage prototypes](packaging.md).
 - [ ] [Packaging phase 7 — Delivery integrations](https://github.com/crateandjar/scpk/issues/375) provides tested examples or small adapters for Jib CLI, `jpackage` and nFPM, with tool provisioning and orchestration left to mise or CI.
 
 - [x] **M6:** Shared compile daemon with idle timeout and heap cap; `scpk daemon ls|top|stop|logs`. `scpk mcp` and `scpk bsp` use it. (Unix sockets only; Windows transport still to do.)

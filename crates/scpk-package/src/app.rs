@@ -37,6 +37,34 @@ pub struct Distribution {
     pub system: String,
     pub launchers: [PathBuf; 2],
     pub classpath: Vec<String>,
+    /// The published files in logical order, independent of host directory listings.
+    #[serde(default)]
+    pub files: Vec<PayloadFile>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileRole {
+    Application,
+    Workspace,
+    Dependency,
+    JvmOptions,
+    UnixLauncher,
+    WindowsLauncher,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PayloadFile {
+    /// Slash-separated, relative to the distribution directory.
+    pub path: String,
+    pub role: FileRole,
+    /// Portable installation permissions in octal, independent of the host umask.
+    pub mode: String,
+    pub sha256: String,
+}
+
+fn file_mode(executable: bool) -> u32 {
+    if executable { 0o755 } else { 0o644 }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -50,6 +78,31 @@ struct Inventory {
     /// Accepted old hashes during publication, in case the process is interrupted.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     previous: BTreeMap<String, String>,
+}
+
+impl Inventory {
+    // Use only the new, verified inventory. A saved index may also contain
+    // recovery state, and the destination may contain unrelated files.
+    fn payload(&self, classpath: &[String], launcher: &str) -> Vec<PayloadFile> {
+        let mut files = Vec::with_capacity(self.files.len());
+        let mut push = |path: &str, role| {
+            files.push(PayloadFile {
+                path: path.to_owned(),
+                role,
+                mode: format!("{:04o}", file_mode(role == FileRole::UnixLauncher)),
+                sha256: self.files[path].clone(),
+            });
+        };
+        push(JAR, FileRole::Application);
+        for path in classpath {
+            // Only JARs built from class directories have separate input fingerprints.
+            push(path, if self.inputs.contains_key(path) { FileRole::Workspace } else { FileRole::Dependency });
+        }
+        push(OPTIONS, FileRole::JvmOptions);
+        push(launcher, FileRole::UnixLauncher);
+        push(&format!("{launcher}.bat"), FileRole::WindowsLauncher);
+        files
+    }
 }
 
 struct Current {
@@ -205,7 +258,7 @@ impl<'a> Application<'a> {
         mut append: impl FnMut(&str, u32, u64, &mut dyn Read) -> io::Result<()>,
     ) -> io::Result<()> {
         for (name, input) in self.files {
-            let mode = if name == self.launcher { 0o755 } else { 0o644 };
+            let mode = file_mode(name == self.launcher);
             match input {
                 Input::Locked { key, source } => {
                     let file = fs::File::open(source).map_err(|e| io::Error::other(format!("opening {key}: {e}")))?;
@@ -289,6 +342,7 @@ impl Application<'_> {
     /// Publish with recovery. The caller's stable owner id protects an existing distribution.
     pub fn write_directory(self, root: &Path, owner: &str, system: &str) -> io::Result<Published> {
         let name = self.name;
+        let launcher = self.launcher.clone();
         let main = self.main_class;
         if root.is_symlink() {
             return Err(io::Error::other("the application directory cannot be a symlink"));
@@ -317,6 +371,7 @@ impl Application<'_> {
                 main_class: main.to_owned(),
                 system: system.into(),
                 launchers,
+                files: next.payload(&classpath, &launcher),
                 classpath,
             },
         })

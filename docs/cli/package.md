@@ -153,6 +153,36 @@ For `--assembly`, scpk checks workspace contents, packaging options, the ordered
 
 With `--json`, the build summary includes an `artifacts` array. Each record contains `variant`, `kind` (`jar`, `sources`, `app`, `archive` or `assembly`), `path`, `size` in bytes and `sha256`. For `app`, these fields describe `app.jar`. The additional `distribution` object reports `directory`, `mainClass`, `system`, `launchers` and the ordered `classpath` relative to that directory. For `archive`, the path, size and digest describe the downloadable file. The `archive` object reports `format`, `system` and the top-level directory name in `root`. Check `ok` before using the artifacts.
 
+## Application distribution JSON v1
+
+Use the successful output of `package --app --json` to stage files for an external tool. This example lists the files to install.
+
+```sh
+scpk package server --app --output-dir "build output" --json > package.json &&
+  jq -e 'select(.ok and .command == "package") | .artifacts[] |
+    select(.kind == "app" and .distribution.schemaVersion == 1) |
+    .distribution | {module, version, system, mainClass, directory, files}' package.json
+```
+
+Check the command exit status and `ok` first. A config query or a plan cannot certify a build. Both freshly written and verified up-to-date directories produce the same contract. A failed compilation or publication can leave an older directory in place. Discard failed results and rerun packaging before using it. Archives, assemblies and thin JARs retain their own artifact shapes.
+
+The artifact's `variant` identifies the exact cross-build. Its `distribution` object has the following fields.
+
+| Field | Meaning |
+| --- | --- |
+| `schemaVersion` | Integer `1`. Require a supported version, ignore unknown object fields and reject unknown file roles. Older reports without this field lack the verified file list. Incompatible changes require a new version. |
+| `module`, `version` | Module name and declared version string, or `null` for an unversioned module. Check tool-specific version rules before using it. |
+| `system`, `mainClass` | Selected runtime system and effective entry point, including overrides. |
+| `directory`, `launchers` | Original absolute paths on the build host. The launcher array is in Unix, Windows order. |
+| `classpath` | Ordered library paths relative to the directory. The application JAR precedes them and lists them in its manifest. |
+| `files` | Complete payload in order. Each record has a relative `path`, `role`, octal string `mode` and lowercase hex `sha256` of the file bytes. |
+
+The first role is `application` for `app.jar`. Next come `workspace` and `dependency` JARs interleaved in classpath order. The final roles are `jvmOptions`, `unixLauncher` and `windowsLauncher`. The Unix launcher has mode `0755`, all other files `0644`. These are installation modes independent of host permissions.
+
+Resolve each slash-separated path under `directory` or an explicitly supplied relocated root. Copy regular files to the same relative paths in a fresh staging directory, rejecting symlinks, duplicate paths and paths outside the root. Check each staged hash before invoking the tool. If a file is missing or changed, rebuild. The digest of `app.jar` alone misses dependency and option changes. Never copy the entire directory, which can include recovery state and unrelated files.
+
+The verified `jvm.options` file carries effective JVM options. Pass it to Java as a single `@path` argument before `-jar`. For tools requiring separate options, read UTF-8 lines delimited by LF. Each line contains one double-quoted value with escapes for backslash, double quote, LF and CR (`\\`, `\"`, `\n`, `\r`). An empty file means no options. Never evaluate the contents in a shell. Option values stay out of the distribution JSON but ship in the application. Supply secrets at runtime.
+
 ## Reference
 
 <!-- BEGIN:CLI:package -->
