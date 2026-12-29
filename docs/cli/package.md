@@ -58,6 +58,7 @@ dist/
     server.bat
   jvm.options
   .scpk-app.json
+  .scpk-app.lock
 ```
 
 The manifest in `app.jar` lists relative paths to workspace JARs and locked dependencies in runtime classpath order. Numbered names keep dependencies with identical filenames separate. Runtime-only dependencies are included. Test and provided dependencies stay out.
@@ -70,7 +71,9 @@ By default scpk packages the host runtime. To build for a different OS or archit
 
 Keep `.scpk-app.json` in the build directory. scpk uses its file hashes to remove obsolete dependencies and protect local edits when rebuilding. Unrelated files are preserved. If an output conflicts with an existing file, choose a different directory or move that file first.
 
-Choose a writable parent directory for the application root. scpk stages files and backups beside the application on the same filesystem. If packaging is interrupted, rerun the command before deploying.
+You can use a writable mount point directly as `--output-dir`. scpk stages files and backups beside the application when possible. If the parent is read-only or the filesystem prevents renames across the mount, scpk stages inside the application directory.
+
+If packaging is interrupted, rerun the command before deploying. After a successful build, scpk tries to remove marked `.scpk-app-txn-*` directories for this destination. If files are still in use, check for leftover directories before deploying. A failed recovery leaves earlier backups in place. The empty `.scpk-app.lock` file coordinates builds that share a destination and stays in place between runs.
 
 ## Fat JARs
 
