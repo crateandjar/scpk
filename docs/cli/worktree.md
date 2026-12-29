@@ -2,7 +2,7 @@
 
 Manage git worktrees with copy-on-write seeding of `.scpk/out/` build outputs and portable Zinc analysis so the first compile in a new worktree can run incrementally when a sibling worktree has reusable outputs.
 
-For [application packages](/cli/package#runnable-applications), seeding copies the distribution and its `.scpk-app.json` inventory. It skips the destination lock and temporary directories containing staged files or backups.
+For [application packages](/cli/package#runnable-applications), seeding copies the distribution and its `.scpk-app.json` inventory from the default `.scpk/out/<variant>/package/app/` directory. It skips the destination lock and temporary directories containing staged files or backups. Custom `--output-dir` destinations are outside the seeded tree.
 
 ## Examples
 
