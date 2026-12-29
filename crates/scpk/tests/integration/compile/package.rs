@@ -816,6 +816,14 @@ fn app_stages_inside_output_when_parent_is_read_only() {
     fs::create_dir_all(&dest).unwrap();
     let original = fs::metadata(&parent).unwrap().permissions();
     fs::set_permissions(&parent, fs::Permissions::from_mode(0o555)).unwrap();
+    match tempfile::tempdir_in(&parent) {
+        Ok(_) => {
+            fs::set_permissions(&parent, original).unwrap();
+            crate::support::skip("runner can create staging directories under a read-only parent");
+            return;
+        }
+        Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{e}"),
+    }
     let args = ["--app", "--output-dir", "readonly/dist"];
     package(root, &args, 0);
     // A stale directory we cannot clean must not hide a successful publication.
@@ -825,9 +833,8 @@ fn app_stages_inside_output_when_parent_is_read_only() {
     fs::set_permissions(&stale, fs::Permissions::from_mode(0o555)).unwrap();
     let updated = package(root, &["--app", "--output-dir", "readonly/dist", "--main", "Other"], 0);
     assert_eq!(updated["artifacts"][0]["distribution"]["mainClass"], "Other");
-    if stale.exists() {
-        fs::set_permissions(&stale, fs::Permissions::from_mode(0o700)).unwrap();
-    }
+    assert!(stale.join(".scpk-owner").exists());
+    fs::set_permissions(&stale, fs::Permissions::from_mode(0o700)).unwrap();
     let again = package(root, &["--app", "--output-dir", "readonly/dist", "--main", "Other"], 0);
     fs::set_permissions(&parent, original).unwrap();
     assert!(statuses(&again).contains(&("sample@jvm#package".into(), "upToDate".into())));
