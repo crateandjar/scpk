@@ -39,6 +39,7 @@ fn violations(metadata: &Metadata) -> BTreeSet<String> {
                     "scpk" => matches!(to, "scpk-api" | "scpk-bsp" | "scpk-fs"),
                     "scpk-bsp" => matches!(to, "scpk-api" | "scpk-fs"),
                     "scpk-fs" => false,
+                    "scpk-package" => to == "scpk-fs",
                     _ => !matches!(to, "scpk" | "scpk-bsp" | "scpk-api"),
                 },
             };
@@ -59,7 +60,7 @@ fn frontends_use_the_application_api() {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let metadata: Metadata = serde_json::from_slice(&output.stdout).unwrap();
-    for name in ["scpk", "scpk-api", "scpk-bsp"] {
+    for name in ["scpk", "scpk-api", "scpk-bsp", "scpk-package"] {
         assert!(metadata.packages.iter().any(|p| p.name == name), "missing {name} in workspace metadata");
     }
     let errors = violations(&metadata);
@@ -76,11 +77,18 @@ fn guard_catches_cross_target_and_reverse_edges_but_allows_fixture_dependencies(
         ]},
         {"name": "scpk-api", "dependencies": [{"name": "clap", "kind": null}]},
         {"name": "scpk-model", "dependencies": [{"name": "scpk-api", "kind": null}]},
+        {"name": "scpk-package", "dependencies": [
+            {"name": "scpk-model", "kind": null},
+            {"name": "scpk-fs", "kind": null}
+        ]},
+        {"name": "scpk-fs", "dependencies": []},
         {"name": "scpk-build", "dependencies": []}
     ]}))
     .unwrap();
     assert_eq!(
         violations(&metadata),
-        ["scpk -> scpk-build", "scpk-api -> clap", "scpk-model -> scpk-api"].map(String::from).into()
+        ["scpk -> scpk-build", "scpk-api -> clap", "scpk-model -> scpk-api", "scpk-package -> scpk-model"]
+            .map(String::from)
+            .into()
     );
 }

@@ -14,9 +14,16 @@ use sha2::{Digest, Sha256};
 use transaction::Transaction;
 
 use super::{
-    Artifact, Entries, Event, Job, Kind, Reporter, RuntimeEntry, Toolchain, classes, jar_fingerprint, jar_stem,
-    manifest, open_entry, runtime_entries, write_jar, write_jar_contents,
+    Archive, Entries, RuntimeEntry, classes, jar_fingerprint, manifest, open_entry, valid_main_class, write_jar,
+    write_jar_contents,
 };
+
+pub struct Published {
+    pub changed: bool,
+    pub sha256: String,
+    pub size: u64,
+    pub distribution: Distribution,
+}
 
 const INDEX: &str = ".scpk-app.json";
 const JAR: &str = "app.jar";
@@ -86,7 +93,10 @@ enum Input<'a> {
     Generated(String),
 }
 
-pub(super) struct Contents<'a> {
+/// One planned inventory for both directory and archive outputs.
+pub struct Application<'a> {
+    pub(super) name: &'a str,
+    main_class: &'a str,
     files: BTreeMap<String, Input<'a>>,
     hashes: BTreeMap<String, String>,
     classpath: Vec<String>,
@@ -96,10 +106,6 @@ pub(super) struct Contents<'a> {
 struct Staged {
     inventory: Inventory,
     classpath: Vec<String>,
-}
-
-fn lock_mismatch(key: &str) -> io::Error {
-    io::Error::other(format!("{key} differs from the lockfile. Run scpk install --verify"))
 }
 
 // Verify the bytes consumed by the archive writer, even if the cached file
@@ -119,22 +125,34 @@ impl Read for LockedJar {
     }
 }
 
-impl<'a> Contents<'a> {
-    fn plan(job: &Job<'_>, tc: &'a Toolchain) -> io::Result<Self> {
-        let v = job.variant;
+impl<'a> Application<'a> {
+    pub fn plan(
+        name: &'a str,
+        main_class: &'a str,
+        jvm_options: &[String],
+        classes: &Path,
+        runtime: Vec<RuntimeEntry<'a>>,
+    ) -> io::Result<Self> {
+        if matches!(name, "" | "." | "..") || name.contains(['/', '\\', ':']) || name.chars().any(char::is_control) {
+            return Err(io::Error::other("invalid application launcher name"));
+        }
+        if !valid_main_class(main_class) {
+            return Err(io::Error::other("invalid main class"));
+        }
         let mut contents = Self {
+            name,
+            main_class,
             files: BTreeMap::new(),
             hashes: BTreeMap::new(),
             classpath: Vec::new(),
-            launcher: format!("bin/{}", v.module),
+            launcher: format!("bin/{name}"),
         };
-        for (i, entry) in runtime_entries(tc, &v.id)?.into_iter().enumerate() {
+        for (i, entry) in runtime.into_iter().enumerate() {
             let relative = match entry {
-                RuntimeEntry::Module { variant, classes } => {
-                    let stem = jar_stem(variant).map_err(|e| io::Error::other(e.message))?;
-                    let name = library_name(i, &format!("{stem}.jar"));
+                RuntimeEntry::Classes { name, dir } => {
+                    let name = library_name(i, &name);
                     let relative = format!("lib/{name}");
-                    contents.jar(&relative, manifest(None, &[]), &classes)?;
+                    contents.jar(&relative, manifest(None, &[]), &dir)?;
                     relative
                 }
                 RuntimeEntry::Jar { key, source, digest } => {
@@ -143,18 +161,18 @@ impl<'a> Contents<'a> {
                         .and_then(|n| n.to_str())
                         .ok_or_else(|| io::Error::other(format!("invalid artifact path for {key}")))?;
                     let relative = format!("lib/{}", library_name(i, file));
-                    contents.hashes.insert(relative.clone(), digest.clone());
+                    contents.hashes.insert(relative.clone(), digest.to_owned());
                     contents.files.insert(relative.clone(), Input::Locked { key, source });
                     relative
                 }
             };
             contents.classpath.push(relative);
         }
-        contents.jar(JAR, manifest(job.main.as_deref(), &contents.classpath), &job.out.classes())?;
+        contents.jar(JAR, manifest(Some(main_class), &contents.classpath), classes)?;
         for (path, text) in [
             (contents.launcher.clone(), UNIX.to_owned()),
             (format!("{}.bat", contents.launcher), WINDOWS.replace('\n', "\r\n")),
-            (OPTIONS.into(), java_options(&v.jvm_options)?),
+            (OPTIONS.into(), java_options(jvm_options)?),
         ] {
             contents.hashes.insert(path.clone(), fs_util::sha256_hex(text.as_bytes()));
             contents.files.insert(path, Input::Generated(text));
@@ -183,7 +201,7 @@ impl<'a> Contents<'a> {
                     let mut jar = LockedJar { file, hash: Sha256::new(), bytes: 0 };
                     append(&name, mode, size, &mut jar)?;
                     if jar.bytes != size || fs_util::hex(&jar.hash.finalize()) != self.hashes[&name] {
-                        return Err(lock_mismatch(key));
+                        return Err(io::Error::other(crate::DigestMismatch(key.into())));
                     }
                 }
                 Input::Workspace { manifest, entries } => {
@@ -227,7 +245,7 @@ impl<'a> Contents<'a> {
                     if saved.and_then(|old| old.files.get(&name)) != Some(hash) {
                         fs::copy(source, &dest).map_err(|e| io::Error::other(format!("copying {key}: {e}")))?;
                         if fs_util::sha256_file(&dest)? != *hash {
-                            return Err(lock_mismatch(key));
+                            return Err(io::Error::other(crate::DigestMismatch(key.into())));
                         }
                     }
                     hash.clone()
@@ -251,55 +269,46 @@ impl<'a> Contents<'a> {
     }
 }
 
-pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::Result<bool> {
-    let root = job.binary.parent().expect("application output has a parent");
-    let v = job.variant;
-    let main = job.main.as_deref().expect("validated application main class");
-    if job.managed && job.out.package_dir().is_symlink() {
-        return Err(io::Error::other("the managed package directory cannot be a symlink"));
+impl Application<'_> {
+    pub fn archive_fingerprint(&self, archive: &Archive) -> io::Result<String> {
+        archive.fingerprint(&self.hashes)
     }
-    let contents = Contents::plan(job, tc)?;
-    if let Some(archive) = &job.archive {
-        archive.check_output(&job.binary)?;
-        let fingerprint = archive.fingerprint(&contents.hashes)?;
-        return job.cached_archive(Kind::Archive, &job.binary, fingerprint, reporter, || {
-            archive.write(&job.binary, contents)
-        });
-    }
-    if root.is_symlink() {
-        return Err(io::Error::other("the application directory cannot be a symlink"));
-    }
-    fs::create_dir_all(root)?;
-    let mut transaction = Transaction::begin(root)?;
-    for dir in ["lib", "bin"] {
-        let path = root.join(dir);
-        if path.is_symlink() || (path.try_exists()? && !path.is_dir()) {
-            return Err(io::Error::other(format!("expected a regular directory at {}", path.display())));
+
+    /// Publish with recovery. The caller's stable owner id protects an existing distribution.
+    pub fn write_directory(self, root: &Path, owner: &str, system: &str) -> io::Result<Published> {
+        let name = self.name;
+        let main = self.main_class;
+        if root.is_symlink() {
+            return Err(io::Error::other("the application directory cannot be a symlink"));
         }
+        fs::create_dir_all(root)?;
+        let mut transaction = Transaction::begin(root)?;
+        for dir in ["lib", "bin"] {
+            let path = root.join(dir);
+            if path.is_symlink() || (path.try_exists()? && !path.is_dir()) {
+                return Err(io::Error::other(format!("expected a regular directory at {}", path.display())));
+            }
+        }
+        let current = Current::read(root, owner)?;
+        let Staged { inventory: next, classpath } = self.stage(owner, transaction.path(), &current, root)?;
+        let sha256 = next.files[JAR].clone();
+        let launchers = [name.to_owned(), format!("{name}.bat")].map(|name| root.join("bin").join(name));
+        let changed = publish(root, &mut transaction, current, &next)?;
+        let size = fs::metadata(root.join(JAR))?.len();
+        transaction.finish();
+        Ok(Published {
+            changed,
+            size,
+            sha256,
+            distribution: Distribution {
+                directory: root.to_owned(),
+                main_class: main.to_owned(),
+                system: system.into(),
+                launchers,
+                classpath,
+            },
+        })
     }
-    let current = Current::read(root, &v.id)?;
-    let Staged { inventory: next, classpath } = contents.stage(&v.id, transaction.path(), &current, root)?;
-    let sha256 = next.files[JAR].clone();
-    let launchers = [v.module.clone(), format!("{}.bat", v.module)].map(|name| root.join("bin").join(name));
-    let changed = publish(root, &mut transaction, current, &next)?;
-    let size = fs::metadata(&job.binary)?.len();
-    transaction.finish();
-    reporter.emit(Event::Artifact(Artifact {
-        variant: v.id.clone(),
-        kind: Kind::App,
-        path: job.binary.clone(),
-        size,
-        sha256,
-        archive: None,
-        distribution: Some(Distribution {
-            directory: root.to_owned(),
-            main_class: main.to_owned(),
-            system: tc.lock.system().into(),
-            launchers,
-            classpath,
-        }),
-    }));
-    Ok(changed)
 }
 
 // Different groups can publish the same filename. An ordinal preserves their
@@ -479,7 +488,9 @@ mod tests {
         fs::write(&source, b"original").unwrap();
         let name = "lib/0000-input.jar";
         let locked = Input::Locked { key: "example:input", source: source.clone() };
-        let contents = Contents {
+        let contents = Application {
+            name: "demo",
+            main_class: "Main",
             files: BTreeMap::from([(name.into(), locked)]),
             hashes: BTreeMap::from([(name.into(), fs_util::sha256_file(&source).unwrap())]),
             classpath: vec![name.into()],
@@ -494,7 +505,7 @@ mod tests {
             Ok(())
         });
         assert_eq!(received, b"tampered");
-        assert!(result.unwrap_err().to_string().contains("example:input differs from the lockfile"));
+        assert!(result.unwrap_err().downcast::<crate::DigestMismatch>().is_ok_and(|e| e.0 == "example:input"));
         assert!(!no_scratch.exists());
     }
 }

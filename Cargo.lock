@@ -1953,7 +1953,6 @@ dependencies = [
 name = "scpk-build"
 version = "0.1.0"
 dependencies = [
- "flate2",
  "globset",
  "ignore",
  "libc",
@@ -1961,14 +1960,13 @@ dependencies = [
  "scpk-fs",
  "scpk-jvm",
  "scpk-model",
+ "scpk-package",
  "scpk-resolve",
  "serde",
  "serde_json",
  "sha2",
- "tar",
  "tempfile",
  "thiserror",
- "zip",
 ]
 
 [[package]]
@@ -2052,6 +2050,23 @@ dependencies = [
  "tempfile",
  "thiserror",
  "time",
+]
+
+[[package]]
+name = "scpk-package"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "globset",
+ "ignore",
+ "scpk-fs",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "thiserror",
+ "zip",
 ]
 
 [[package]]
