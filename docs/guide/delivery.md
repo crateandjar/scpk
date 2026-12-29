@@ -10,7 +10,7 @@ Use [`scpk package --app --json`](/cli/package#application-distribution-json-v1)
 
 ## Try the example
 
-Run from a checkout of [scpk](https://github.com/crateandjar/scpk). Put `scpk`, Python 3.11 or later, a full JDK 25 including `jpackage`, [Jib CLI 0.14.0](https://github.com/GoogleContainerTools/jib/releases/tag/v0.14.0-cli) and [nFPM 2.49.2](https://github.com/goreleaser/nfpm/releases/tag/v2.49.2) on `PATH`. You only need the delivery tools you use. The [CI workflow](https://github.com/crateandjar/scpk/blob/main/.github/workflows/packaging.yml) shows pinned downloads with checksum verification for Linux x86-64. Use mise or CI to provision them.
+Run from a checkout of [scpk](https://github.com/crateandjar/scpk). Put `scpk`, Python 3.11 or later, a full JDK 25 including `jpackage`, [Jib CLI 0.14.0](https://github.com/GoogleContainerTools/jib/releases/tag/v0.14.0-cli) and [nFPM 2.49.2](https://github.com/goreleaser/nfpm/releases/tag/v2.49.2) on `PATH`. You only need the delivery tools you use. The [CI workflow](https://github.com/crateandjar/scpk/blob/main/.github/workflows/ci.yml) shows pinned downloads with checksum verification for Linux arm64. Use mise or CI to provision them.
 
 The [Scala demo](https://github.com/crateandjar/scpk/tree/main/examples/packaging/demo) has two runtime libraries providing the same resource. Its output shows their classpath order, two JVM properties and each argument. Use a fresh working directory for delivery artifacts.
 

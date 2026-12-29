@@ -164,3 +164,26 @@ jobs:
             aot-${{ runner.os }}-${{ runner.arch }}-${{ steps.jdk-id.outputs.hash }}-
             aot-${{ runner.os }}-${{ runner.arch }}-
       - run: SCPK_AOT_DIR="$HOME/.cache/scpk/aot" cargo nextest run --no-fail-fast --partition count:${{ matrix.shard }}/4
+      # Exercise real delivery tools once, reusing the compiled CLI and helpers.
+      - name: Provision Jib CLI and nFPM
+        if: matrix.shard == 4
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o jib.zip https://github.com/GoogleContainerTools/jib/releases/download/v0.14.0-cli/jib-jre-0.14.0.zip
+          echo 'd78584f989f4400a21f7ac5cb2dc12c9d896b8f108fb3b90d412b265dfea4968  jib.zip' | sha256sum --check
+          unzip -q jib.zip
+          curl -fsSL --retry 3 -o nfpm.tar.gz https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_arm64.tar.gz
+          echo 'c8fbda66464c76d0dff238ac6edbca5d818c14b333a10611f7dd9a492b7cefde  nfpm.tar.gz' | sha256sum --check
+          mkdir tools
+          tar -xzf nfpm.tar.gz -C tools nfpm
+          echo "$PWD/jib-0.14.0/bin" >> "$GITHUB_PATH"
+          echo "$PWD/tools" >> "$GITHUB_PATH"
+      - name: Verify app image, OCI layout and Debian package
+        if: matrix.shard == 4
+        run: |
+          cargo build --locked -p scpk
+          # The build target may resolve outside the checkout.
+          worker=$(find "$PWD/worker/target/out/jvm" -name 'scpk-compile-worker*.jar' ! -name '*-tests.jar' -print -quit)
+          test -f "$worker"
+          export SCPK_WORKER_JAR="$worker"
+          SCPK="$(realpath "${CARGO_TARGET_DIR:-target}/debug/scpk")" python3 -B examples/packaging/smoke.py
