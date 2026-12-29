@@ -92,7 +92,7 @@ Add `--watch` after the separator for repeated Markdown edits. Rebuild and resta
 
 ### API docs
 
-Use the matching [Scaladoc](https://docs.scala-lang.org/overviews/scaladoc/generate.html) for each Scala line. For Scala 3, point it at the compiled directory containing TASTy files. Start with an empty output directory so an earlier build cannot mask a failure. Verify an expected public symbol appears in the generated HTML.
+Use the matching [Scaladoc](https://docs.scala-lang.org/overviews/scaladoc/generate.html) for each Scala line. For Scala 3, point it at the compiled directory containing TASTy files. This example creates a fresh directory under `build/` on each run so an earlier build cannot mask a failure. Verify an expected public symbol appears in the generated HTML.
 
 ```bash
 set -eu
@@ -100,10 +100,12 @@ v=core@jvm-3
 scpk compile "$v" --frozen
 out=$(scpk config "$v" --json | jq -er '.[0].outDir')
 cp=$(scpk classpath "$v" --kind compile --frozen)
-mkdir api
+mkdir -p build
+api=$(mktemp -d "$PWD/build/api.XXXXXX")
 cs launch org.scala-lang:scaladoc_3:3.9.0 -M dotty.tools.scaladoc.Main -- \
-  -d api -classpath "$cp" "$PWD/$out/classes"
-test -s api/index.html
+  -d "$api" -classpath "$cp" "$PWD/$out/classes"
+test -s "$api/index.html"
+echo "API docs written to $api"
 ```
 
 Scala 2 Scaladoc takes source files instead. For unidoc, select public modules on one compatible Scala line and verify cross-module links. Publishing a documentation artifact is a separate step.
