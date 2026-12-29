@@ -14,7 +14,7 @@ use scpk_model::platform::Platform;
 use scpk_model::workspace::{Variant, Workspace};
 pub(crate) use scpk_package::{APP_LOCK_FILE, APP_TRANSACTION_PREFIX};
 use scpk_package::{Application, ArchiveNameError, Jar, RuntimeEntry, assembly, owned_jar, valid_main_class};
-pub use scpk_package::{Archive, ArchiveFormat, AssemblyOptions, Distribution};
+pub use scpk_package::{Archive, ArchiveFormat, AssemblyOptions};
 use serde::{Deserialize, Serialize};
 
 use crate::compile::source_files;
@@ -46,6 +46,19 @@ pub enum Kind {
     App,
     Archive,
     Assembly,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Distribution {
+    // Pre-v1 run logs lack the version and module. They decode as unversioned.
+    #[serde(default)]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub module: String,
+    pub version: Option<String>,
+    #[serde(flatten)]
+    pub layout: scpk_package::Distribution,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -319,7 +332,12 @@ impl Job<'_> {
             size: published.size,
             sha256: published.sha256,
             archive: None,
-            distribution: Some(published.distribution),
+            distribution: Some(Distribution {
+                schema_version: 1,
+                module: v.module.clone(),
+                version: v.version.clone(),
+                layout: published.distribution,
+            }),
         }));
         Ok(published.changed)
     }

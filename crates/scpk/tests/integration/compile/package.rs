@@ -290,6 +290,55 @@ fn packaging_errors_preserve_inputs_and_last_good_artifacts() {
     }
 }
 
+// Rebase exclusively through the public file mappings, even after a move.
+fn verify_payload(item: &Value, directory: &Path) {
+    let d = &item["distribution"];
+    assert_eq!(d["schemaVersion"], 1);
+    let cp = d["classpath"].as_array().unwrap();
+    let files = d["files"].as_array().unwrap();
+    assert_eq!(files.len(), cp.len() + 4);
+    assert_eq!(files[0]["role"], "application");
+    assert_eq!(files[0]["path"], "app.jar");
+    assert_eq!(files[0]["sha256"], item["sha256"]);
+    for (path, file) in cp.iter().zip(&files[1..]) {
+        assert_eq!(file["path"], *path);
+        assert!(matches!(file["role"].as_str(), Some("workspace" | "dependency")));
+    }
+    let module = d["module"].as_str().unwrap();
+    for (file, (role, path)) in files[1 + cp.len()..].iter().zip([
+        ("jvmOptions", "jvm.options".to_owned()),
+        ("unixLauncher", format!("bin/{module}")),
+        ("windowsLauncher", format!("bin/{module}.bat")),
+    ]) {
+        assert_eq!(file["role"], role);
+        assert_eq!(file["path"], path);
+    }
+    for file in files {
+        assert_eq!(file["mode"], if file["role"] == "unixLauncher" { "0755" } else { "0644" });
+        let path = file["path"].as_str().unwrap().split('/').fold(directory.to_path_buf(), |p, name| p.join(name));
+        assert_eq!(file["sha256"], scpk_fs::fs_util::sha256_file(&path).unwrap());
+    }
+}
+
+#[test]
+fn distribution_identifies_each_cross_build() {
+    if !prerequisites() {
+        return;
+    }
+    let ws = compiled_app();
+    for version in ["2.13", "3"] {
+        let id = format!("util@jvm-{version}");
+        let doc = package(ws.path(), &[&id, "--frozen", "--app", "--main", "Example"], 0);
+        let item = &doc["artifacts"][0];
+        assert_eq!(item["variant"], id);
+        let d = &item["distribution"];
+        assert_eq!(d["module"], "util");
+        assert_eq!(d["version"], Value::Null);
+        assert_eq!(d["mainClass"], "Example");
+        verify_payload(item, Path::new(d["directory"].as_str().unwrap()));
+    }
+}
+
 #[test]
 fn app_relocates_with_ordered_workspace_and_locked_dependencies() {
     if !prerequisites() {
@@ -315,6 +364,15 @@ fn app_relocates_with_ordered_workspace_and_locked_dependencies() {
     assert!(!mf.contains(root.to_str().unwrap()));
     let moved = root.join("another folder #1");
     fs::rename(dist, &moved).unwrap();
+    verify_payload(item, &moved);
+    for file in distribution["files"].as_array().unwrap() {
+        let path = file["path"].as_str().unwrap();
+        if path.ends_with("-util_3.jar") {
+            assert_eq!(file["role"], "workspace");
+        } else if path.contains("cats-core") {
+            assert_eq!(file["role"], "dependency");
+        }
+    }
     let out = Command::new(scpk_jvm::worker::java().unwrap().path)
         .current_dir(root)
         .arg("-jar")
@@ -347,6 +405,7 @@ fn app_launcher_preserves_options_arguments_and_runtime_scope() {
     let manifest = root.join("modules/app/scpk.yaml");
     let config = r#"scala: none
 mainClass: Other
+version: 1.2.3
 jvmOptions: ['-Ddemo=two words "quoted" $home %PATH% ! # back\slash']
 providedDependencies: {provided: 'workspace:*'}
 testDependencies: {tests: 'workspace:*'}
@@ -367,16 +426,29 @@ testDependencies: {tests: 'workspace:*'}
     let args = ["app", "--app", "--main", "Main", "--output-dir", "build output"];
     let doc = package(root, &args, 0);
     let dir = root.join("build output");
-    let cp = &doc["artifacts"][0]["distribution"]["classpath"];
+    let distribution = &doc["artifacts"][0]["distribution"];
+    assert_eq!(distribution["version"], "1.2.3");
+    assert_eq!(distribution["mainClass"], "Main");
+    assert!(!doc.to_string().contains("-Ddemo"));
+    verify_payload(&doc["artifacts"][0], &dir);
+    let cp = &distribution["classpath"];
     assert_eq!(cp, &serde_json::json!(["lib/0000-runtime.jar"]));
     assert!(entries(&dir.join("lib/0000-runtime.jar")).contains_key("Helper.class"));
+    fs::write(dir.join("unrelated.txt"), "private").unwrap();
     let again = package(root, &args, 0);
+    assert_eq!(again["artifacts"], doc["artifacts"]);
+    fs::remove_file(dir.join("jvm.options")).unwrap();
+    let repaired = package(root, &args, 0);
+    verify_payload(&repaired["artifacts"][0], &dir);
+    assert_eq!(repaired["artifacts"], doc["artifacts"]);
     assert!(statuses(&again).contains(&("app@jvm#package".into(), "upToDate".into())));
     let resources = root.join("modules/runtime/src/main/resources");
     fs::create_dir_all(&resources).unwrap();
     fs::write(resources.join("runtime.conf"), "changed").unwrap();
     let updated = package(root, &args, 0);
     assert_eq!(doc["artifacts"][0]["sha256"], updated["artifacts"][0]["sha256"]);
+    assert_ne!(distribution["files"][1]["sha256"], updated["artifacts"][0]["distribution"]["files"][1]["sha256"]);
+    verify_payload(&updated["artifacts"][0], &dir);
     assert_eq!(entries(&dir.join("lib/0000-runtime.jar"))["runtime.conf"], b"changed");
     package(root, &["app", "--assembly", "--main", "Main", "-o", "app-all.jar"], 0);
     let assembly = entries(&root.join("app-all.jar"));
@@ -431,6 +503,7 @@ testDependencies: {tests: 'workspace:*'}
     fs::write(dir.join("bin/app"), "my script").unwrap();
     let denied = package(root, &args, 1);
     assert!(denied["error"]["message"].as_str().unwrap().contains("modified file"));
+    assert_eq!(denied["artifacts"], serde_json::json!([]));
     assert_eq!(fs::read(dir.join("bin/app")).unwrap(), b"my script");
 }
 
@@ -523,6 +596,7 @@ lock:
     assert_eq!(fs::read(lib.join("0001-hello-1.0.jar")).unwrap(), other);
     let target_doc = package(root, &["--app", "--system", target, "--frozen"], 0);
     assert_eq!(target_doc["artifacts"][0]["distribution"]["system"], target);
+    verify_payload(&target_doc["artifacts"][0], lib.parent().unwrap());
     let native = target_doc["artifacts"][0]["distribution"]["classpath"]
         .as_array()
         .unwrap()
