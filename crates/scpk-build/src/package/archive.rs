@@ -40,7 +40,15 @@ pub struct Archive {
 }
 
 fn safe_component(text: &str) -> bool {
+    // Windows reserves device names even with extensions, including .bat.
+    let stem = text.split('.').next().unwrap_or_default().to_ascii_lowercase();
+    let device = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
+        || stem
+            .strip_prefix("com")
+            .or_else(|| stem.strip_prefix("lpt"))
+            .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']));
     !text.is_empty()
+        && !device
         && !text.ends_with(['.', ' '])
         && !text.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
         && !text.chars().any(char::is_control)
@@ -54,6 +62,11 @@ impl Archive {
         system: &str,
     ) -> Result<Self, RunError> {
         let root = version.map_or_else(|| module.to_owned(), |v| format!("{module}-{v}"));
+        if !safe_component(module) {
+            return Err(config_error(format!(
+                "invalid application launcher name {module:?}. Choose a module name that is a valid filename on Windows"
+            )));
+        }
         if !safe_component(&root) {
             return Err(config_error(format!("invalid module name or version for an application archive: {root:?}")));
         }
@@ -173,6 +186,16 @@ fn header(kind: tar::EntryType, mode: u32, size: u64) -> tar::Header {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn versioned_archives_still_require_portable_launcher_names() {
+        for module in ["con", "prn", "aux", "nul.txt", "com1.log", "lpt9", "server."] {
+            assert!(Archive::new(module, Some("1.0"), ArchiveFormat::Zip, "linux-x86_64").is_err(), "{module}");
+        }
+        for module in ["console", "com10", "my.con", "lpt1demo"] {
+            assert!(Archive::new(module, Some("1.0"), ArchiveFormat::TarGz, "windows-x86_64").is_ok(), "{module}");
+        }
+    }
 
     #[test]
     fn archive_names_allow_unlisted_hosts_but_reject_unsafe_components() {

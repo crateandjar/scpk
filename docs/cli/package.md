@@ -95,7 +95,9 @@ tar -xzf dist/server-1.2.0-linux-x86_64.tar.gz
 ./server-1.2.0/bin/server --port 8080
 ```
 
-Each archive has one top-level directory named `<module>[-<version>]`. It contains `app.jar`, `lib/`, both launchers in `bin/` and `jvm.options`. Application names omit the Scala binary suffix. Set a version or use separate output paths if you release multiple variants under the same module name.
+Each archive has one top-level directory named `<module>[-<version>]`. It contains `app.jar`, `lib/`, both launchers in `bin/` and `jvm.options`. Since the module name also names the launchers, choose a portable filename and avoid Windows device names such as `con` and `nul`.
+
+Archive names omit the Scala binary suffix. When cross-building a module at the same version for one system, use separate `--output-dir` directories or distinct `-o` filenames so one Scala variant cannot replace another.
 
 scpk stages the files privately, leaving existing application directories untouched. The archive excludes build metadata, locks, backups and unrelated files. Both formats use stable ordering, timestamps and permissions, including the executable bit on the Unix launcher. scpk checks the existing file's ownership marker before replacement, writes atomically and verifies the output digest before reusing an unchanged archive.
 
