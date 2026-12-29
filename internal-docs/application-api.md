@@ -99,6 +99,8 @@ Cargo rejects cycles in the resolved graph.
 - The direct `scpk-fs` exception covers poisoned mutex recovery, protocol
   stdout, JSON-RPC error envelopes, URI conversion and hashing for change
   detection. It has no workspace dependencies.
+- The only workspace dependency allowed for [`scpk-package`](../crates/scpk-package/README.md)
+  is `scpk-fs`. The build adapter supplies the ordered runtime and file paths.
 - The API calls the domain crates. Domain crates cannot import frontends or
   the API. Only `scpk-resolve` calls Rustier. Only the CLI uses Clap.
 

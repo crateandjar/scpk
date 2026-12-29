@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use scpk_fs::fs_util;
 use tempfile::{Builder, TempDir};
 
-use crate::package::{APP_LOCK_FILE, APP_TRANSACTION_PREFIX};
+use crate::{APP_LOCK_FILE, APP_TRANSACTION_PREFIX};
 
 const MARKER: &str = ".scpk-owner";
 

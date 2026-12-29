@@ -18,6 +18,7 @@ scpk-ide = { path = "crates/scpk-ide" }
 scpk-import = { path = "crates/scpk-import" }
 scpk-jvm = { path = "crates/scpk-jvm" }
 scpk-model = { path = "crates/scpk-model" }
+scpk-package = { path = "crates/scpk-package" }
 scpk-resolve = { path = "crates/scpk-resolve" }
 
 assert_cmd = "2.2.2"

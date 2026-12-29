@@ -1,0 +1,37 @@
+# scpk-package
+
+Internal Rust library for JVM artifacts. Its only workspace dependency is
+`scpk-fs`. A caller can package ordinary files without a project, lockfile,
+resolver, compiler, JDK or build reporter.
+
+The [build adapter](../scpk-build/src/package.rs) handles workspace selection,
+compilation, Scala naming, runtime projection, managed destinations, cache
+stamps and reporting. It supplies stable inputs for the duration of a write.
+
+## Using the library
+
+- Create a thin JAR with `Jar::from_classes`, or select source files with
+  `Jar::sources` and `add_file`. Each source root determines its relative paths.
+- For an assembly, construct `assembly::Rules` and call `plan` with the main
+  class, target system and ordered inputs. Put the program's classes first.
+  In `RuntimeEntry::Classes { name, dir }`, `dir` supplies the files and `name`
+  identifies their origin in conflict diagnostics.
+- For a distribution, call `Application::plan` with a launcher name, main
+  class, JVM options, program classes and ordered runtime dependencies.
+  For `RuntimeEntry::Classes`, the writer sanitizes the supplied `name` and
+  prefixes it with its classpath position to form a library filename.
+  External JARs carry an identifier, path and expected SHA-256. Use
+  `write_directory` with a stable owner ID, or use `Archive::write` for ZIP
+  or tar.gz.
+
+Keep input files stable between fingerprinting and writing. A caller reusing a
+cached JAR or archive must check both the input fingerprint and the output
+digest. Writes verify dependency bytes and report `DigestMismatch` through
+`io::Error`. JAR writers atomically replace the specified file. Use `owned_jar`
+to check ownership first for user-selected paths. Archive writers enforce
+ownership, and directory publication locks the destination and checks the
+existing inventory before replacing files. That inventory is private recovery
+state.
+
+See [the standalone fixture](tests/standalone.rs) for a complete example.
+Run it with `mise exec -- cargo nextest run -p scpk-package`.

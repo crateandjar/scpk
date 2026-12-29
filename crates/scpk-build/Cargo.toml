@@ -15,10 +15,9 @@ doctest = false
 scpk-fs.workspace = true
 scpk-jvm.workspace = true
 scpk-model.workspace = true
+scpk-package.workspace = true
 scpk-resolve.workspace = true
 
-# zip's deflate-flate2 feature requires the caller to select a backend.
-flate2.workspace = true
 ignore.workspace = true
 globset.workspace = true
 libc.workspace = true
@@ -26,7 +25,5 @@ schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tar.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-zip.workspace = true

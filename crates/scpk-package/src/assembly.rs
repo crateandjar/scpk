@@ -12,8 +12,8 @@ use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
 use super::{
-    AssemblyOptions, Entries, Job, Kind, MANIFEST, Reporter, RunError, RuntimeEntry, Toolchain, classes,
-    jar_fingerprint, manifest, runtime_entries, write_archive,
+    AssemblyOptions, Entries, MANIFEST, RuntimeEntry, classes, jar_fingerprint, manifest, valid_main_class,
+    write_archive,
 };
 
 #[derive(Clone, Copy)]
@@ -26,29 +26,29 @@ enum Strategy {
     Notices,
 }
 
-pub(super) struct Rules {
+pub struct Rules {
     merge: Vec<(GlobMatcher, Strategy)>,
     exclude: Vec<GlobMatcher>,
     fingerprint: Vec<u8>,
 }
 
-fn pattern(text: &str) -> Result<GlobMatcher, RunError> {
+fn pattern(text: &str) -> Result<GlobMatcher, String> {
     if text.is_empty() {
-        return Err(RunError::usage("an assembly glob cannot be empty"));
+        return Err("an assembly glob cannot be empty".to_owned());
     }
     GlobBuilder::new(text)
         .literal_separator(true)
         .build()
         .map(|g| g.compile_matcher())
-        .map_err(|e| RunError::usage(format!("invalid assembly pattern: {e}")))
+        .map_err(|e| format!("invalid assembly pattern: {e}"))
 }
 
 impl Rules {
-    pub(super) fn new(opts: &AssemblyOptions) -> Result<Self, RunError> {
+    pub fn new(opts: &AssemblyOptions) -> Result<Self, String> {
         let mut merge = Vec::new();
         for rule in &opts.merge {
             let Some((glob, strategy)) = rule.rsplit_once('=') else {
-                return Err(RunError::usage("--merge expects GLOB=STRATEGY"));
+                return Err("--merge expects GLOB=STRATEGY".to_owned());
             };
             let strategy = match strategy {
                 "first" => Strategy::First,
@@ -57,9 +57,9 @@ impl Rules {
                 "services" => Strategy::Services,
                 "deduplicate" => Strategy::Deduplicate,
                 _ => {
-                    return Err(RunError::usage(format!(
+                    return Err(format!(
                         "unknown --merge strategy {strategy:?}. Use first, last, concat, services or deduplicate"
-                    )));
+                    ));
                 }
             };
             merge.push((pattern(glob)?, strategy));
@@ -120,42 +120,65 @@ enum Source<'a> {
     Dependency { path: PathBuf, digest: &'a str },
 }
 
-pub(super) fn write(job: &Job<'_>, tc: &Toolchain, rules: &Rules, reporter: &Reporter) -> io::Result<bool> {
-    let mut hash = Sha256::new();
-    hash.update(b"scpk-assembly-v1\0");
-    hash.update(&rules.fingerprint);
-    hash.update(serde_json::to_vec(&(&job.main, tc.lock.system()))?);
-    let mut sources = Vec::new();
-    let own = RuntimeEntry::Module { variant: job.variant, classes: job.out.classes() };
-    for entry in std::iter::once(own).chain(runtime_entries(tc, &job.variant.id)?) {
-        let (origin, source, digest) = match entry {
-            RuntimeEntry::Module { variant, classes: dir } => {
-                let entries = classes(&dir)?;
-                let digest = jar_fingerprint(&[], &entries)?;
-                (variant.id.as_str(), Source::Workspace(entries), digest)
-            }
-            RuntimeEntry::Jar { key, source, digest } => {
-                // ZIP-based types such as AAR have different classpath semantics.
-                if !crate::sources::is_jar(key) {
-                    return Err(io::Error::other(format!(
-                        "cannot assemble {key}: --assembly requires runtime dependencies in JAR format"
-                    )));
-                }
-                // A cache hit verifies the assembled JAR and consumes no dependency bytes.
-                (key, Source::Dependency { path: source, digest }, digest.clone())
-            }
-        };
-        hash.update(serde_json::to_vec(&(origin, digest))?);
-        sources.push((origin, source));
-    }
-    job.cached_archive(Kind::Assembly, &job.binary, fs_util::hex(&hash.finalize()), reporter, || {
-        let mut archive = Assembly { rules, data: tempfile::tempfile()?, groups: BTreeMap::new(), origins: Vec::new() };
-        for (origin, source) in sources {
-            archive.origins.push(origin);
-            archive.add_source(source).map_err(|e| io::Error::other(format!("{origin}: {e}")))?;
+/// Fingerprinting uses the supplied dependency hashes. Only writing reads the JARs.
+pub struct Plan<'a> {
+    rules: &'a Rules,
+    main: Option<&'a str>,
+    sources: Vec<(String, Source<'a>)>,
+    fingerprint: String,
+}
+
+impl Rules {
+    pub fn plan<'a>(
+        &'a self,
+        main: Option<&'a str>,
+        system: &str,
+        inputs: Vec<RuntimeEntry<'a>>,
+    ) -> io::Result<Plan<'a>> {
+        if main.is_some_and(|name| !valid_main_class(name)) {
+            return Err(io::Error::other("invalid main class"));
         }
-        archive.finish(&job.binary, job.main.as_deref())
-    })
+        let mut hash = Sha256::new();
+        hash.update(b"scpk-assembly-v1\0");
+        hash.update(&self.fingerprint);
+        hash.update(serde_json::to_vec(&(main, system))?);
+        let mut sources = Vec::new();
+        for entry in inputs {
+            let (origin, source, digest) = match entry {
+                RuntimeEntry::Classes { name, dir } => {
+                    let entries = classes(&dir)?;
+                    let digest = jar_fingerprint(&[], &entries)?;
+                    (name, Source::Workspace(entries), digest)
+                }
+                RuntimeEntry::Jar { key, source, digest } => {
+                    // A cache hit verifies the assembled JAR and consumes no dependency bytes.
+                    (key.to_owned(), Source::Dependency { path: source, digest }, digest.to_owned())
+                }
+            };
+            hash.update(serde_json::to_vec(&(&origin, digest))?);
+            sources.push((origin, source));
+        }
+        Ok(Plan { rules: self, main, sources, fingerprint: fs_util::hex(&hash.finalize()) })
+    }
+}
+
+impl Plan<'_> {
+    pub fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+
+    pub fn write(self, path: &Path) -> io::Result<String> {
+        let mut archive =
+            Assembly { rules: self.rules, data: tempfile::tempfile()?, groups: BTreeMap::new(), origins: Vec::new() };
+        for (origin, source) in self.sources {
+            archive.add_source(source).map_err(|e| match e.downcast::<crate::DigestMismatch>() {
+                Ok(mismatch) => io::Error::other(crate::DigestMismatch(format!("{origin}: {}", mismatch.0))),
+                Err(e) => io::Error::other(format!("{origin}: {e}")),
+            })?;
+            archive.origins.push(origin);
+        }
+        archive.finish(path, self.main)
+    }
 }
 
 fn versioned(name: &str) -> Option<(&str, &str)> {
@@ -187,7 +210,7 @@ struct Assembly<'a> {
     rules: &'a Rules,
     data: File,
     groups: BTreeMap<String, (Strategy, Vec<Part>)>,
-    origins: Vec<&'a str>,
+    origins: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -232,7 +255,7 @@ impl Assembly<'_> {
             Source::Dependency { path, digest } => {
                 let mut file = File::open(path)?;
                 if fs_util::hex(&sha256(&mut file)?) != digest {
-                    return Err(io::Error::other("JAR differs from the lockfile. Run scpk install --verify"));
+                    return Err(io::Error::other(crate::DigestMismatch("JAR".into())));
                 }
                 file.rewind()?;
                 let mut jar = ZipArchive::new(BufReader::new(file))?;
@@ -280,7 +303,7 @@ impl Assembly<'_> {
         }
         let offset = self.data.stream_position()?;
         let size = io::copy(&mut input, &mut self.data)?;
-        let part = Part { origin: self.origins.len() - 1, offset, size };
+        let part = Part { origin: self.origins.len(), offset, size };
         self.groups.entry(name.to_owned()).or_insert_with(|| (strategy, Vec::new())).1.push(part);
         Ok(())
     }
