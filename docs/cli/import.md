@@ -35,6 +35,8 @@ scpk import sbt --from-export sbt-export.json --dry-run
 
 ## Common sbt Plugin Mappings
 
+See [Migrating sbt plugins](/guide/sbt-plugins) for working examples of semantic Scalafix, mdoc, Scaladoc and MiMa, and for checks to keep in sbt during migration.
+
 | sbt plugin | `scpk` handling / migration |
 |---|---|
 | `SemanticdbPlugin` | Mapped to `ide.semanticdb: true` when enabled |
@@ -47,7 +49,7 @@ scpk import sbt --from-export sbt-export.json --dry-run
 | `sbt-assembly` | Use [`scpk package <module> --assembly`](/cli/package#fat-jars). Translate main class and merge settings with `--main`, `--merge` and `--exclude`. Shading needs a separate step. |
 | `ScalaJSPlugin`, `ScalaNativePlugin`, `scalajs-bundler` | Skips non-JVM targets with warning (`platforms: [js, native]` planned in Phase 2, `#46`) |
 | `sbt-ci-release`, `sbt-pgp`, `sbt-sonatype`, `sbt-dynver`, `sbt-mima` | Preserves `publish:` & `versionScheme:`; warns (`scpk publish` / `change` planned in Phase 4, `#54`) |
-| `sbt-updates`, `sbt-dependency-check` | Warned (planned `scpk outdated`/`update` and `scpk audit`) |
+| `sbt-updates`, `sbt-dependency-check` | Use [`scpk outdated`](/cli/outdated) and [`scpk update`](/cli/update) for versions. Keep vulnerability scanning separately until `scpk audit` lands. |
 | Unrecognized AutoPlugins | Warned by plugin FQCN and affected modules |
 
 ## Reference

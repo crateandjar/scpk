@@ -2,6 +2,10 @@
 
 Print the resolved classpath (`compile`, `runtime`, `test-compile`, or `test-runtime`) for a single variant, installing stale entries first unless `--frozen` is passed.
 
+This command resolves dependencies without compiling. The output includes upstream class directories and dependency files in order. It omits the selected variant's own main and test outputs, even for test classpaths. [Compile](/cli/compile) first and prepend the outputs your tool needs. See [semantic Scalafix](/guide/sbt-plugins#semantic-scalafix) for an example.
+
+With `--json`, a successful command prints an array of absolute paths. Plain text uses the host's classpath separator.
+
 ## Examples
 
 ```bash
