@@ -4,6 +4,8 @@
 > - **`scpk` owns:** workspace & cross-variant dependency graph, universal `scpk-lock.yaml`, dependency management, compilation via the shared Zinc daemon, forked test execution, declarative per-module code `generators:`, publishing/MiMa, IDE/agent bridges (`mbt.json`, `.idea`, BSP, MCP), and stable `--json` metadata.
 > - **`mise` owns:** tool provisioning (JDKs, `scpk`, `scalafmt`, `scalafix`, polyglot tools) and repo-wide multi-tool workflows (`fmt` → `lint` → `scpk ci`).
 
+[Scala ecosystem tooling and sbt migration](https://github.com/crateandjar/scpk/milestone/13) is tracked in [#368](https://github.com/crateandjar/scpk/issues/368). See the [plugin survey and integration plan](scala-tooling.md) for gaps and the [migration guide](../docs/guide/sbt-plugins.md) for commands available today.
+
 Workspace configuration ownership is tracked in [#195](https://github.com/crateandjar/scpk/issues/195). [Root file delegation](../docs/configuration/workspace.md#include) covers #197. [Named settings](../docs/configuration/workspace.md#settings) and [explicit module and variant selections](../docs/configuration/module.md#use) cover #198.
 
 For performance comparisons with sbt and Bleep, follow the [JVM benchmark methodology](../benchmarks/README.md) tracked in [#111](https://github.com/crateandjar/scpk/issues/111).

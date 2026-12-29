@@ -24,6 +24,7 @@ export const sidebar: DefaultTheme.Sidebar = [
     items: [
       { text: 'Configuring Java', link: '/guide/java' },
       { text: 'Compiling, Testing & Running', link: '/guide/build-and-test' },
+      { text: 'Migrating sbt Plugins', link: '/guide/sbt-plugins' },
       { text: 'Shared Daemon & AOT Caching', link: '/guide/daemon' },
       { text: 'CI & Reporting', link: '/guide/ci' },
       { text: 'Repositories, Credentials & Proxies', link: '/guide/repositories' },
