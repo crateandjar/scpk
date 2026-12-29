@@ -125,6 +125,10 @@ impl Read for LockedJar {
     }
 }
 
+fn valid_filename(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
 impl<'a> Application<'a> {
     pub fn plan(
         name: &'a str,
@@ -133,7 +137,7 @@ impl<'a> Application<'a> {
         classes: &Path,
         runtime: Vec<RuntimeEntry<'a>>,
     ) -> io::Result<Self> {
-        if matches!(name, "" | "." | "..") || name.contains(['/', '\\', ':']) || name.chars().any(char::is_control) {
+        if !valid_filename(name) {
             return Err(io::Error::other("invalid application launcher name"));
         }
         if !valid_main_class(main_class) {
@@ -377,7 +381,7 @@ fn relative_path(key: &str, next: &Inventory) -> io::Result<PathBuf> {
         } else {
             name.split_once('-').is_some_and(|(n, _)| n.len() >= 4 && n.bytes().all(|b| b.is_ascii_digit()))
         })
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        && valid_filename(name)
     {
         return Ok(Path::new(dir).join(name));
     }

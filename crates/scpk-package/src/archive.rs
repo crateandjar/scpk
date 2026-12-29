@@ -169,6 +169,8 @@ impl Archive {
             }
         }
         let digest = fs_util::sha256_file(tmp.path())?;
+        // Enforce ownership immediately before publication, even for callers
+        // that skipped the optional preflight check.
         self.check_output(path)?;
         tmp.persist(path).map_err(|e| e.error)?;
         Ok(digest)

@@ -64,6 +64,12 @@ fn package_files_without_a_workspace() -> io::Result<()> {
     for format in [ArchiveFormat::Zip, ArchiveFormat::TarGz] {
         let archive = Archive::new("demo", Some("1"), format, "linux-x86_64").unwrap();
         let path = root.join(archive.filename());
+        let unrelated = root.join("unrelated");
+        fs::write(&unrelated, "user data")?;
+        let error = archive.write(&unrelated, app()?).unwrap_err();
+        assert!(error.to_string().contains("refusing to overwrite"));
+        assert_eq!(fs::read_to_string(&unrelated)?, "user data");
+
         let expected = archive.write(&path, app()?)?;
         assert_eq!(archive.write(&path, app()?)?, expected);
         let original = fs::read(&path)?;
@@ -80,7 +86,7 @@ fn package_files_without_a_workspace() -> io::Result<()> {
 fn reject_unsafe_metadata_without_cli_validation() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
-    for name in ["../outside", "/outside", r"..\outside", "x:y", ""] {
+    for name in ["../outside", "/outside", r"..\outside", "x:y", "two words", "", ".", ".."] {
         assert!(Application::plan(name, "Main", &[], dir, vec![]).is_err());
     }
     let injected = "Main\r\nClass-Path: outside.jar";
