@@ -65,3 +65,9 @@ debug = true
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Keep scpk@local optimized, but parallelize codegen and skip LTO for faster rebuilds.
+[profile.local]
+inherits = "release"
+lto = "off"
+codegen-units = 16
