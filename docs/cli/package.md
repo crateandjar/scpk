@@ -99,7 +99,9 @@ Each archive has one top-level directory named `<module>[-<version>]`. It contai
 
 Archive names omit the Scala binary suffix. When cross-building a module at the same version for one system, use separate `--output-dir` directories or distinct `-o` filenames so one Scala variant cannot replace another.
 
-scpk stages the files privately, leaving existing application directories untouched. The archive excludes build metadata, locks, backups and unrelated files. Both formats use stable ordering, timestamps and permissions, including the executable bit on the Unix launcher. scpk checks the existing file's ownership marker before replacement, writes atomically and verifies the output digest before reusing an unchanged archive.
+scpk streams runtime dependencies into the archive and verifies their locked hashes as it reads them. It uses temporary space beside the output for the new archive and one workspace JAR at a time. Existing application directories stay untouched. The archive excludes build metadata, locks, backups and unrelated files.
+
+Both formats use stable ordering, timestamps and permissions, including the executable bit on the Unix launcher. scpk checks the existing file's ownership marker before replacement, writes atomically and verifies the output digest before reusing an unchanged archive.
 
 ## Fat JARs
 
@@ -163,7 +165,7 @@ Arguments:
 Options:
       --app                    Package one runnable application with dependencies and launchers
   -C, --dir <DIR>              Run as if started in this directory
-      --archive <FORMAT>       Write the application as a zip or tar.gz archive (requires --app)
+      --archive <FORMAT>       Write an application archive (requires --app) [possible values: zip, tar.gz]
       --json                   Machine-readable JSON output (including errors)
       --assembly               Combine a single JVM variant and its runtime dependencies into one JAR
       --no-daemon              Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)

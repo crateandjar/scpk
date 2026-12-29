@@ -243,9 +243,9 @@ pub(super) enum Command {
         /// Package one runnable application with dependencies and launchers.
         #[arg(long)]
         app: bool,
-        /// Write the application as a zip or tar.gz archive (requires --app).
-        #[arg(long, value_name = "FORMAT")]
-        archive: Option<String>,
+        /// Write an application archive (requires --app).
+        #[arg(long, value_name = "FORMAT", value_parser = ArchiveParser::default())]
+        archive: Option<Result<ArchiveFormatArg, String>>,
         /// Combine a single JVM variant and its runtime dependencies into one JAR.
         #[arg(long)]
         assembly: bool,
@@ -695,6 +695,44 @@ pub(super) enum DaemonAction {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
+pub(super) enum ArchiveFormatArg {
+    Zip,
+    #[value(name = "tar.gz")]
+    TarGz,
+}
+
+impl From<ArchiveFormatArg> for scpk_api::build::ArchiveFormat {
+    fn from(format: ArchiveFormatArg) -> Self {
+        match format {
+            ArchiveFormatArg::Zip => Self::Zip,
+            ArchiveFormatArg::TarGz => Self::TarGz,
+        }
+    }
+}
+
+// Preserve the JSON usage-error contract for unsupported formats. Defer the
+// error to dispatch while exposing Clap's enum to help and shell completions.
+#[derive(Clone, Default)]
+struct ArchiveParser(clap::builder::EnumValueParser<ArchiveFormatArg>);
+
+impl clap::builder::TypedValueParser for ArchiveParser {
+    type Value = Result<ArchiveFormatArg, String>;
+
+    fn parse_ref(
+        &self,
+        cmd: &clap::Command,
+        arg: Option<&clap::Arg>,
+        raw: &std::ffi::OsStr,
+    ) -> Result<Self::Value, clap::Error> {
+        Ok(self.0.parse_ref(cmd, arg, raw).map_err(|_| "--archive expects zip or tar.gz".into()))
+    }
+
+    fn possible_values(&self) -> Option<Box<dyn Iterator<Item = clap::builder::PossibleValue> + '_>> {
+        self.0.possible_values()
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
 pub(super) enum GraphFormat {
     Text,
     Json,
@@ -733,6 +771,16 @@ pub(super) enum SchemaFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_formats_are_available_to_help_and_completions() {
+        use clap::CommandFactory;
+        let cli = Cli::command();
+        let package = cli.find_subcommand("package").unwrap();
+        let archive = package.get_arguments().find(|a| a.get_long() == Some("archive")).unwrap();
+        let values = archive.get_possible_values();
+        assert_eq!(values.iter().map(|v| v.get_name()).collect::<Vec<_>>(), ["zip", "tar.gz"]);
+    }
 
     #[test]
     fn test_command_parses_targets_suite_parallelism_and_framework_args() {
