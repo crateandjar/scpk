@@ -436,8 +436,8 @@ fn app_rejects_invalid_combinations_and_protects_existing_files() {
     }
     let excluded = package(root, &["app", "--app", "-F", "util"], 2);
     assert!(excluded["error"]["message"].as_str().unwrap().contains("excluded by --filter"));
-    let missing = package(root, &["javalib", "--app"], 1);
-    assert!(missing["error"]["message"].as_str().unwrap().contains("mainClass"));
+    let missing = package(root, &["javalib", "--app"], 2);
+    assert_eq!(missing["error"]["kind"], "usage");
     let bin = root.join("dist/bin");
     fs::create_dir_all(&bin).unwrap();
     fs::write(bin.join("app"), b"keep").unwrap();
@@ -799,4 +799,50 @@ fn assembly_prevents_accidental_multi_release_overrides() {
         let message = rejected["error"]["message"].as_str().unwrap();
         assert!(message.contains(expected) && message.contains("META-INF/versions/17/data.txt"), "{message}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn app_stages_inside_output_when_parent_is_read_only() {
+    use std::os::unix::fs::PermissionsExt;
+    if !prerequisites() {
+        return;
+    }
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    fs::write(root.join("scpk.yaml"), "name: sample\nscala: none\nmainClass: Main\n").unwrap();
+    let parent = root.join("readonly");
+    let dest = parent.join("dist");
+    fs::create_dir_all(&dest).unwrap();
+    let original = fs::metadata(&parent).unwrap().permissions();
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o555)).unwrap();
+    match tempfile::tempdir_in(&parent) {
+        Ok(_) => {
+            fs::set_permissions(&parent, original).unwrap();
+            crate::support::skip("runner can create staging directories under a read-only parent");
+            return;
+        }
+        Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{e}"),
+    }
+    let args = ["--app", "--output-dir", "readonly/dist"];
+    package(root, &args, 0);
+    // A stale directory we cannot clean must not hide a successful publication.
+    let stale = dest.join(".scpk-app-txn-stale");
+    fs::create_dir(&stale).unwrap();
+    fs::write(stale.join(".scpk-owner"), "scpk app v1\ninternal\n.scpk-app-txn-stale").unwrap();
+    fs::set_permissions(&stale, fs::Permissions::from_mode(0o555)).unwrap();
+    let updated = package(root, &["--app", "--output-dir", "readonly/dist", "--main", "Other"], 0);
+    assert_eq!(updated["artifacts"][0]["distribution"]["mainClass"], "Other");
+    assert!(stale.join(".scpk-owner").exists());
+    fs::set_permissions(&stale, fs::Permissions::from_mode(0o700)).unwrap();
+    let again = package(root, &["--app", "--output-dir", "readonly/dist", "--main", "Other"], 0);
+    fs::set_permissions(&parent, original).unwrap();
+    assert!(statuses(&again).contains(&("sample@jvm#package".into(), "upToDate".into())));
+    assert_eq!(
+        entries(&dest.join("app.jar"))["META-INF/MANIFEST.MF"],
+        b"Manifest-Version: 1.0\r\nMain-Class: Other\r\n\r\n"
+    );
+    assert!(
+        fs::read_dir(&dest).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".scpk-app-txn-"))
+    );
 }

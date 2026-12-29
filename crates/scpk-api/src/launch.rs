@@ -75,9 +75,14 @@ pub fn prepare<'a>(
     let id = query::select_single_variant(&ws, &graph, request.target, filters, start, verb)
         .map_err(|error| setup.failure(error))?;
     let variant = ws.variant(&id).expect("selected ids exist");
-    if matches!(program, Program::Console { .. }) {
-        console::validate_console(variant).map_err(|error| setup.failure(InstallError::Usage(error)))?;
-    }
+    let usage = |error| setup.failure(InstallError::Usage(error));
+    let main = match &program {
+        Program::Main { class } => Some(testing::required_main_class(variant, class.as_deref()).map_err(usage)?),
+        Program::Console { .. } => {
+            console::validate_console(variant).map_err(usage)?;
+            None
+        }
+    };
     let (lock, _, install) = setup.finish(&graph, request.preview, Default::default())?;
     execution.emit(Message::Prepared { install: &install, test_dep_notice: None });
     let tc = Toolchain::new(&ws, &lock)?;
@@ -85,14 +90,9 @@ pub fn prepare<'a>(
         return Ok(Report { install, outcome: Outcome::CompilationFailed(outcome) });
     }
     let jvm_options = jvm_options(request.jvm_options, request.debug_port);
-    let command = match program {
-        Program::Main { class } => {
-            let main = class.as_deref().or(variant.main_class.as_deref()).ok_or_else(|| {
-                CommandError::new(format!("{} has no `mainClass`; set it in scpk.yaml or pass --main", variant.module))
-            })?;
-            testing::main_command(&tc, variant, main, &jvm_options, &request.args)?
-        }
-        Program::Console { tests } => {
+    let command = match main {
+        Some(main) => testing::main_command(&tc, variant, main, &jvm_options, &request.args)?,
+        None => {
             let options = console::ConsoleOptions { tests, extra_jvm_options: &jvm_options, args: &request.args };
             console::console_command(&tc, variant, &options)?
         }

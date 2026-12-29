@@ -1,6 +1,8 @@
 //! Relocatable JVM distributions. The classpath order comes from the runtime
 //! projection, never a directory listing or a second dependency traversal.
 
+mod transaction;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -8,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use scpk_fs::{fs_util, journal::Writer};
 use serde::{Deserialize, Serialize};
+use transaction::Transaction;
 
 use super::{
     Artifact, Event, Job, Kind, Reporter, RuntimeEntry, Toolchain, classes, jar_fingerprint, jar_stem, manifest,
@@ -105,17 +108,14 @@ pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::R
         return Err(io::Error::other("the application directory cannot be a symlink"));
     }
     fs::create_dir_all(root)?;
+    let mut transaction = Transaction::begin(root)?;
     for dir in ["lib", "bin"] {
         let path = root.join(dir);
         if path.is_symlink() || (path.try_exists()? && !path.is_dir()) {
             return Err(io::Error::other(format!("expected a regular directory at {}", path.display())));
         }
     }
-    // A killed process must not leave a second copy of the runtime inside dist/.
-    let destination = root.canonicalize()?;
-    let parent = destination.parent().ok_or_else(|| io::Error::other("cannot package at filesystem root"))?;
-    let stage = tempfile::Builder::new().prefix(".scpk-stage-").tempdir_in(parent)?;
-    let dir = stage.path();
+    let dir = transaction.path();
     let lib = dir.join("lib");
     let bin = dir.join("bin");
     fs::create_dir(&lib)?;
@@ -175,12 +175,14 @@ pub(super) fn write(job: &Job<'_>, tc: &Toolchain, reporter: &Reporter) -> io::R
     }
     let launchers = [unix, batch].map(|p| root.join("bin").join(p.file_name().unwrap()));
     let next = Inventory { variant: v.id.clone(), files, inputs: staging.inputs, previous: BTreeMap::new() };
-    let changed = publish(root, dir, current, &next)?;
+    let changed = publish(root, &mut transaction, current, &next)?;
+    let size = fs::metadata(&job.binary)?.len();
+    transaction.finish();
     reporter.emit(Event::Artifact(Artifact {
         variant: v.id.clone(),
         kind: Kind::App,
         path: job.binary.clone(),
-        size: fs::metadata(&job.binary)?.len(),
+        size,
         sha256,
         distribution: Some(Distribution {
             directory: root.to_owned(),
@@ -266,7 +268,8 @@ fn relative_path(key: &str, next: &Inventory) -> io::Result<PathBuf> {
     Err(io::Error::other(format!("invalid path {key:?} in {INDEX}")))
 }
 
-fn publish(root: &Path, stage: &Path, current: Current, next: &Inventory) -> io::Result<bool> {
+fn publish(root: &Path, transaction: &mut Transaction, current: Current, next: &Inventory) -> io::Result<bool> {
+    let stage = transaction.path();
     let index = root.join(INDEX);
     let Current { original, old } = current;
     let mut replace = Vec::new();
@@ -327,7 +330,8 @@ fn publish(root: &Path, stage: &Path, current: Current, next: &Inventory) -> io:
     // only the hashes seen on disk or coming from staging count as owned.
     let pending = serde_json::to_string_pretty(&pending)?;
     let complete = serde_json::to_string_pretty(next)?;
-    let backup = tempfile::Builder::new().prefix(".scpk-backup-").tempdir_in(stage.parent().unwrap())?;
+    let backup = stage.join("backup");
+    fs::create_dir(&backup)?;
     let mut writer = Writer::default();
     let result = (|| {
         match original {
@@ -337,7 +341,7 @@ fn publish(root: &Path, stage: &Path, current: Current, next: &Inventory) -> io:
         writer.create_dir_all(&root.join("lib"))?;
         writer.create_dir_all(&root.join("bin"))?;
         for (i, path) in replace.iter().enumerate() {
-            writer.rename(&root.join(path), &backup.path().join(i.to_string()))?;
+            writer.rename(&root.join(path), &backup.join(i.to_string()))?;
         }
         for path in install {
             writer.rename(&stage.join(&path), &root.join(path))?;
@@ -349,11 +353,8 @@ fn publish(root: &Path, stage: &Path, current: Current, next: &Inventory) -> io:
     })();
     if let Err(e) = result {
         if !writer.undo_checked().is_empty() {
-            return Err(io::Error::other(format!(
-                "{}. Incomplete rollback, backups in {}",
-                e.0,
-                backup.keep().display()
-            )));
+            transaction.preserve();
+            return Err(io::Error::other(format!("{}. Incomplete rollback, backups in {}", e.0, backup.display())));
         }
         return Err(io::Error::other(e.0));
     }

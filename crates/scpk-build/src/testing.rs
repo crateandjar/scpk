@@ -625,6 +625,14 @@ fn esc(s: &str) -> String {
     esc_text(s).replace('"', "&quot;").replace('\n', "&#10;").replace('\t', "&#9;")
 }
 
+/// Both `run` and `package --app` require an entry point. A library without
+/// one is a valid module, so a missing selection is a usage error.
+pub fn required_main_class<'a>(v: &'a Variant, override_class: Option<&'a str>) -> Result<&'a str, String> {
+    override_class.or(v.main_class.as_deref()).ok_or_else(|| {
+        format!("module \"{}\" has no main class\n  help: pass --main <CLASS> or set mainClass in scpk.yaml", v.module)
+    })
+}
+
 /// `java <jvmOptions> <extra_jvm_options> -cp <runtime classpath> <main> <args>` with the
 /// variant's environment, as `scpk run` starts it (the BSP server runs it the same way).
 pub fn main_command(
