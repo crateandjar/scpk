@@ -63,8 +63,10 @@ pub struct PayloadFile {
     pub sha256: String,
 }
 
-fn file_mode(executable: bool) -> u32 {
-    if executable { 0o755 } else { 0o644 }
+impl FileRole {
+    fn mode(self) -> u32 {
+        if self == Self::UnixLauncher { 0o755 } else { 0o644 }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -78,31 +80,6 @@ struct Inventory {
     /// Accepted old hashes during publication, in case the process is interrupted.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     previous: BTreeMap<String, String>,
-}
-
-impl Inventory {
-    // Use only the new, verified inventory. A saved index may also contain
-    // recovery state, and the destination may contain unrelated files.
-    fn payload(&self, classpath: &[String], launcher: &str) -> Vec<PayloadFile> {
-        let mut files = Vec::with_capacity(self.files.len());
-        let mut push = |path: &str, role| {
-            files.push(PayloadFile {
-                path: path.to_owned(),
-                role,
-                mode: format!("{:04o}", file_mode(role == FileRole::UnixLauncher)),
-                sha256: self.files[path].clone(),
-            });
-        };
-        push(JAR, FileRole::Application);
-        for path in classpath {
-            // Only JARs built from class directories have separate input fingerprints.
-            push(path, if self.inputs.contains_key(path) { FileRole::Workspace } else { FileRole::Dependency });
-        }
-        push(OPTIONS, FileRole::JvmOptions);
-        push(launcher, FileRole::UnixLauncher);
-        push(&format!("{launcher}.bat"), FileRole::WindowsLauncher);
-        files
-    }
 }
 
 struct Current {
@@ -146,19 +123,33 @@ enum Input<'a> {
     Generated(String),
 }
 
+struct PlannedFile<'a> {
+    path: String,
+    role: FileRole,
+    hash: String,
+    input: Input<'a>,
+}
+
+impl PlannedFile<'_> {
+    fn jar(path: String, role: FileRole, manifest: Vec<u8>, dir: &Path) -> io::Result<Self> {
+        let entries = classes(dir)?;
+        let hash = jar_fingerprint(&manifest, &entries)?;
+        Ok(Self { path, role, hash, input: Input::Workspace { manifest, entries } })
+    }
+}
+
 /// One planned inventory for both directory and archive outputs.
 pub struct Application<'a> {
-    name: &'a str,
     main_class: &'a str,
-    files: BTreeMap<String, Input<'a>>,
-    hashes: BTreeMap<String, String>,
+    // In distribution contract order. Archives sort by path before streaming.
+    files: Vec<PlannedFile<'a>>,
     classpath: Vec<String>,
-    launcher: String,
+    launchers: [String; 2],
 }
 
 struct Staged {
     inventory: Inventory,
-    classpath: Vec<String>,
+    payload: Vec<PayloadFile>,
 }
 
 // Verify the bytes consumed by the archive writer, even if the cached file
@@ -204,68 +195,59 @@ impl<'a> Application<'a> {
         if !valid_main_class(main_class) {
             return Err(io::Error::other("invalid main class"));
         }
-        let mut contents = Self {
-            name,
-            main_class,
-            files: BTreeMap::new(),
-            hashes: BTreeMap::new(),
-            classpath: Vec::new(),
-            launcher: format!("bin/{name}"),
-        };
+        let mut files = Vec::with_capacity(runtime.len() + 4);
+        let mut classpath = Vec::with_capacity(runtime.len());
         for (i, entry) in runtime.into_iter().enumerate() {
-            let relative = match entry {
+            let file = match entry {
                 RuntimeEntry::Classes { name, dir } => {
-                    let name = library_name(i, &name);
-                    let relative = format!("lib/{name}");
-                    contents.jar(&relative, manifest(None, &[]), &dir)?;
-                    relative
+                    let path = format!("lib/{}", library_name(i, &name));
+                    PlannedFile::jar(path, FileRole::Workspace, manifest(None, &[]), &dir)?
                 }
                 RuntimeEntry::Jar { key, source, digest } => {
                     let file = source
                         .file_name()
                         .and_then(|n| n.to_str())
                         .ok_or_else(|| io::Error::other(format!("invalid artifact path for {key}")))?;
-                    let relative = format!("lib/{}", library_name(i, file));
-                    contents.hashes.insert(relative.clone(), digest.to_owned());
-                    contents.files.insert(relative.clone(), Input::Locked { key, source });
-                    relative
+                    PlannedFile {
+                        path: format!("lib/{}", library_name(i, file)),
+                        role: FileRole::Dependency,
+                        hash: digest.to_owned(),
+                        input: Input::Locked { key, source },
+                    }
                 }
             };
-            contents.classpath.push(relative);
+            classpath.push(file.path.clone());
+            files.push(file);
         }
-        contents.jar(JAR, manifest(Some(main_class), &contents.classpath), classes)?;
-        for (path, text) in [
-            (contents.launcher.clone(), UNIX.to_owned()),
-            (format!("{}.bat", contents.launcher), WINDOWS.replace('\n', "\r\n")),
-            (OPTIONS.into(), java_options(jvm_options)?),
+        let main = manifest(Some(main_class), &classpath);
+        files.insert(0, PlannedFile::jar(JAR.into(), FileRole::Application, main, classes)?);
+        let launchers = [name.to_owned(), format!("{name}.bat")];
+        for (path, role, text) in [
+            (OPTIONS.into(), FileRole::JvmOptions, java_options(jvm_options)?),
+            (format!("bin/{}", launchers[0]), FileRole::UnixLauncher, UNIX.to_owned()),
+            (format!("bin/{}", launchers[1]), FileRole::WindowsLauncher, WINDOWS.replace('\n', "\r\n")),
         ] {
-            contents.hashes.insert(path.clone(), fs_util::sha256_hex(text.as_bytes()));
-            contents.files.insert(path, Input::Generated(text));
+            let hash = fs_util::sha256_hex(text.as_bytes());
+            files.push(PlannedFile { path, role, hash, input: Input::Generated(text) });
         }
-        Ok(contents)
-    }
-
-    fn jar(&mut self, name: &str, manifest: Vec<u8>, dir: &Path) -> io::Result<()> {
-        let entries = classes(dir)?;
-        self.hashes.insert(name.into(), jar_fingerprint(&manifest, &entries)?);
-        self.files.insert(name.into(), Input::Workspace { manifest, entries });
-        Ok(())
+        Ok(Self { main_class, files, classpath, launchers })
     }
 
     pub(super) fn stream(
-        self,
+        mut self,
         scratch: &Path,
         mut append: impl FnMut(&str, u32, u64, &mut dyn Read) -> io::Result<()>,
     ) -> io::Result<()> {
-        for (name, input) in self.files {
-            let mode = file_mode(name == self.launcher);
+        self.files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        for PlannedFile { path: name, role, hash, input } in self.files {
+            let mode = role.mode();
             match input {
                 Input::Locked { key, source } => {
                     let file = fs::File::open(source).map_err(|e| io::Error::other(format!("opening {key}: {e}")))?;
                     let size = file.metadata()?.len();
                     let mut jar = LockedJar { file, hash: Sha256::new(), bytes: 0 };
                     append(&name, mode, size, &mut jar)?;
-                    if jar.bytes != size || fs_util::hex(&jar.hash.finalize()) != self.hashes[&name] {
+                    if jar.bytes != size || fs_util::hex(&jar.hash.finalize()) != hash {
                         return Err(io::Error::other(crate::DigestMismatch(key.into())));
                     }
                 }
@@ -284,21 +266,27 @@ impl<'a> Application<'a> {
         Ok(())
     }
 
-    fn stage(self, variant: &str, dir: &Path, current: &Current, root: &Path) -> io::Result<Staged> {
+    fn stage(
+        plan: Vec<PlannedFile<'a>>,
+        variant: &str,
+        dir: &Path,
+        current: &Current,
+        root: &Path,
+    ) -> io::Result<Staged> {
         fs::create_dir(dir.join("lib"))?;
         fs::create_dir(dir.join("bin"))?;
         let mut files = BTreeMap::new();
         let mut inputs = BTreeMap::new();
-        for (name, input) in self.files {
+        let mut payload = Vec::with_capacity(plan.len());
+        for PlannedFile { path: name, role, hash, input } in plan {
             let relative: PathBuf = name.split('/').collect();
             let dest = dir.join(&relative);
             let saved = current.reusable(&root.join(&relative));
-            let hash = &self.hashes[&name];
             let digest = match input {
                 Input::Workspace { manifest, entries } => {
                     inputs.insert(name.clone(), hash.clone());
                     if let Some(saved) = saved
-                        && saved.inputs.get(&name) == Some(hash)
+                        && saved.inputs.get(&name) == Some(&hash)
                         && let Some(digest) = saved.files.get(&name)
                     {
                         digest.clone()
@@ -307,43 +295,42 @@ impl<'a> Application<'a> {
                     }
                 }
                 Input::Locked { key, source } => {
-                    if saved.and_then(|old| old.files.get(&name)) != Some(hash) {
+                    if saved.and_then(|old| old.files.get(&name)) != Some(&hash) {
                         fs::copy(source, &dest).map_err(|e| io::Error::other(format!("copying {key}: {e}")))?;
-                        if fs_util::sha256_file(&dest)? != *hash {
+                        if fs_util::sha256_file(&dest)? != hash {
                             return Err(io::Error::other(crate::DigestMismatch(key.into())));
                         }
                     }
-                    hash.clone()
+                    hash
                 }
                 Input::Generated(text) => {
                     fs::write(&dest, text.as_bytes())?;
                     #[cfg(unix)]
-                    if name == self.launcher {
+                    if role == FileRole::UnixLauncher {
                         use std::os::unix::fs::PermissionsExt;
-                        fs::set_permissions(&dest, fs::Permissions::from_mode(0o755))?;
+                        fs::set_permissions(&dest, fs::Permissions::from_mode(role.mode()))?;
                     }
-                    hash.clone()
+                    hash
                 }
             };
-            files.insert(name, digest);
+            files.insert(name.clone(), digest.clone());
+            payload.push(PayloadFile { path: name, role, mode: format!("{:04o}", role.mode()), sha256: digest });
         }
         Ok(Staged {
             inventory: Inventory { variant: variant.to_owned(), files, inputs, previous: BTreeMap::new() },
-            classpath: self.classpath,
+            payload,
         })
     }
 }
 
 impl Application<'_> {
     pub fn archive_fingerprint(&self, archive: &Archive) -> io::Result<String> {
-        archive.fingerprint(&self.hashes)
+        let hashes = self.files.iter().map(|file| (file.path.as_str(), file.hash.as_str())).collect();
+        archive.fingerprint(&hashes)
     }
 
     /// Publish with recovery. The caller's stable owner id protects an existing distribution.
     pub fn write_directory(self, root: &Path, owner: &str, system: &str) -> io::Result<Published> {
-        let name = self.name;
-        let launcher = self.launcher.clone();
-        let main = self.main_class;
         if root.is_symlink() {
             return Err(io::Error::other("the application directory cannot be a symlink"));
         }
@@ -356,9 +343,9 @@ impl Application<'_> {
             }
         }
         let current = Current::read(root, owner)?;
-        let Staged { inventory: next, classpath } = self.stage(owner, transaction.path(), &current, root)?;
-        let sha256 = next.files[JAR].clone();
-        let launchers = [name.to_owned(), format!("{name}.bat")].map(|name| root.join("bin").join(name));
+        let Staged { inventory: next, payload } = Self::stage(self.files, owner, transaction.path(), &current, root)?;
+        let sha256 = next.files.get(JAR).ok_or_else(|| io::Error::other("missing application JAR"))?.clone();
+        let launchers = self.launchers.map(|name| root.join("bin").join(name));
         let changed = publish(root, &mut transaction, current, &next)?;
         let size = fs::metadata(root.join(JAR))?.len();
         transaction.finish();
@@ -368,11 +355,11 @@ impl Application<'_> {
             sha256,
             distribution: Distribution {
                 directory: root.to_owned(),
-                main_class: main.to_owned(),
+                main_class: self.main_class.to_owned(),
                 system: system.into(),
                 launchers,
-                files: next.payload(&classpath, &launcher),
-                classpath,
+                files: payload,
+                classpath: self.classpath,
             },
         })
     }
@@ -553,16 +540,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let source = tmp.path().join("input.jar");
         fs::write(&source, b"original").unwrap();
-        let name = "lib/0000-input.jar";
-        let locked = Input::Locked { key: "example:input", source: source.clone() };
-        let contents = Application {
-            name: "demo",
-            main_class: "Main",
-            files: BTreeMap::from([(name.into(), locked)]),
-            hashes: BTreeMap::from([(name.into(), fs_util::sha256_file(&source).unwrap())]),
-            classpath: vec![name.into()],
-            launcher: "bin/demo".into(),
-        };
+        let digest = fs_util::sha256_file(&source).unwrap();
+        let dep = RuntimeEntry::Jar { key: "example:input", source: source.clone(), digest: &digest };
+        let classes = tmp.path().join("classes");
+        fs::create_dir(&classes).unwrap();
+        let mut contents = Application::plan("demo", "Main", &[], &classes, vec![dep]).unwrap();
+        // Isolate the locked input. Building a workspace JAR legitimately needs scratch space.
+        contents.files.retain(|file| file.role == FileRole::Dependency);
         let mut received = Vec::new();
         let no_scratch = tmp.path().join("missing");
         let result = contents.stream(&no_scratch, |_, _, _, reader| {
