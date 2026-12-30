@@ -49,16 +49,17 @@ shell_quote() {
 }
 
 find_jar() {
-  local out=$1 project=$2 scala_dir candidate
+  # Match the last path in byte order, as in scpk-jvm helper lookup.
+  local LC_ALL=C out=$1 project=$2 scala_dir candidate found=""
   for scala_dir in "$out"/*; do
     for candidate in "$scala_dir/$project/$project"{,_3}"-$version.jar"; do
       if [[ -f "$candidate" ]]; then
-        printf '%s\n' "$candidate"
-        return 0
+        found=$candidate
       fi
     done
   done
-  return 1
+  [[ -n "$found" ]] || return 1
+  printf '%s\n' "$found"
 }
 
 valid_helpers_dir() {
