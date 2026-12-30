@@ -328,6 +328,11 @@ mod tests {
     use sha2::Digest as _;
 
     #[test]
+    fn worker_version_matches_local_jar_lookup() {
+        assert_eq!(include_str!("../../../worker/version.txt").trim(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
     fn embedded_helpers_materialize_verify_and_repair_atomically() {
         let dir = tempfile::tempdir().unwrap();
         let bytes = b"embedded-helper-bytes";

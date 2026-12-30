@@ -225,6 +225,27 @@ fn assembly_tracks_inherited_and_overridden_vendor() {
 }
 
 #[test]
+fn invalid_runtime_module_metadata_reports_the_module_and_config_error() {
+    if !prerequisites() {
+        return;
+    }
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    fs::write(root.join("scpk-workspace.yaml"), "modules: [demo, lib]\n").unwrap();
+    fs::create_dir(root.join("demo")).unwrap();
+    fs::create_dir(root.join("lib")).unwrap();
+    fs::write(root.join("demo/scpk.yaml"), "scala: none\nmainClass: Main\ndependencies:\n  lib: workspace:*\n")
+        .unwrap();
+    fs::write(root.join("lib/scpk.yaml"), "scala: none\norganization: \"bad\\nInjected: value\"\n").unwrap();
+    for mode in ["--app", "--assembly"] {
+        let doc = package(root, &["demo", mode], 2);
+        assert_eq!(doc["error"]["kind"], "config");
+        let message = doc["error"]["message"].as_str().unwrap();
+        assert!(message.contains("lib@jvm") && message.contains("Implementation-Vendor"), "{doc}");
+    }
+}
+
+#[test]
 fn only_the_default_directory_prunes_obsolete_generated_jars() {
     if !prerequisites() {
         return;

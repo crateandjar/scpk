@@ -193,7 +193,7 @@ impl<'a> Plan<'a> {
             }
             let managed = opts.output.is_none() && opts.output_dir.is_none();
             jobs.push(Job {
-                implementation: implementation(v).map_err(|e| config_error(format!("{id}: {e}")))?,
+                implementation: implementation(v)?,
                 variant: v,
                 out,
                 binary,
@@ -218,8 +218,7 @@ impl<'a> Plan<'a> {
             let task = format!("{}#package", job.variant.id);
             reporter.emit(Event::TaskStart { task: task.clone() });
             let now = Instant::now();
-            let result =
-                if job.app { job.write_app(tc, reporter) } else { job.write(tc, self.assembly.as_ref(), reporter) };
+            let result = job.run(tc, self.assembly.as_ref(), reporter);
             let status = match &result {
                 Ok(true) => TaskStatus::Ok,
                 Ok(false) => TaskStatus::UpToDate,
@@ -229,53 +228,52 @@ impl<'a> Plan<'a> {
                 task,
                 status,
                 duration_ms: now.elapsed().as_millis() as u64,
-                message: result.as_ref().err().map(ToString::to_string),
+                message: result.as_ref().err().map(|e| e.message.clone()),
                 compiled_sources: None,
             });
-            result.map_err(|e| RunError::new(format!("packaging {}: {e}", job.variant.id)))?;
+            result.map_err(|mut e| {
+                e.message = format!("packaging {}: {}", job.variant.id, e.message);
+                e
+            })?;
         }
         Ok(())
     }
 }
 
 // Both runtime package formats use exactly the projected classpath order.
-fn runtime_entries<'a>(tc: &'a Toolchain, id: &str, assembly: bool) -> io::Result<Vec<RuntimeEntry<'a>>> {
-    let locked = tc.lock.variant(id).ok_or_else(|| io::Error::other(format!("missing {id} in lockfile")))?;
+fn runtime_entries<'a>(tc: &'a Toolchain, id: &str, assembly: bool) -> Result<Vec<RuntimeEntry<'a>>, RunError> {
+    let locked = tc.lock.variant(id).ok_or_else(|| RunError::new(format!("missing {id} in lockfile")))?;
     ClasspathKind::Runtime
         .entries(locked)
         .into_iter()
         .map(|entry| match entry {
             ClasspathEntry::Module { module, test: false } => {
-                let variant =
-                    tc.ws.variant(module).ok_or_else(|| io::Error::other(format!("unknown module {module}")))?;
+                let variant = tc.ws.variant(module).ok_or_else(|| RunError::new(format!("unknown module {module}")))?;
                 let classes = VariantOut::new(&tc.ws.root, module).classes();
-                let name = if assembly {
-                    variant.id.clone()
-                } else {
-                    format!("{}.jar", jar_stem(variant).map_err(|e| io::Error::other(e.message))?)
-                };
+                let name = if assembly { variant.id.clone() } else { format!("{}.jar", jar_stem(variant)?) };
                 Ok(RuntimeEntry::Classes { name, dir: classes, implementation: implementation(variant)? })
             }
             ClasspathEntry::Module { test: true, .. } => {
-                Err(io::Error::other("unexpected test classes on runtime classpath"))
+                Err(RunError::new("unexpected test classes on runtime classpath"))
             }
             ClasspathEntry::Artifact(key) => {
                 // ZIP-based types such as AAR have different classpath semantics.
                 if assembly && !crate::sources::is_jar(key) {
-                    return Err(io::Error::other(format!(
+                    return Err(RunError::new(format!(
                         "cannot assemble {key}: --assembly requires runtime dependencies in JAR format"
                     )));
                 }
-                let source = tc.file(key).map_err(io::Error::other)?;
-                let pin = tc.lock.artifact(key).ok_or_else(|| io::Error::other(format!("missing pin for {key}")))?;
+                let source = tc.file(key).map_err(|e| RunError::new(e.to_string()))?;
+                let pin = tc.lock.artifact(key).ok_or_else(|| RunError::new(format!("missing pin for {key}")))?;
                 Ok(RuntimeEntry::Jar { key, source, digest: &pin.sha256 })
             }
         })
         .collect()
 }
 
-fn implementation(v: &Variant) -> io::Result<Implementation<'_>> {
+fn implementation(v: &Variant) -> Result<Implementation<'_>, RunError> {
     Implementation::new(&v.module, v.version.as_deref(), v.organization.as_deref())
+        .map_err(|e| config_error(format!("{}: {e}", v.id)))
 }
 
 fn jar_stem(v: &Variant) -> Result<String, RunError> {
@@ -320,21 +318,25 @@ fn package_error(error: io::Error) -> io::Error {
 }
 
 impl Job<'_> {
-    fn write_app(&self, tc: &Toolchain, reporter: &Reporter) -> io::Result<bool> {
+    fn run(&self, tc: &Toolchain, assembly: Option<&assembly::Rules>, reporter: &Reporter) -> Result<bool, RunError> {
+        let runtime = if self.app || assembly.is_some() {
+            runtime_entries(tc, &self.variant.id, assembly.is_some())?
+        } else {
+            Vec::new()
+        };
+        if self.app { self.write_app(tc, runtime, reporter) } else { self.write(tc, assembly, runtime, reporter) }
+            .map_err(|e| RunError::new(e.to_string()))
+    }
+
+    fn write_app(&self, tc: &Toolchain, runtime: Vec<RuntimeEntry<'_>>, reporter: &Reporter) -> io::Result<bool> {
         let root = self.binary.parent().expect("application output has a parent");
         let v = self.variant;
         let main = self.main.as_deref().expect("validated application main class");
         if self.managed && self.out.package_dir().is_symlink() {
             return Err(io::Error::other("the managed package directory cannot be a symlink"));
         }
-        let app = Application::plan(
-            &v.module,
-            self.implementation,
-            main,
-            &v.jvm_options,
-            &self.out.classes(),
-            runtime_entries(tc, &v.id, false)?,
-        )?;
+        let app =
+            Application::plan(&v.module, self.implementation, main, &v.jvm_options, &self.out.classes(), runtime)?;
         if let Some(archive) = &self.archive {
             archive.check_output(&self.binary)?;
             let fingerprint = app.archive_fingerprint(archive)?;
@@ -360,7 +362,13 @@ impl Job<'_> {
         Ok(published.changed)
     }
 
-    fn write(&self, tc: &Toolchain, assembly: Option<&assembly::Rules>, reporter: &Reporter) -> io::Result<bool> {
+    fn write(
+        &self,
+        tc: &Toolchain,
+        assembly: Option<&assembly::Rules>,
+        runtime: Vec<RuntimeEntry<'_>>,
+        reporter: &Reporter,
+    ) -> io::Result<bool> {
         if self.managed {
             if self.out.package_dir().is_symlink() || self.binary.parent().is_some_and(Path::is_symlink) {
                 return Err(io::Error::other("the managed package directory cannot be a symlink"));
@@ -382,7 +390,7 @@ impl Job<'_> {
                 dir: self.out.classes(),
                 implementation: self.implementation,
             }];
-            inputs.extend(runtime_entries(tc, &self.variant.id, true)?);
+            inputs.extend(runtime);
             let plan = rules.plan(self.implementation, self.main.as_deref(), tc.lock.system(), inputs)?;
             self.cached_archive(Kind::Assembly, &self.binary, plan.fingerprint().to_owned(), reporter, || {
                 plan.write(&self.binary)
