@@ -89,7 +89,7 @@ impl Archive {
         format!("{}-{}.{}", self.root, self.system, self.format.extension())
     }
 
-    pub(super) fn fingerprint(&self, hashes: &BTreeMap<String, String>) -> io::Result<String> {
+    pub(super) fn fingerprint(&self, hashes: &BTreeMap<&str, &str>) -> io::Result<String> {
         Ok(fs_util::sha256_hex(&serde_json::to_vec(&("scpk-app-archive-v1", self, hashes))?))
     }
 

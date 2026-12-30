@@ -3,7 +3,9 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
 
-use scpk_package::{Application, Archive, ArchiveFormat, AssemblyOptions, DigestMismatch, Jar, RuntimeEntry, assembly};
+use scpk_package::{
+    Application, Archive, ArchiveFormat, AssemblyOptions, DigestMismatch, FileRole, Jar, RuntimeEntry, assembly,
+};
 use zip::ZipArchive;
 
 fn read_entry(path: &Path, name: &str) -> io::Result<String> {
@@ -58,7 +60,22 @@ fn package_files_without_a_workspace() -> io::Result<()> {
     assert_eq!(result.distribution.classpath, ["lib/0000-local.jar", "lib/0001-third_party.jar"]);
     let manifest = read_entry(&dest.join("app.jar"), "META-INF/MANIFEST.MF")?;
     assert!(manifest.contains("Class-Path: lib/0000-local.jar lib/0001-third_party.jar"));
-    assert!(!publish()?.changed);
+    let cached = publish()?;
+    assert!(!cached.changed);
+    assert_eq!(cached.distribution.files, result.distribution.files);
+    let files = &result.distribution.files;
+    assert_eq!(
+        files.iter().map(|file| file.role).collect::<Vec<_>>(),
+        [
+            FileRole::Application,
+            FileRole::Workspace,
+            FileRole::Dependency,
+            FileRole::JvmOptions,
+            FileRole::UnixLauncher,
+            FileRole::WindowsLauncher,
+        ]
+    );
+    assert_eq!(files[2].sha256, digest);
     assert!(app()?.write_directory(&dest, "other", "linux-x86_64").is_err());
 
     for format in [ArchiveFormat::Zip, ArchiveFormat::TarGz] {
@@ -73,6 +90,18 @@ fn package_files_without_a_workspace() -> io::Result<()> {
         let expected = archive.write(&path, app()?)?;
         assert_eq!(archive.write(&path, app()?)?, expected);
         let original = fs::read(&path)?;
+        if format == ArchiveFormat::Zip {
+            let mut zip = ZipArchive::new(File::open(&path)?)?;
+            let names = zip.file_names().collect::<Result<Vec<_>, _>>()?;
+            assert_eq!(names.iter().filter(|name| !name.ends_with('/')).count(), files.len());
+            for file in files {
+                let mut entry = zip.by_name(&format!("{}/{}", archive.root, file.path))?;
+                assert_eq!(entry.unix_mode().unwrap() & 0o777, u32::from_str_radix(&file.mode, 8).unwrap());
+                let mut data = Vec::new();
+                entry.read_to_end(&mut data)?;
+                assert_eq!(scpk_fs::fs_util::sha256_hex(&data), file.sha256);
+            }
+        }
         fs::write(&dep, b"tampered")?;
         let error = archive.write(&path, app()?).unwrap_err();
         assert_eq!(error.downcast::<DigestMismatch>().unwrap().0, "dep");
