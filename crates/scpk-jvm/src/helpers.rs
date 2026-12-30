@@ -189,14 +189,17 @@ fn local_build(helper: Helper) -> Option<Vec<PathBuf>> {
     })
 }
 
-/// The newest `<project>*.jar` in sbt 2's output (`<out>/<scala dir>/<project>/`).
+/// The current version's helper JAR in sbt 2's output (`<out>/<scala dir>/<project>/`).
 pub(crate) fn find_jar(out: &Path, project: &str) -> Option<PathBuf> {
+    let version = env!("CARGO_PKG_VERSION");
+    let java = format!("{project}-{version}.jar");
+    let scala = format!("{project}_3-{version}.jar");
     let mut found = Vec::new();
     for scala_dir in std::fs::read_dir(out).ok()?.flatten() {
         let dir = scala_dir.path().join(project);
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with(project) && name.ends_with(".jar") && !name.ends_with("-tests.jar") {
+            if name == java || name == scala {
                 found.push(entry.path());
             }
         }
@@ -411,11 +414,14 @@ mod checkout_symlink_tests {
     use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
 
-    /// A checkout with a built compile worker jar.
+    const WORKER: &str = concat!("scpk-compile-worker_3-", env!("CARGO_PKG_VERSION"), ".jar");
+
+    /// A checkout with a built compile worker jar and a stale output.
     fn checkout(dir: &Path) {
         let jars = worker_out(dir).join("scala-3.9.0/scpk-compile-worker");
         fs::create_dir_all(&jars).unwrap();
-        fs::write(jars.join("scpk-compile-worker_3-0.1.0.jar"), b"").unwrap();
+        fs::write(jars.join(WORKER), b"").unwrap();
+        fs::write(jars.join("scpk-compile-worker_3-99.0.0.jar"), b"").unwrap();
     }
 
     fn binary(path: &Path) {
@@ -439,7 +445,7 @@ mod checkout_symlink_tests {
         symlink(&exe, &link).unwrap();
 
         let found = find(&link).expect("found through the symlink");
-        assert_eq!(found.file_name().unwrap(), "scpk-compile-worker_3-0.1.0.jar");
+        assert_eq!(found.file_name().unwrap(), WORKER);
         assert!(found.starts_with(co.canonicalize().unwrap()), "{}", found.display());
         assert_eq!(find(&exe), Some(found), "and from the binary itself");
         assert_eq!(find(&tmp.path().join("home/.local/bin/missing")), None);

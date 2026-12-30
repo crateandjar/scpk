@@ -15,6 +15,8 @@ scpk package -F 'app...' --frozen --json
 - `--sources` adds a separate JAR containing the main Scala and Java sources, including generated files. Paths are relative to their source roots. Two different files at the same archive path cause an error.
 - scpk writes `META-INF/MANIFEST.MF`. The binary JAR gets a `Main-Class` entry from `mainClass` in `scpk.yaml` or from `--main`, which takes precedence.
 
+Every JAR that scpk creates gets `Implementation-Title` from the module name, `Implementation-Version` from `version` and `Implementation-Vendor` from `organization` (including the workspace default). Unset version and vendor fields are omitted. The title stays the same across Scala versions. Assemblies use the selected module's metadata. Each workspace JAR in an application keeps its own metadata, and external JARs are copied unchanged.
+
 A thin JAR needs its dependencies on the runtime classpath, including the Scala library for Scala programs. Use [`scpk run`](/cli/run) to run an application in the workspace. A self-contained Java program with a main class and no external dependencies can run with `java -jar`.
 
 ## Output paths

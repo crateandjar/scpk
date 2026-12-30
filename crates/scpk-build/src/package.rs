@@ -13,7 +13,9 @@ use scpk_model::out_layout::{OutLayout, VariantOut};
 use scpk_model::platform::Platform;
 use scpk_model::workspace::{Variant, Workspace};
 pub(crate) use scpk_package::{APP_LOCK_FILE, APP_TRANSACTION_PREFIX};
-use scpk_package::{Application, ArchiveNameError, Jar, RuntimeEntry, assembly, owned_jar, valid_main_class};
+use scpk_package::{
+    Application, ArchiveNameError, Implementation, Jar, RuntimeEntry, assembly, owned_jar, valid_main_class,
+};
 pub use scpk_package::{Archive, ArchiveFormat, AssemblyOptions};
 use serde::{Deserialize, Serialize};
 
@@ -81,6 +83,7 @@ pub struct Plan<'a> {
 }
 
 struct Job<'a> {
+    implementation: Implementation<'a>,
     variant: &'a Variant,
     out: VariantOut,
     binary: PathBuf,
@@ -189,7 +192,17 @@ impl<'a> Plan<'a> {
                 });
             }
             let managed = opts.output.is_none() && opts.output_dir.is_none();
-            jobs.push(Job { variant: v, out, binary, sources, managed, main: main.map(str::to_owned), app, archive });
+            jobs.push(Job {
+                implementation: implementation(v).map_err(|e| config_error(format!("{id}: {e}")))?,
+                variant: v,
+                out,
+                binary,
+                sources,
+                managed,
+                main: main.map(str::to_owned),
+                app,
+                archive,
+            });
         }
         Ok(Self { ws, jobs, assembly })
     }
@@ -241,7 +254,7 @@ fn runtime_entries<'a>(tc: &'a Toolchain, id: &str, assembly: bool) -> io::Resul
                 } else {
                     format!("{}.jar", jar_stem(variant).map_err(|e| io::Error::other(e.message))?)
                 };
-                Ok(RuntimeEntry::Classes { name, dir: classes })
+                Ok(RuntimeEntry::Classes { name, dir: classes, implementation: implementation(variant)? })
             }
             ClasspathEntry::Module { test: true, .. } => {
                 Err(io::Error::other("unexpected test classes on runtime classpath"))
@@ -259,6 +272,10 @@ fn runtime_entries<'a>(tc: &'a Toolchain, id: &str, assembly: bool) -> io::Resul
             }
         })
         .collect()
+}
+
+fn implementation(v: &Variant) -> io::Result<Implementation<'_>> {
+    Implementation::new(&v.module, v.version.as_deref(), v.organization.as_deref())
 }
 
 fn jar_stem(v: &Variant) -> Result<String, RunError> {
@@ -281,8 +298,8 @@ fn config_error(message: String) -> RunError {
     RunError { kind: ErrorKind::Config, ..RunError::new(message) }
 }
 
-fn sources(root: &Path, v: &Variant) -> io::Result<Jar> {
-    let mut entries = Jar::sources();
+fn sources(root: &Path, v: &Variant, metadata: Implementation<'_>) -> io::Result<Jar> {
+    let mut entries = Jar::sources(metadata);
     for dir in v.all_sources() {
         let files = source_files(root, std::slice::from_ref(&dir)).map_err(io::Error::other)?;
         let base = root.join(dir);
@@ -312,6 +329,7 @@ impl Job<'_> {
         }
         let app = Application::plan(
             &v.module,
+            self.implementation,
             main,
             &v.jvm_options,
             &self.out.classes(),
@@ -359,15 +377,20 @@ impl Job<'_> {
             }
         }
         let mut changed = if let Some(rules) = assembly {
-            let mut inputs = vec![RuntimeEntry::Classes { name: self.variant.id.clone(), dir: self.out.classes() }];
+            let mut inputs = vec![RuntimeEntry::Classes {
+                name: self.variant.id.clone(),
+                dir: self.out.classes(),
+                implementation: self.implementation,
+            }];
             inputs.extend(runtime_entries(tc, &self.variant.id, true)?);
-            let plan = rules.plan(self.main.as_deref(), tc.lock.system(), inputs)?;
+            let plan = rules.plan(self.implementation, self.main.as_deref(), tc.lock.system(), inputs)?;
             self.cached_archive(Kind::Assembly, &self.binary, plan.fingerprint().to_owned(), reporter, || {
                 plan.write(&self.binary)
             })?
         } else {
-            let sources = self.sources.as_ref().map(|_| sources(&tc.ws.root, self.variant)).transpose()?;
-            let jar = Jar::from_classes(&self.out.classes(), self.main.as_deref())?;
+            let sources =
+                self.sources.as_ref().map(|_| sources(&tc.ws.root, self.variant, self.implementation)).transpose()?;
+            let jar = Jar::from_classes(&self.out.classes(), self.main.as_deref(), self.implementation)?;
             let mut changed =
                 self.cached_archive(Kind::Jar, &self.binary, jar.fingerprint()?, reporter, || jar.write(&self.binary))?;
             if let (Some(path), Some(jar)) = (&self.sources, sources) {

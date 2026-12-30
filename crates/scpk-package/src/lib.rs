@@ -32,11 +32,30 @@ pub struct AssemblyOptions {
 #[error("{0} differs from its expected SHA-256")]
 pub struct DigestMismatch(pub String);
 
+/// Values exposed by the JVM through `java.lang.Package`.
+#[derive(Clone, Copy, Debug)]
+pub struct Implementation<'a> {
+    title: &'a str,
+    version: Option<&'a str>,
+    vendor: Option<&'a str>,
+}
+
+impl<'a> Implementation<'a> {
+    pub fn new(title: &'a str, version: Option<&'a str>, vendor: Option<&'a str>) -> io::Result<Self> {
+        for (field, value) in [("Title", Some(title)), ("Version", version), ("Vendor", vendor)] {
+            if value.is_some_and(|s| s.trim().is_empty() || s.chars().any(char::is_control)) {
+                return Err(io::Error::other(format!("invalid Implementation-{field} in JAR manifest")));
+            }
+        }
+        Ok(Self { title, version, vendor })
+    }
+}
+
 /// Ordered inputs following the application's own classes. For assemblies
 /// include the application's classes as the first entry instead.
 pub enum RuntimeEntry<'a> {
     /// A library filename for distributions, or an origin label for assemblies.
-    Classes { name: String, dir: PathBuf },
+    Classes { name: String, dir: PathBuf, implementation: Implementation<'a> },
     /// A prebuilt dependency with its expected SHA-256 in lowercase hex.
     Jar { key: &'a str, source: PathBuf, digest: &'a str },
 }
@@ -52,15 +71,15 @@ pub struct Jar {
 }
 
 impl Jar {
-    pub fn from_classes(dir: &Path, main: Option<&str>) -> io::Result<Self> {
+    pub fn from_classes(dir: &Path, main: Option<&str>, implementation: Implementation<'_>) -> io::Result<Self> {
         if main.is_some_and(|name| !valid_main_class(name)) {
             return Err(io::Error::other("invalid main class"));
         }
-        Ok(Self { manifest: manifest(main, &[]), entries: classes(dir)? })
+        Ok(Self { manifest: manifest(implementation, main, &[]), entries: classes(dir)? })
     }
 
-    pub fn sources() -> Self {
-        Self { manifest: manifest(None, &[]), entries: Entries::new() }
+    pub fn sources(implementation: Implementation<'_>) -> Self {
+        Self { manifest: manifest(implementation, None, &[]), entries: Entries::new() }
     }
 
     /// Store the file under its path relative to the supplied root.
@@ -81,7 +100,7 @@ impl Jar {
 
 // The manifest specification limits physical lines to 72 bytes. Continuations
 // start with one space and are joined before decoding UTF-8.
-fn manifest(main: Option<&str>, classpath: &[String]) -> Vec<u8> {
+fn manifest(implementation: Implementation<'_>, main: Option<&str>, classpath: &[String]) -> Vec<u8> {
     let mut bytes = b"Manifest-Version: 1.0\r\n".to_vec();
     let mut attribute = |name: &str, value: &str| {
         bytes.extend_from_slice(name.as_bytes());
@@ -93,6 +112,13 @@ fn manifest(main: Option<&str>, classpath: &[String]) -> Vec<u8> {
             bytes.extend_from_slice(b"\r\n");
         }
     };
+    attribute("Implementation-Title: ", implementation.title);
+    if let Some(version) = implementation.version {
+        attribute("Implementation-Version: ", version);
+    }
+    if let Some(vendor) = implementation.vendor {
+        attribute("Implementation-Vendor: ", vendor);
+    }
     if let Some(main) = main {
         attribute("Main-Class: ", main);
     }

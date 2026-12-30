@@ -33,6 +33,7 @@ done
 script_dir=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$script_dir/.." && pwd)
 jvm_dir="$root/worker/target/out/jvm"
+version=$(cat "$root/worker/version.txt")
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
   default_cache="${HOME}/Library/Caches/scpk/dev-helpers"
@@ -48,20 +49,16 @@ shell_quote() {
 }
 
 find_jar() {
-  local out=$1 project=$2 found="" scala_dir candidate name
+  local out=$1 project=$2 scala_dir candidate
   for scala_dir in "$out"/*; do
-    [[ -d "$scala_dir/$project" ]] || continue
-    for candidate in "$scala_dir/$project/$project"*.jar; do
-      [[ -f "$candidate" ]] || continue
-      name=$(basename "$candidate")
-      case "$name" in
-        *-tests.jar) continue ;;
-      esac
-      found=$candidate
+    for candidate in "$scala_dir/$project/$project"{,_3}"-$version.jar"; do
+      if [[ -f "$candidate" ]]; then
+        printf '%s\n' "$candidate"
+        return 0
+      fi
     done
   done
-  [[ -n "$found" ]] || return 1
-  printf '%s\n' "$found"
+  return 1
 }
 
 valid_helpers_dir() {

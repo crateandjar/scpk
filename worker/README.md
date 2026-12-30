@@ -39,14 +39,14 @@ mise exec -- it/run.sh       # end-to-end tests (needs jq); SCPK_IT_SKIP_BUILD=1
 
 sbt 2 writes every project's output under the build root:
 
-- `worker/target/out/jvm/scala-3.9.0/scpk-compile-worker/scpk-compile-worker_3-0.1.0.jar`
-- `worker/target/out/jvm/u/scpk-test-runner/scpk-test-runner-0.1.0.jar`
+- `worker/target/out/jvm/scala-3.9.0/scpk-compile-worker/scpk-compile-worker_3-0.0.1.jar`
+- `worker/target/out/jvm/u/scpk-test-runner/scpk-test-runner-0.0.1.jar`
 
 ## Launch by hand
 
 ```sh
 cd worker
-WORKER_JAR=target/out/jvm/scala-3.9.0/scpk-compile-worker/scpk-compile-worker_3-0.1.0.jar
+WORKER_JAR=target/out/jvm/scala-3.9.0/scpk-compile-worker/scpk-compile-worker_3-0.0.1.jar
 FLAGS="-XX:+DisplayVMOutputToStderr -Xlog:disable -Xlog:all=warning:stderr -XX:+ExitOnOutOfMemoryError"
 java $FLAGS --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow \
   -cp "$WORKER_JAR:$(cs fetch -p $(cat deps/compile-worker.txt))" scpk.worker.Main
@@ -64,7 +64,7 @@ its stdin open until it answers: end of input makes it exit (status 4), so it ne
 the CLI.
 
 ```sh
-RUNNER_JAR=target/out/jvm/u/scpk-test-runner/scpk-test-runner-0.1.0.jar
+RUNNER_JAR=target/out/jvm/u/scpk-test-runner/scpk-test-runner-0.0.1.jar
 { echo '{"id":1,"method":"run","params":{"target":"core@jvm-3","testClassesDirs":["/abs/test-classes"]}}'; sleep 600; } |
   java $FLAGS -cp "$RUNNER_JAR:$(cs fetch -p $(cat deps/test-runner.txt)):<test runtime classpath>:/abs/test-classes" \
     scpk.testrunner.Main

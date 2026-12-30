@@ -1888,7 +1888,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "scpk"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -1920,7 +1920,7 @@ dependencies = [
 
 [[package]]
 name = "scpk-api"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "indexmap",
  "libc",
@@ -1940,7 +1940,7 @@ dependencies = [
 
 [[package]]
 name = "scpk-bsp"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "scpk-api",
  "scpk-fs",
@@ -1951,7 +1951,7 @@ dependencies = [
 
 [[package]]
 name = "scpk-build"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "globset",
  "ignore",
@@ -1971,7 +1971,7 @@ dependencies = [
 
 [[package]]
 name = "scpk-fs"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "dirs",
  "libc",
@@ -1984,7 +1984,7 @@ dependencies = [
 
 [[package]]
 name = "scpk-ide"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "dirs",
  "indexmap",
@@ -2001,7 +2001,7 @@ dependencies = [
 
 [[package]]
 name = "scpk-import"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "globset",
  "ignore",
@@ -2018,7 +2018,7 @@ dependencies = [
 
 [[package]]
 name = "scpk-jvm"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "ignore",
  "libc",
@@ -2033,7 +2033,7 @@ dependencies = [
 
 [[package]]
 name = "scpk-model"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "globset",
  "ignore",
@@ -2054,7 +2054,7 @@ dependencies = [
 
 [[package]]
 name = "scpk-package"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "flate2",
  "globset",
@@ -2071,7 +2071,7 @@ dependencies = [
 
 [[package]]
 name = "scpk-resolve"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "dirs",
  "futures-util",

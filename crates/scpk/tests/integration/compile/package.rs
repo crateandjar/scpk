@@ -78,7 +78,10 @@ fn thin_jar_is_selected_reproducible_and_tracks_resources() {
     }
     assert!(!root.join(".scpk/out/util@jvm-3/package").exists());
     let files = entries(&jar);
-    assert_eq!(files["META-INF/MANIFEST.MF"], b"Manifest-Version: 1.0\r\nMain-Class: app.Main\r\n\r\n");
+    assert_eq!(
+        files["META-INF/MANIFEST.MF"],
+        b"Manifest-Version: 1.0\r\nImplementation-Title: app\r\nMain-Class: app.Main\r\n\r\n"
+    );
     assert_eq!(files["app.conf"], b"first");
     assert!(files.contains_key("app/Main.class"));
     assert!(files.keys().any(|k| k.ends_with(".tasty")));
@@ -147,6 +150,7 @@ fn generated_inputs_main_override_and_java_launch() {
     fs::write(
         root.join("scpk.yaml"),
         r#"name: hello
+organization: dev.example
 version: 1.2.0
 scala: none
 mainClass: other.Main
@@ -161,7 +165,9 @@ generators:
               if (!Hello.class.getClassLoader().getResources("com/example").hasMoreElements()) {
                   throw new AssertionError("missing package directory");
               }
-              System.out.println(42);
+              Package pkg = Hello.class.getPackage();
+              System.out.println(pkg.getImplementationTitle() + " " + pkg.getImplementationVersion()
+                  + " " + pkg.getImplementationVendor());
           }
       }
       JAVA
@@ -176,6 +182,7 @@ generators:
     assert_eq!(doc["artifacts"].as_array().unwrap().len(), 2);
     let dir = root.join(".scpk/out/hello@jvm/package");
     let sources = entries(&dir.join("hello-1.2.0-sources.jar"));
+    assert_eq!(sources["META-INF/MANIFEST.MF"], b"Manifest-Version: 1.0\r\nImplementation-Title: hello\r\nImplementation-Version: 1.2.0\r\nImplementation-Vendor: dev.example\r\n\r\n");
     for path in ["com/", "com/example/", "com/example/Hello.java"] {
         assert!(sources.contains_key(path), "missing {path}");
     }
@@ -186,11 +193,35 @@ generators:
     let exe = root.join("custom path/run.jar");
     let result = Command::new(scpk_jvm::worker::java().unwrap().path).arg("-jar").arg(&exe).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "42");
+    assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "hello 1.2.0 dev.example");
     let log = fs::read_to_string(root.join(".scpk/runs/latest.ndjson")).unwrap();
     assert_eq!(log.matches("run.start").count(), 1);
     assert_eq!(log.matches("run.end").count(), 1);
     assert!(log.contains("\"command\":\"package\""));
+}
+
+#[test]
+fn assembly_tracks_inherited_and_overridden_vendor() {
+    if !prerequisites() {
+        return;
+    }
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    fs::create_dir(root.join("demo")).unwrap();
+    fs::write(root.join("scpk-workspace.yaml"), "modules: [demo]\norganization: dev.example\n").unwrap();
+    let config = root.join("demo/scpk.yaml");
+    let args = ["--assembly", "-o", "demo.jar"];
+    for (extra, vendor) in [("", "dev.example"), ("organization: org.other", "org.other")] {
+        fs::write(&config, format!("scala: none\nversion: 0.0.1\n{extra}\n")).unwrap();
+        package(root, &args, 0);
+        let files = entries(&root.join("demo.jar"));
+        let mf = std::str::from_utf8(&files["META-INF/MANIFEST.MF"]).unwrap();
+        assert!(mf.contains("Implementation-Version: 0.0.1\r\n"));
+        assert!(mf.contains(&format!("Implementation-Vendor: {vendor}\r\n")));
+    }
+    fs::write(config, "scala: none\norganization: \"bad\\nMain-Class: Injected\"\n").unwrap();
+    let doc = package(root, &args, 2);
+    assert!(doc["error"]["message"].as_str().unwrap().contains("Implementation-Vendor"), "{doc}");
 }
 
 #[test]
@@ -359,6 +390,12 @@ fn app_relocates_with_ordered_workspace_and_locked_dependencies() {
     let dist = root.join(".scpk/out/app@jvm-3/package/app");
     let files = entries(&dist.join("app.jar"));
     let mf = String::from_utf8(files["META-INF/MANIFEST.MF"].clone()).unwrap();
+    assert!(mf.contains("Implementation-Title: app\r\n"));
+    let util = cp.iter().find(|p| p.ends_with("-util_3.jar")).unwrap();
+    assert_eq!(
+        entries(&dist.join(util))["META-INF/MANIFEST.MF"],
+        b"Manifest-Version: 1.0\r\nImplementation-Title: util\r\n\r\n"
+    );
     assert!(mf.lines().all(|line| line.len() <= 72));
     assert!(mf.replace("\r\n ", "").contains(&format!("Class-Path: {}\r\n", cp.join(" "))));
     assert!(!mf.contains(root.to_str().unwrap()));
@@ -741,7 +778,10 @@ fn assembly_merges_library_resources_and_preserves_notices() {
     let first = package(root, &args, 0);
     let jar = root.join(".scpk/out/sample@jvm/package/assembly/sample-assembly.jar");
     let files = entries(&jar);
-    assert_eq!(files["META-INF/MANIFEST.MF"], b"Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n");
+    assert_eq!(
+        files["META-INF/MANIFEST.MF"],
+        b"Manifest-Version: 1.0\r\nImplementation-Title: sample\r\nMulti-Release: true\r\n\r\n"
+    );
     assert_eq!(files["META-INF/versions/11/runtime.txt"], b"new");
     assert_eq!(files["META-INF/services/test.Service"], b"test.A\ntest.B\ntest.C\n");
     assert_eq!(files["reference.conf"], b"app = true\nlibrary = true");
@@ -772,7 +812,10 @@ fn assembly_merges_library_resources_and_preserves_notices() {
     package(root, &["--assembly", "--merge", "*.txt=first", "--exclude", "META-INF/versions/**", "--main", "New"], 0);
     let changed = entries(&jar);
     assert_eq!(changed["same.txt"], b"different");
-    assert_eq!(changed["META-INF/MANIFEST.MF"], b"Manifest-Version: 1.0\r\nMain-Class: New\r\n\r\n");
+    assert_eq!(
+        changed["META-INF/MANIFEST.MF"],
+        b"Manifest-Version: 1.0\r\nImplementation-Title: sample\r\nMain-Class: New\r\n\r\n"
+    );
     assert!(!changed.contains_key("META-INF/versions/11/runtime.txt"));
     assert!(!changed.contains_key("META-INF/versions/11/LICENSE"));
     package(root, &["--assembly", "--merge", "same.txt=last"], 0);
@@ -872,7 +915,10 @@ fn assembly_keeps_versioned_entries_when_identical_base_copies_collapse() {
     let files = entries(&root.join("out.jar"));
     assert_eq!(files["data.txt"], b"base");
     assert_eq!(files["META-INF/versions/17/data.txt"], b"override");
-    assert_eq!(files["META-INF/MANIFEST.MF"], b"Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n");
+    assert_eq!(
+        files["META-INF/MANIFEST.MF"],
+        b"Manifest-Version: 1.0\r\nImplementation-Title: sample\r\nMulti-Release: true\r\n\r\n"
+    );
 
     // An explicitly selected, different base still cannot be shadowed.
     fs::write(resources.join("data.txt"), "different").unwrap();
@@ -937,7 +983,7 @@ fn app_stages_inside_output_when_parent_is_read_only() {
     assert!(statuses(&again).contains(&("sample@jvm#package".into(), "upToDate".into())));
     assert_eq!(
         entries(&dest.join("app.jar"))["META-INF/MANIFEST.MF"],
-        b"Manifest-Version: 1.0\r\nMain-Class: Other\r\n\r\n"
+        b"Manifest-Version: 1.0\r\nImplementation-Title: sample\r\nMain-Class: Other\r\n\r\n"
     );
     assert!(
         fs::read_dir(&dest).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".scpk-app-txn-"))

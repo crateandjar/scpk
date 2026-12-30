@@ -14,8 +14,8 @@ use sha2::{Digest, Sha256};
 use transaction::Transaction;
 
 use super::{
-    Archive, Entries, RuntimeEntry, classes, jar_fingerprint, manifest, open_entry, valid_main_class, write_jar,
-    write_jar_contents,
+    Archive, Entries, Implementation, RuntimeEntry, classes, jar_fingerprint, manifest, open_entry, valid_main_class,
+    write_jar, write_jar_contents,
 };
 
 pub struct Published {
@@ -186,6 +186,7 @@ pub fn validate_launcher_name(name: &str) -> Result<(), String> {
 impl<'a> Application<'a> {
     pub fn plan(
         name: &'a str,
+        implementation: Implementation<'_>,
         main_class: &'a str,
         jvm_options: &[String],
         classes: &Path,
@@ -199,9 +200,9 @@ impl<'a> Application<'a> {
         let mut classpath = Vec::with_capacity(runtime.len());
         for (i, entry) in runtime.into_iter().enumerate() {
             let file = match entry {
-                RuntimeEntry::Classes { name, dir } => {
+                RuntimeEntry::Classes { name, dir, implementation } => {
                     let path = format!("lib/{}", library_name(i, &name));
-                    PlannedFile::jar(path, FileRole::Workspace, manifest(None, &[]), &dir)?
+                    PlannedFile::jar(path, FileRole::Workspace, manifest(implementation, None, &[]), &dir)?
                 }
                 RuntimeEntry::Jar { key, source, digest } => {
                     let file = source
@@ -219,7 +220,7 @@ impl<'a> Application<'a> {
             classpath.push(file.path.clone());
             files.push(file);
         }
-        let main = manifest(Some(main_class), &classpath);
+        let main = manifest(implementation, Some(main_class), &classpath);
         files.insert(0, PlannedFile::jar(JAR.into(), FileRole::Application, main, classes)?);
         let launchers = [name.to_owned(), format!("{name}.bat")];
         for (path, role, text) in [
@@ -544,7 +545,15 @@ mod tests {
         let dep = RuntimeEntry::Jar { key: "example:input", source: source.clone(), digest: &digest };
         let classes = tmp.path().join("classes");
         fs::create_dir(&classes).unwrap();
-        let mut contents = Application::plan("demo", "Main", &[], &classes, vec![dep]).unwrap();
+        let mut contents = Application::plan(
+            "demo",
+            crate::Implementation::new("demo", None, None).unwrap(),
+            "Main",
+            &[],
+            &classes,
+            vec![dep],
+        )
+        .unwrap();
         // Isolate the locked input. Building a workspace JAR legitimately needs scratch space.
         contents.files.retain(|file| file.role == FileRole::Dependency);
         let mut received = Vec::new();

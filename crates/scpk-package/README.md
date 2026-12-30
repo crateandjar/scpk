@@ -10,11 +10,14 @@ stamps and reporting. It supplies stable inputs for the duration of a write.
 
 ## Using the library
 
+Use `Implementation::new` to supply the title, optional version and optional vendor
+for each generated JAR. The manifest contributes to the artifact fingerprint.
+
 - Create a thin JAR with `Jar::from_classes`, or select source files with
   `Jar::sources` and `add_file`. Each source root determines its relative paths.
 - For an assembly, construct `assembly::Rules` and call `plan` with the main
   class, target system and ordered inputs. Put the program's classes first.
-  In `RuntimeEntry::Classes { name, dir }`, `dir` supplies the files and `name`
+  In `RuntimeEntry::Classes { name, dir, implementation }`, `dir` supplies the files and `name`
   identifies their origin in conflict diagnostics.
 - For a distribution, call `Application::plan` with a launcher name, main
   class, JVM options, program classes and ordered runtime dependencies.

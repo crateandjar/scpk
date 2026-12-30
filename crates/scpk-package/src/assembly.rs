@@ -12,8 +12,8 @@ use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
 use super::{
-    AssemblyOptions, Entries, MANIFEST, RuntimeEntry, classes, jar_fingerprint, manifest, valid_main_class,
-    write_archive,
+    AssemblyOptions, Entries, Implementation, MANIFEST, RuntimeEntry, classes, jar_fingerprint, manifest,
+    valid_main_class, write_archive,
 };
 
 #[derive(Clone, Copy)]
@@ -123,7 +123,7 @@ enum Source<'a> {
 /// Fingerprinting uses the supplied dependency hashes. Only writing reads the JARs.
 pub struct Plan<'a> {
     rules: &'a Rules,
-    main: Option<&'a str>,
+    manifest: Vec<u8>,
     sources: Vec<(String, Source<'a>)>,
     fingerprint: String,
 }
@@ -131,7 +131,8 @@ pub struct Plan<'a> {
 impl Rules {
     pub fn plan<'a>(
         &'a self,
-        main: Option<&'a str>,
+        implementation: Implementation<'_>,
+        main: Option<&str>,
         system: &str,
         inputs: Vec<RuntimeEntry<'a>>,
     ) -> io::Result<Plan<'a>> {
@@ -141,11 +142,13 @@ impl Rules {
         let mut hash = Sha256::new();
         hash.update(b"scpk-assembly-v1\0");
         hash.update(&self.fingerprint);
-        hash.update(serde_json::to_vec(&(main, system))?);
+        let manifest = manifest(implementation, main, &[]);
+        hash.update(&manifest);
+        hash.update(serde_json::to_vec(system)?);
         let mut sources = Vec::new();
         for entry in inputs {
             let (origin, source, digest) = match entry {
-                RuntimeEntry::Classes { name, dir } => {
+                RuntimeEntry::Classes { name, dir, .. } => {
                     let entries = classes(&dir)?;
                     let digest = jar_fingerprint(&[], &entries)?;
                     (name, Source::Workspace(entries), digest)
@@ -158,7 +161,7 @@ impl Rules {
             hash.update(serde_json::to_vec(&(&origin, digest))?);
             sources.push((origin, source));
         }
-        Ok(Plan { rules: self, main, sources, fingerprint: fs_util::hex(&hash.finalize()) })
+        Ok(Plan { rules: self, manifest, sources, fingerprint: fs_util::hex(&hash.finalize()) })
     }
 }
 
@@ -177,7 +180,7 @@ impl Plan<'_> {
             })?;
             archive.origins.push(origin);
         }
-        archive.finish(path, self.main)
+        archive.finish(path, self.manifest)
     }
 }
 
@@ -308,7 +311,7 @@ impl Assembly<'_> {
         Ok(())
     }
 
-    fn finish(mut self, path: &Path, main: Option<&str>) -> io::Result<String> {
+    fn finish(mut self, path: &Path, mut mf: Vec<u8>) -> io::Result<String> {
         let mut output = BTreeMap::new();
         let mut identical = BTreeMap::new();
         for (name, (strategy, parts)) in std::mem::take(&mut self.groups) {
@@ -366,7 +369,6 @@ impl Assembly<'_> {
                 )));
             }
         }
-        let mut mf = manifest(main, &[]);
         if output.keys().any(|name| versioned(name).is_some()) {
             mf.truncate(mf.len() - 2);
             mf.extend_from_slice(b"Multi-Release: true\r\n\r\n");
