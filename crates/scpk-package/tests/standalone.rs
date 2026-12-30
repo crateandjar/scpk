@@ -4,7 +4,8 @@ use std::io::{self, Read};
 use std::path::Path;
 
 use scpk_package::{
-    Application, Archive, ArchiveFormat, AssemblyOptions, DigestMismatch, FileRole, Jar, RuntimeEntry, assembly,
+    Application, Archive, ArchiveFormat, AssemblyOptions, DigestMismatch, FileRole, Implementation, Jar, RuntimeEntry,
+    assembly,
 };
 use zip::ZipArchive;
 
@@ -29,30 +30,32 @@ fn package_files_without_a_workspace() -> io::Result<()> {
     fs::write(sibling.join("order.txt"), "sibling")?;
     fs::write(external.join("order.txt"), "external")?;
     let dep = root.join("third party.jar");
-    let digest = Jar::from_classes(&external, None)?.write(&dep)?;
+    let demo = Implementation::new("demo", Some("0.0.1"), Some("dev.scpk"))?;
+    let lib = Implementation::new("local", None, None)?;
+    let digest = Jar::from_classes(&external, None, lib)?.write(&dep)?;
     let runtime = || {
         vec![
-            RuntimeEntry::Classes { name: "local.jar".into(), dir: sibling.clone() },
+            RuntimeEntry::Classes { name: "local.jar".into(), dir: sibling.clone(), implementation: lib },
             RuntimeEntry::Jar { key: "dep", source: dep.clone(), digest: &digest },
         ]
     };
-    let mut sources = Jar::sources();
+    let mut sources = Jar::sources(demo);
     fs::write(root.join("Main.scala"), "object Main")?;
     sources.add_file(root, root.join("Main.scala"))?;
     let src = root.join("sources.jar");
     sources.write(&src)?;
     assert_eq!(read_entry(&src, "Main.scala")?, "object Main");
 
-    let mut inputs = vec![RuntimeEntry::Classes { name: "demo".into(), dir: classes.clone() }];
+    let mut inputs = vec![RuntimeEntry::Classes { name: "demo".into(), dir: classes.clone(), implementation: demo }];
     inputs.extend(runtime());
     let rules =
         assembly::Rules::new(&AssemblyOptions { merge: vec!["order.txt=first".into()], ..Default::default() }).unwrap();
     let assembly = root.join("all.jar");
-    rules.plan(Some("Main"), "linux-x86_64", inputs)?.write(&assembly)?;
+    rules.plan(demo, Some("Main"), "linux-x86_64", inputs)?.write(&assembly)?;
     assert_eq!(read_entry(&assembly, "order.txt")?, "sibling");
     assert_eq!(read_entry(&assembly, "Main.class")?, "bytecode");
 
-    let app = || Application::plan("demo", "Main", &["-Xmx128m".into()], &classes, runtime());
+    let app = || Application::plan("demo", demo, "Main", &["-Xmx128m".into()], &classes, runtime());
     let dest = root.join("dist");
     let publish = || app()?.write_directory(&dest, "demo", "linux-x86_64");
     let result = publish()?;
@@ -115,6 +118,7 @@ fn package_files_without_a_workspace() -> io::Result<()> {
 fn reject_unsafe_metadata_without_cli_validation() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
+    let demo = Implementation::new("demo", None, None)?;
     for name in [
         "../outside",
         "/outside",
@@ -129,15 +133,18 @@ fn reject_unsafe_metadata_without_cli_validation() -> io::Result<()> {
         "com1",
         "server.",
     ] {
-        assert!(Application::plan(name, "Main", &[], dir, vec![]).is_err());
+        assert!(Application::plan(name, demo, "Main", &[], dir, vec![]).is_err());
     }
     for name in ["console", "com10"] {
-        Application::plan(name, "Main", &[], dir, vec![])?;
+        Application::plan(name, demo, "Main", &[], dir, vec![])?;
     }
     let injected = "Main\r\nClass-Path: outside.jar";
-    assert!(Jar::from_classes(dir, Some(injected)).is_err());
+    assert!(Implementation::new(injected, None, None).is_err());
+    assert!(Implementation::new("demo", Some(injected), None).is_err());
+    assert!(Implementation::new("demo", None, Some(injected)).is_err());
+    assert!(Jar::from_classes(dir, Some(injected), demo).is_err());
     let rules = assembly::Rules::new(&AssemblyOptions::default()).unwrap();
-    assert!(rules.plan(Some(injected), "linux-x86_64", vec![]).is_err());
-    assert!(Application::plan("demo", injected, &[], dir, vec![]).is_err());
+    assert!(rules.plan(demo, Some(injected), "linux-x86_64", vec![]).is_err());
+    assert!(Application::plan("demo", demo, injected, &[], dir, vec![]).is_err());
     Ok(())
 }

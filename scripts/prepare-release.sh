@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prepares the release of scpk VERSION (e.g. 0.2.0) in this checkout: sets the version in
-# Cargo.toml and Cargo.lock. It commits nothing and pushes nothing; internal-docs/releasing.md
+# Cargo.toml, Cargo.lock and worker/version.txt. It commits nothing and pushes nothing; internal-docs/releasing.md
 # has the rest.
 set -euo pipefail
 
@@ -25,6 +25,8 @@ mv Cargo.toml.new Cargo.toml
 grep -q "^version = \"$version\"$" Cargo.toml || { echo "error: could not set the version in Cargo.toml" >&2; exit 1; }
 # Updates only the workspace's own entries in Cargo.lock.
 cargo update --workspace --offline --quiet
+
+printf '%s\n' "$version" > worker/version.txt
 
 git --no-pager diff --stat
 cat <<EOF

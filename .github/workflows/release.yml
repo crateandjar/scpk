@@ -56,6 +56,15 @@ jobs:
       - name: Build embeddable helper jars
         working-directory: worker
         run: sbt --server -batch embedHelpers
+      - name: Verify the embedded helper manifests against the CLI version
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          for name in scpk-compile-worker scpk-test-runner; do
+            manifest=$(unzip -p "worker/target/embed-helpers/$name.jar" META-INF/MANIFEST.MF | tr -d '\r')
+            grep -Fx "Implementation-Title: $name" <<< "$manifest"
+            grep -Fx "Implementation-Version: $version" <<< "$manifest"
+            grep -Fx 'Implementation-Vendor: dev.scpk' <<< "$manifest"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: embed-helpers

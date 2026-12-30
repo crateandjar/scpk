@@ -13,6 +13,13 @@ For performance comparisons with sbt and Bleep, follow the [JVM benchmark method
 Each phase must be useful on its own and has an explicit exit criterion. Rough sizes assume
 one to two people.
 
+## Building scpk with scpk
+
+- [ ] [v0.0.1 · Bootstrap release](https://github.com/crateandjar/scpk/issues/380). Build the Scala compile worker and Java test runner with sbt. Embed both in the CLI and verify that `scpk package` can reproduce their implementation metadata. Publish the verified binaries on GitHub.
+- [ ] [v0.0.2 · First self-hosted release](https://github.com/crateandjar/scpk/issues/381). Pin and verify the v0.0.1 binary, use it to build both helpers locally and in CI, then embed them with Cargo. Rebuild the helpers with the resulting CLI and compare their SHA-256 digests before retiring sbt.
+
+See the [release procedure](releasing.md). The [v0.1.0 milestone](https://github.com/crateandjar/scpk/issues/55) follows these bootstrap releases.
+
 ## Phase 0 — Spikes (2–4 weeks)
 
 Kill the riskiest assumptions with throwaway code before committing to the architecture.

@@ -9,21 +9,30 @@ A release is a `v*` tag on main plus a GitHub release with these assets:
 
 Every asset also has a [build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations) tying it to the workflow run and commit that built it.
 
+## Bootstrap releases
+
+Publish the CLI archives on GitHub. Both JVM helpers travel inside each binary. Neither Maven Central nor crates.io requires a publishing account, token or upload for this release process. Maven repositories still supply third-party dependencies.
+
+- [v0.0.1](https://github.com/crateandjar/scpk/issues/380) uses sbt to build both helpers. The release job checks each JAR's implementation title, version and vendor against the helper name, CLI version and `dev.scpk`.
+- [v0.0.2](https://github.com/crateandjar/scpk/issues/381) will use the verified v0.0.1 executable to package the helpers. Record the published archive digests for that build.
+
+Before the first tag, restrict creation, updates and deletion of `v*` tags and enable immutable releases in the repository settings. Check the [dry run](#dry-runs) for the exact release changes.
+
 ## Steps
 
 1. **Prepare.** In a clean checkout of main:
 
    ```bash
-   scripts/prepare-release.sh 0.2.0
+   scripts/prepare-release.sh 0.0.1
    ```
 
-   This sets the version in `Cargo.toml` and `Cargo.lock`. Commit the result on a branch, open a PR, and merge it once CI is green.
+   This sets the version in `Cargo.toml`, `Cargo.lock` and `worker/version.txt`. Commit the result on a branch, open a PR, and merge it once CI is green.
 
 2. **Tag** the merge commit and push the tag:
 
    ```bash
-   git tag -a v0.2.0 -m "scpk v0.2.0" <merge commit>
-   git push origin v0.2.0
+   git tag -a v0.0.1 -m "scpk v0.0.1" <merge commit>
+   git push origin v0.0.1
    ```
 
 3. **The `release` workflow** (`.github/workflows/release.yml`) runs on the tag. It:
@@ -35,9 +44,7 @@ Every asset also has a [build provenance attestation](https://docs.github.com/en
 
    The workflow never publishes. If the draft already exists (a rerun), it replaces that draft's assets. After uploading it checks that the draft holds exactly the assets this run built; don't publish a draft whose run failed or is still going. If the release is already published, the run fails, so release a new version instead.
 
-   Restrict who can push `v*` tags with a tag ruleset. The "on main" check only catches mistakes, since a tag on another commit runs that commit's copy of the workflow.
-
-4. **Publish.** Check the draft on GitHub (assets, notes, whether it's a pre-release), then publish it. Turning on the repository's immutable releases setting keeps a published release's assets from ever changing.
+4. **Publish.** Check the draft on GitHub (assets, notes, whether it's a pre-release), then publish it. Download the published archive and `SHA256SUMS`, [verify the download](#verifying-a-download) and run `scpk init`, `scpk run` and `scpk ci` in a fresh directory with a JDK.
 
 ## Dry runs
 
@@ -55,7 +62,7 @@ Local development builds without `SCPK_EMBED_HELPERS_DIR` find `scpk`'s helper J
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing      # macOS without coreutils: shasum -a 256 -c SHA256SUMS --ignore-missing
-gh attestation verify scpk-v0.2.0-x86_64-unknown-linux-musl.tar.gz --repo crateandjar/scpk
+gh attestation verify scpk-v0.0.1-x86_64-unknown-linux-musl.tar.gz --repo crateandjar/scpk
 ```
 
 The macOS binaries aren't signed or notarized. macOS quarantines a file downloaded through a browser, so remove the quarantine attribute (`xattr -d com.apple.quarantine scpk`) or download with `curl`.

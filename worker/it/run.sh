@@ -46,8 +46,9 @@ if [ -z "${SCPK_IT_SKIP_BUILD:-}" ]; then
   (cd "$WORKER_DIR" && sbt --client package >/dev/null)
 fi
 # jar_of PROJECT -> the packaged jar of an sbt 2 project (target/out/jvm/<scala or u>/<name>/)
-jar_of() { ls "$WORKER_DIR"/target/out/jvm/*/"$1"/"$1"*.jar | grep -v -- '-tests\.jar$'; }
-WORKER_JAR="$(jar_of scpk-compile-worker)"
+VERSION="$(cat "$WORKER_DIR/version.txt")"
+jar_of() { ls "$WORKER_DIR"/target/out/jvm/*/"$1"/"$1${2:-}-$VERSION.jar"; }
+WORKER_JAR="$(jar_of scpk-compile-worker _3)"
 RUNNER_JAR="$(jar_of scpk-test-runner)"
 echo "  $WORKER_JAR"
 echo "  $RUNNER_JAR"
@@ -185,7 +186,7 @@ section "initialize"
 send initialize '{"protocolVersion": 1}'
 R="$(await "$ID")"
 expect "initialize returns versions and pid" "$R" \
-  '.result.protocolVersion == 1 and .result.workerVersion == "0.1.0" and (.result.pid | type) == "number"'
+  ".result.protocolVersion == 1 and .result.workerVersion == \"$VERSION\" and (.result.pid | type) == \"number\""
 send initialize '{"protocolVersion": 99}'
 expect "unsupported protocol version is rejected" "$(await "$ID")" '.error.code == "unsupported_protocol"'
 send frobnicate '{}'

@@ -61,7 +61,7 @@ belong to. Unknown fields must be ignored by both sides (forward compatibility).
 `result`:
 
 ```json
-{"protocolVersion": 1, "workerVersion": "0.1.0", "javaVersion": "25.0.2", "pid": 12345}
+{"protocolVersion": 1, "workerVersion": "0.0.1", "javaVersion": "25.0.2", "pid": 12345}
 ```
 
 ### `compile`

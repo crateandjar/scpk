@@ -12,7 +12,7 @@ def workerDepVersion(name: String): String =
   workerDeps.find(_.name == name).getOrElse(sys.error(s"deps/compile-worker.txt lacks $name")).revision
 
 ThisBuild / organization := "dev.scpk"
-ThisBuild / version := "0.1.0"
+ThisBuild / version := IO.read(file("version.txt")).trim
 ThisBuild / scalaVersion := workerDepVersion("scala3-library_3")
 ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature", "-Wunused:all")
 
