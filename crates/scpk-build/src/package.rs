@@ -241,7 +241,11 @@ impl<'a> Plan<'a> {
 }
 
 // Both runtime package formats use exactly the projected classpath order.
-fn runtime_entries<'a>(tc: &'a Toolchain, id: &str, assembly: bool) -> Result<Vec<RuntimeEntry<'a>>, RunError> {
+fn runtime_entries<'a>(
+    tc: &'a Toolchain,
+    id: &str,
+    assembly: Option<Implementation<'a>>,
+) -> Result<Vec<RuntimeEntry<'a>>, RunError> {
     let locked = tc.lock.variant(id).ok_or_else(|| RunError::new(format!("missing {id} in lockfile")))?;
     ClasspathKind::Runtime
         .entries(locked)
@@ -250,15 +254,20 @@ fn runtime_entries<'a>(tc: &'a Toolchain, id: &str, assembly: bool) -> Result<Ve
             ClasspathEntry::Module { module, test: false } => {
                 let variant = tc.ws.variant(module).ok_or_else(|| RunError::new(format!("unknown module {module}")))?;
                 let classes = VariantOut::new(&tc.ws.root, module).classes();
-                let name = if assembly { variant.id.clone() } else { format!("{}.jar", jar_stem(variant)?) };
-                Ok(RuntimeEntry::Classes { name, dir: classes, implementation: implementation(variant)? })
+                // Assembly inputs share the selected module's manifest. Only a
+                // distribution creates a separate JAR for the dependency.
+                let (name, metadata) = match assembly {
+                    Some(output) => (variant.id.clone(), output),
+                    None => (format!("{}.jar", jar_stem(variant)?), implementation(variant)?),
+                };
+                Ok(RuntimeEntry::Classes { name, dir: classes, implementation: metadata })
             }
             ClasspathEntry::Module { test: true, .. } => {
                 Err(RunError::new("unexpected test classes on runtime classpath"))
             }
             ClasspathEntry::Artifact(key) => {
                 // ZIP-based types such as AAR have different classpath semantics.
-                if assembly && !crate::sources::is_jar(key) {
+                if assembly.is_some() && !crate::sources::is_jar(key) {
                     return Err(RunError::new(format!(
                         "cannot assemble {key}: --assembly requires runtime dependencies in JAR format"
                     )));
@@ -320,7 +329,7 @@ fn package_error(error: io::Error) -> io::Error {
 impl Job<'_> {
     fn run(&self, tc: &Toolchain, assembly: Option<&assembly::Rules>, reporter: &Reporter) -> Result<bool, RunError> {
         let runtime = if self.app || assembly.is_some() {
-            runtime_entries(tc, &self.variant.id, assembly.is_some())?
+            runtime_entries(tc, &self.variant.id, assembly.map(|_| self.implementation))?
         } else {
             Vec::new()
         };

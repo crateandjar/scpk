@@ -225,7 +225,7 @@ fn assembly_tracks_inherited_and_overridden_vendor() {
 }
 
 #[test]
-fn invalid_runtime_module_metadata_reports_the_module_and_config_error() {
+fn only_validate_dependency_metadata_when_writing_a_separate_jar() {
     if !prerequisites() {
         return;
     }
@@ -237,8 +237,14 @@ fn invalid_runtime_module_metadata_reports_the_module_and_config_error() {
     fs::write(root.join("demo/scpk.yaml"), "scala: none\nmainClass: Main\ndependencies:\n  lib: workspace:*\n")
         .unwrap();
     fs::write(root.join("lib/scpk.yaml"), "scala: none\norganization: \"bad\\nInjected: value\"\n").unwrap();
-    for mode in ["--app", "--assembly"] {
-        let doc = package(root, &["demo", mode], 2);
+    package(root, &["demo", "--assembly"], 0);
+    let jar = entries(&root.join(".scpk/out/demo@jvm/package/assembly/demo-assembly.jar"));
+    assert_eq!(
+        jar["META-INF/MANIFEST.MF"],
+        b"Manifest-Version: 1.0\r\nImplementation-Title: demo\r\nMain-Class: Main\r\n\r\n"
+    );
+    for args in [&["demo", "--app"][..], &["demo", "--app", "--archive", "zip"]] {
+        let doc = package(root, args, 2);
         assert_eq!(doc["error"]["kind"], "config");
         let message = doc["error"]["message"].as_str().unwrap();
         assert!(message.contains("lib@jvm") && message.contains("Implementation-Vendor"), "{doc}");
