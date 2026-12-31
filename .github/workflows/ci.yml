@@ -103,6 +103,8 @@ jobs:
           cache-generation: scpk-lint-v2
           incremental: false
       - run: cargo fmt --check
+      # Check the CLI without the extra dependency features enabled by tests.
+      - run: cargo check --locked -p scpk
       - run: cargo clippy --all-targets -- -D warnings
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
@@ -194,7 +196,7 @@ jobs:
       - name: Test the Scala and Java helpers
         if: matrix.shard == 3
         run: SCPK_CACHE_DIR="$HOME/.cache/scpk/worker" COURSIER_CACHE="$HOME/.cache/scpk/worker/coursier" worker/bootstrap/scpk test --frozen
-      - run: SCPK_AOT_DIR="$HOME/.cache/scpk/aot" cargo nextest run -P ci --no-fail-fast --partition hash:${{ matrix.shard }}/${{ strategy.job-total }}
+      - run: SCPK_AOT_DIR="$HOME/.cache/scpk/aot" cargo nextest run --locked -P ci --no-fail-fast --partition hash:${{ matrix.shard }}/${{ strategy.job-total }}
       # Exercise real delivery tools once, reusing the compiled CLI and helpers.
       - name: Provision Jib CLI and nFPM
         if: matrix.shard == 1
@@ -212,7 +214,6 @@ jobs:
       - name: Verify app image, OCI layout and Debian package
         if: matrix.shard == 1
         run: |
-          cargo build --locked -p scpk
-          # The build target may resolve outside the checkout.
+          # Nextest builds the CLI for integration tests, even when partitioned.
           export SCPK_WORKER_JAR="$PWD/worker/target/embed-helpers/scpk-compile-worker.jar"
           SCPK="$(realpath "${CARGO_TARGET_DIR:-target}/debug/scpk")" python3 -B examples/packaging/smoke.py
