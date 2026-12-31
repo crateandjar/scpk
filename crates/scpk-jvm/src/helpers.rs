@@ -129,12 +129,8 @@ pub fn jars(helper: Helper) -> Result<Jars, HelperError> {
         ))
     })?;
     let dir = cache_dir()?;
-    let (path, _) = materialize_embedded(&dir, emb, false)?;
-    if pin(helper, &path).is_err() {
-        // A concurrent clean may have won the race between verification and pinning.
-        materialize_embedded(&dir, emb, false)?;
-        pin(helper, &path).map_err(|e| HelperError::Setup(format!("cannot pin {}: {e}", path.display())))?;
-    }
+    let (path, _) = materialize_embedded(&dir, emb, false, |path| pin(helper, path))?;
+    touch_verdict(&path);
     Ok(Jars { paths: vec![path], notice: None, pinned: Some(vec![emb.sha256.to_string()]) })
 }
 
@@ -208,8 +204,9 @@ pub(crate) fn materialize_embedded(
     dir: &Path,
     emb: &EmbeddedHelper,
     verify: bool,
+    pin: impl FnMut(&Path) -> std::io::Result<()>,
 ) -> Result<(PathBuf, bool), HelperError> {
-    materialize_embedded_parts(dir, emb.sha256, emb.size, emb.name, emb.bytes, verify)
+    materialize_embedded_parts(dir, emb.sha256, emb.size, emb.name, emb.bytes, verify, pin)
 }
 
 fn embedded_dest_lock(dest: &Path) -> Arc<Mutex<()>> {
@@ -227,11 +224,13 @@ fn materialize_embedded_parts(
     name: &str,
     bytes: &[u8],
     verify: bool,
+    mut pin: impl FnMut(&Path) -> std::io::Result<()>,
 ) -> Result<(PathBuf, bool), HelperError> {
     let dest = dir.join(format!("{sha256}.jar"));
     if let Ok(meta) = fs::metadata(&dest)
         && meta.len() == size
         && fs_util::verify_cached_sha256_with(&dest, &meta, sha256, verify, fs_util::sha256_file)
+        && pin(&dest).is_ok()
     {
         return Ok((dest, false));
     }
@@ -244,6 +243,14 @@ fn materialize_embedded_parts(
     let lock = fs_util::acquire(&lock_path)
         .map_err(|e| HelperError::Setup(format!("cannot lock {name} ({}): {e}", dest.display())))?;
 
+    // A cleaner may have raced the fast path. Keep the publication lock until
+    // the reader holds its shared handle to the rechecked or repaired JAR.
+    let mut finish = |lock, repaired| {
+        let result = pin(&dest);
+        fs_util::release(lock, &lock_path);
+        result.map_err(|e| HelperError::Setup(format!("cannot pin {}: {e}", dest.display())))?;
+        Ok((dest.clone(), repaired))
+    };
     if let Ok(meta) = fs::metadata(&dest)
         && meta.len() == size
     {
@@ -252,8 +259,7 @@ fn materialize_embedded_parts(
             if let Some(stamp) = before {
                 fs_util::write_verdict(&dest, &stamp, sha256);
             }
-            fs_util::release(lock, &lock_path);
-            return Ok((dest, false));
+            return finish(lock, false);
         }
     }
 
@@ -279,8 +285,7 @@ fn materialize_embedded_parts(
     if let Some(stamp) = fs_util::file_stamp(&dest) {
         fs_util::write_verdict(&dest, &stamp, sha256);
     }
-    fs_util::release(lock, &lock_path);
-    Ok((dest, was_present))
+    finish(lock, was_present)
 }
 
 /// Re-hashes materialized embedded helper JARs in `<cache>/scpk/helpers`, bypassing `.scpk-sha256`
@@ -304,7 +309,7 @@ fn verify_cached_in(helpers_dir: Option<&Path>) -> Result<VerifyReport, HelperEr
                 continue;
             }
             report.verified += 1;
-            let (_, repaired) = materialize_embedded(dir, emb, true)?;
+            let (_, repaired) = materialize_embedded(dir, emb, true, |_| Ok(()))?;
             report.present += 1;
             if repaired {
                 report.repaired += 1;
@@ -325,19 +330,26 @@ fn pin(helper: Helper, path: &Path) -> std::io::Result<()> {
         Helper::TestRunner => &RUNNER,
     });
     if slot.as_ref().is_none_or(|f| !fs_util::is_current(f, path)) {
-        *slot = helper_reader(path, crate::cache::reader(path))?;
+        *slot = Some(crate::cache::reader(path)?);
     }
     Ok(())
 }
 
-/// A missing generation or a busy cleaner must trigger the materialization retry.
-/// On filesystems without advisory locks, keep using the verified JAR if readable.
-fn helper_reader(path: &Path, reader: std::io::Result<fs::File>) -> std::io::Result<Option<fs::File>> {
-    use std::io::ErrorKind;
-    match reader {
-        Ok(file) => Ok(Some(file)),
-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::WouldBlock) => Err(e),
-        Err(_) => fs::File::open(path).map(|_| None),
+/// Refresh last use without changing the JAR mtime that keys Leyden archives.
+fn touch_verdict(path: &Path) {
+    let verdict = fs_util::verdict_path(path);
+    if !verdict.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return;
+    }
+    let mut opts = OpenOptions::new();
+    opts.write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    if let Ok(file) = opts.open(verdict) {
+        let _ = file.set_modified(std::time::SystemTime::now());
     }
 }
 
@@ -381,6 +393,12 @@ pub fn prune(dir: &Path, age: Option<std::time::Duration>, dry_run: bool) -> std
         } else {
             None
         };
+        // A reader may have refreshed (or created) the verdict since the scan.
+        if let Some(age) = age
+            && Entry::read(fs_util::verdict_path(&jar))?.is_some_and(|verdict| !verdict.old(age))
+        {
+            continue;
+        }
         for file in files {
             report.remove(&file, dry_run)?;
         }
@@ -394,20 +412,45 @@ mod tests {
     use sha2::Digest as _;
 
     #[test]
-    fn pinning_tolerates_unsupported_locks_but_retries_cleanup_races() {
-        use std::io::ErrorKind;
+    fn pin_contention_retries_under_publication_lock() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("helper.jar");
-        fs::write(&path, b"jar").unwrap();
-        assert!(helper_reader(&path, Err(ErrorKind::Unsupported.into())).unwrap().is_none());
-        for kind in [ErrorKind::WouldBlock, ErrorKind::NotFound] {
-            assert_eq!(helper_reader(&path, Err(kind.into())).unwrap_err().kind(), kind);
+        let bytes = b"embedded";
+        let sha = fs_util::hex(&sha2::Sha256::digest(bytes));
+        let path = dir.path().join(format!("{sha}.jar"));
+        fs::write(&path, bytes).unwrap();
+        let lock = fs_util::lock_path(&path);
+        let mut attempts = 0;
+        materialize_embedded_parts(dir.path(), &sha, bytes.len() as u64, "test", bytes, false, |jar| {
+            attempts += 1;
+            if attempts == 1 {
+                assert!(!lock.exists());
+                return Err(std::io::ErrorKind::WouldBlock.into());
+            }
+            assert!(lock.exists());
+            assert_eq!(fs::read(jar).unwrap(), bytes);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(attempts, 2);
+        assert!(!lock.exists());
+    }
+
+    #[test]
+    fn recent_use_protects_an_old_helper_without_changing_the_jar() {
+        use std::time::{Duration, SystemTime};
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join(format!("{}.jar", "b".repeat(64)));
+        let verdict = fs_util::verdict_path(&jar);
+        let stale = SystemTime::now() - Duration::from_hours(48);
+        for file in [&jar, &verdict] {
+            fs::File::create(file).unwrap().set_modified(stale).unwrap();
         }
-        let reader = helper_reader(&path, crate::cache::reader(&path)).unwrap().unwrap();
-        assert!(crate::cache::exclusive(&path).unwrap().is_none());
-        drop(reader);
-        fs::remove_file(&path).unwrap();
-        assert_eq!(helper_reader(&path, Err(ErrorKind::Unsupported.into())).unwrap_err().kind(), ErrorKind::NotFound);
+        let modified = jar.metadata().unwrap().modified().unwrap();
+        let age = Some(Duration::from_hours(24));
+        assert_eq!(prune(dir.path(), age, true).unwrap().files, 2);
+        touch_verdict(&jar);
+        assert_eq!(prune(dir.path(), age, false).unwrap().files, 0);
+        assert_eq!(jar.metadata().unwrap().modified().unwrap(), modified);
     }
 
     #[test]
@@ -419,7 +462,7 @@ mod tests {
 
         // First materialization writes the jar and persists its .scpk-sha256 verdict.
         let (path, repaired) =
-            materialize_embedded_parts(dir.path(), &sha, size, "scpk-test.jar", bytes, false).unwrap();
+            materialize_embedded_parts(dir.path(), &sha, size, "scpk-test.jar", bytes, false, |_| Ok(())).unwrap();
         assert!(!repaired);
         assert_eq!(path, dir.path().join(format!("{sha}.jar")));
         assert_eq!(fs::read(&path).unwrap(), bytes);
@@ -427,7 +470,7 @@ mod tests {
 
         // Second call hits the verdict without error.
         let (path2, repaired2) =
-            materialize_embedded_parts(dir.path(), &sha, size, "scpk-test.jar", bytes, false).unwrap();
+            materialize_embedded_parts(dir.path(), &sha, size, "scpk-test.jar", bytes, false, |_| Ok(())).unwrap();
         assert_eq!(path2, path);
         assert!(!repaired2);
 
@@ -437,7 +480,8 @@ mod tests {
         corrupt.reverse();
         fs::write(&path, &corrupt).unwrap();
         OpenOptions::new().write(true).open(&path).unwrap().set_modified(mtime).unwrap();
-        let (_, repaired3) = materialize_embedded_parts(dir.path(), &sha, size, "scpk-test.jar", bytes, true).unwrap();
+        let (_, repaired3) =
+            materialize_embedded_parts(dir.path(), &sha, size, "scpk-test.jar", bytes, true, |_| Ok(())).unwrap();
         assert!(repaired3);
         assert_eq!(fs::read(&path).unwrap(), bytes);
 
@@ -464,7 +508,7 @@ mod tests {
                     let barrier = Arc::clone(&barrier);
                     s.spawn(move || {
                         barrier.wait();
-                        materialize_embedded_parts(dir, sha, size, "scpk-concurrent.jar", bytes, false)
+                        materialize_embedded_parts(dir, sha, size, "scpk-concurrent.jar", bytes, false, |_| Ok(()))
                     })
                 })
                 .collect::<Vec<_>>()
