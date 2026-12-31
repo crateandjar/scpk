@@ -151,6 +151,13 @@ jobs:
         with:
           path: worker/target/embed-helpers
           key: worker-jars-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/**', '!worker/**/target/**', '!worker/.bsp/**', '!worker/.scpk/**') }}
+      # The bootstrap script checks the archive against its pin on every use.
+      - name: Cache the scpk bootstrap archive
+        if: matrix.shard == 1 || steps.worker-jars.outputs.cache-hit != 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/scpk/bootstrap/*.tar.gz
+          key: scpk-bootstrap-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/bootstrap/SHA256SUMS') }}
       - name: Build the JVM helpers
         if: matrix.shard == 1 || steps.worker-jars.outputs.cache-hit != 'true'
         run: worker/build.sh
