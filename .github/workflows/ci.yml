@@ -100,7 +100,7 @@ jobs:
       # Generations isolate fallback restores too. Keep the action's dependency-based keys.
       - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
-          cache-generation: scpk-lint-v2
+          cache-generation: scpk-lint-cold-3dae13a
           incremental: false
       - run: cargo fmt --check
       # Check the CLI without the extra dependency features enabled by tests.
@@ -137,7 +137,7 @@ jobs:
       # All shards build the same test binaries. Only test execution is partitioned.
       - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
-          cache-generation: scpk-test-v2
+          cache-generation: scpk-test-cold-3dae13a
           incremental: false
       # Persist HTTPS dependencies and fixture locks only. Local HTTP fixture servers
       # reuse ephemeral ports and may serve different bytes at the same Maven URL.
