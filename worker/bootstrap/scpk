@@ -11,7 +11,7 @@ case "$(uname -s)-$(uname -m)" in
 esac
 
 # Pin both the release and the archive bytes in the worker tree.
-tag=v0.0.1
+tag=v0.0.2
 asset=scpk-$tag-$target.tar.gz
 digest=$(awk -v file="$asset" '$2 == file {print $1}' "$here/SHA256SUMS")
 [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "Missing or invalid pin for $asset" >&2; exit 1; }

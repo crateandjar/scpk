@@ -15,10 +15,10 @@ one to two people.
 
 ## Building scpk with scpk
 
-- [x] [v0.0.1 · Bootstrap release](https://github.com/crateandjar/scpk/issues/380). Build the Scala compile worker and Java test runner with sbt. Embed both in the CLI and verify that `scpk package` can reproduce their implementation metadata. [Published on GitHub](https://github.com/crateandjar/scpk/releases/tag/v0.0.1).
-- [ ] [v0.0.2 · First self-hosted release](https://github.com/crateandjar/scpk/issues/381). Local builds and CI use the checksum-pinned v0.0.1 binary to package the helpers. Cargo embeds both JARs and the release workflow compares a clean rebuild byte-for-byte. Tagging and publication remain separate steps.
+- [x] [v0.0.1 · Bootstrap release](https://github.com/crateandjar/scpk/issues/380). We built the Scala compile worker and Java test runner with sbt and embedded both in the CLI. [Published on GitHub](https://github.com/crateandjar/scpk/releases/tag/v0.0.1).
+- [x] [v0.0.2 · First self-hosted release](https://github.com/crateandjar/scpk/issues/381). The pinned v0.0.1 binary built both helpers. The resulting CLI reproduced both JARs byte-for-byte from clean sources. [Published on GitHub](https://github.com/crateandjar/scpk/releases/tag/v0.0.2).
 
-See the [release procedure](releasing.md). The [v0.1.0 milestone](https://github.com/crateandjar/scpk/issues/55) follows these bootstrap releases.
+Local builds and CI now use the [checksum-pinned v0.0.2 binary](../worker/README.md#build) to build the helpers. See the [release procedure](releasing.md). The [v0.1.0 milestone](https://github.com/crateandjar/scpk/issues/55) follows these bootstrap releases.
 
 ## Phase 0 — Spikes (2–4 weeks)
 

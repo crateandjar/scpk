@@ -40,7 +40,7 @@ mise run worker-test
 SCPK_IT_SKIP_BUILD=1 mise exec -- worker/it/run.sh  # also needs jq
 ```
 
-[bootstrap/scpk](bootstrap/scpk) runs the published v0.0.1 binary in this workspace
+[bootstrap/scpk](bootstrap/scpk) runs the published [v0.0.2 binary](https://github.com/crateandjar/scpk/releases/tag/v0.0.2) in this workspace
 with its embedded helpers and the daemon disabled. The first invocation downloads
 the host archive with curl. Every invocation checks the archive in
 `$XDG_CACHE_HOME/scpk/bootstrap` (default `~/.cache/scpk/bootstrap`) against the

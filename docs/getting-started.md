@@ -1,7 +1,7 @@
 # Getting Started
 
 ::: warning Experimental release
-For Linux or macOS, [install the v0.0.1 bootstrap binary](https://github.com/crateandjar/scpk#install-a-release) and skip to step 2. To try the latest changes, build from source below.
+For Linux or macOS, [install scpk v0.0.2](https://github.com/crateandjar/scpk#install-a-release) and skip to step 2. To try the latest changes, build from source below.
 :::
 
 ## Prerequisites

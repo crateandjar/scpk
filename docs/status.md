@@ -4,6 +4,8 @@
 
 Instead of silently ignoring unimplemented config keys, `scpk` validates them against the schema and fails fast with a clear message telling you why they are gated.
 
+[v0.0.2](https://github.com/crateandjar/scpk/releases/tag/v0.0.2) is the first release to use scpk to build its own Scala compile worker and Java test runner. Both JARs are embedded in the [Linux and macOS binaries](/getting-started).
+
 ## What works today
 
 ### Workspaces & Configuration
@@ -55,7 +57,7 @@ Instead of silently ignoring unimplemented config keys, `scpk` validates them ag
 ## Roadmap & open gaps
 
 ### Distribution (`v0.1.0`)
-- Following the [v0.0.1 bootstrap release](https://github.com/crateandjar/scpk/releases/tag/v0.0.1), ship `v0.1.0` binaries (`#55`), sign/notarize macOS binaries (`#59`), and validate `scpk ci` on a real 10–30 module OSS project (`#56`).
+- Ship `v0.1.0` binaries (`#55`), sign/notarize macOS binaries (`#59`), and validate `scpk ci` on a real 10–30 module OSS project (`#56`).
 
 ### Toolchain & Platform Parity
 - **`mise` / Aqua registry packaging**: Publish `scpk` in the `mise` / Aqua registry once `v0.1.0` is released (`#42`, `#55`).
