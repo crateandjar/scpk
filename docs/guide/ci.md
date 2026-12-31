@@ -86,10 +86,14 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           install_args: java github:crateandjar/scpk
+      - id: scpk
+        run: |
+          version=$(scpk --version)
+          echo "version=${version#scpk }" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/coursier-app
-          key: scpk-app-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scpk-lock.yaml', 'mise.lock') }}
+          key: scpk-app-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.scpk.outputs.version }}-${{ hashFiles('scpk-lock.yaml') }}
           restore-keys: |
             scpk-app-v1-${{ runner.os }}-${{ runner.arch }}-
       - run: scpk ci
@@ -103,6 +107,6 @@ Each job lists only its own tools in `install_args` and invokes them directly. B
 
 **Formatting.** [`coursier/cache-action`](https://github.com/coursier/cache-action#how-cache-keys-work) sets `COURSIER_CACHE` from `path` for subsequent steps. Running it before mise also covers tools that fetch JARs during installation. The key includes the job ID, formatter version and configuration. With fallback disabled, a version change starts with an empty directory on a fresh runner. `extraFiles` hashes file contents for the key. It doesn't select which JARs to save.
 
-**Application.** The `scpk-app-v1-` prefix limits fallback to earlier application caches for the same OS and architecture. After a lockfile change, `scpk ci` can reuse unchanged JARs and fetch missing ones. The next archive may still contain old versions. If restore time grows, bump the prefix in both `key` and `restore-keys` to start fresh, or remove `restore-keys` for exact matches only.
+**Application.** The key includes the application lockfile and the scpk version, which pins [helper dependencies](/guide/lockfile#what-belongs-in-the-lockfile). Changing a formatter pin alone leaves this key intact. The `scpk-app-v1-` prefix limits fallback to earlier application caches for the same OS and architecture. After a lockfile change, `scpk ci` can reuse unchanged JARs and fetch missing ones. The next archive may still contain old versions. If restore time grows, bump the prefix in both `key` and `restore-keys` to start fresh, or remove `restore-keys` for exact matches only.
 
 Measure restore and save time against a cold build. If you also cache `~/.cache/scpk/aot` and `~/.cache/scpk/helpers`, keep them in the build job and key them by OS, architecture, JDK build and scpk version.
