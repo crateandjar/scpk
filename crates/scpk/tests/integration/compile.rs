@@ -1586,12 +1586,8 @@ const CANCEL_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// Sources that keep util@jvm-3 compiling for a while (many units, so a cancel takes effect
 /// between them).
 fn add_slow_sources(ws: &Path) {
-    add_slow_sources_n(ws, SLOW_FILES);
-}
-
-fn add_slow_sources_n(ws: &Path, files: usize) {
     let dir = ws.join("modules/util/src/main/scala-3/util");
-    for o in 0..files {
+    for o in 0..SLOW_FILES {
         let mut src = format!("package util\n\nobject Slow{o}:\n");
         for i in 0..250 {
             src.push_str(&format!(
@@ -1603,11 +1599,7 @@ fn add_slow_sources_n(ws: &Path, files: usize) {
 }
 
 fn remove_slow_sources(ws: &Path) {
-    remove_slow_sources_n(ws, SLOW_FILES);
-}
-
-fn remove_slow_sources_n(ws: &Path, files: usize) {
-    for o in 0..files {
+    for o in 0..SLOW_FILES {
         let _ = fs::remove_file(ws.join(format!("modules/util/src/main/scala-3/util/Slow{o}.scala")));
     }
 }
@@ -1782,30 +1774,43 @@ fn a_too_long_daemon_dir_falls_back_to_a_short_one() {
 
 #[test]
 fn a_slow_terminal_does_not_get_a_client_disconnected() {
+    use std::io::{BufRead, BufReader, Read};
+
     if !daemon_prerequisites() {
         return;
     }
     let daemons = Daemons::new();
     let ws = locked_workspace();
-    assert!(daemons.scpk(ws.path()).args(["compile", "javalib"]).output().unwrap().status.success());
-    let mut src = String::from("package util\n\nobject Noisy:\n");
-    for i in 0..3000 {
-        src.push_str(&format!("  def f{i}: Int = {{ {i}; {i} + 1 }}\n"));
-    }
-    fs::write(ws.path().join("modules/util/src/main/scala-3/util/Noisy.scala"), src).unwrap();
-    // Nobody reads the output for longer than the daemon's write timeout (`| less`).
-    let child = daemons
+    // One Java method generates enough diagnostics to fill both the terminal pipe and
+    // the daemon socket. Raise javac's default warning cap so every call is reported.
+    const WARNINGS: usize = 3000;
+    let module = ws.path().join("modules/javalib");
+    fs::write(module.join("scpk.yaml"), format!("scala: none\njavacOptions: [-Xmaxwarns, '{WARNINGS}']\n")).unwrap();
+    let calls = "  Legacy.noisy();\n".repeat(WARNINGS);
+    let src = format!(
+        "package javalib;\nclass Legacy {{ @Deprecated(forRemoval = true) static void noisy() {{}} }}\n\
+         class Noisy {{ void f() {{\n{calls}}} }}\n"
+    );
+    fs::write(module.join("src/main/java/javalib/Noisy.java"), src).unwrap();
+    let mut child = daemons
         .std_scpk(ws.path())
-        .args(["compile", "util@jvm-3"])
-        .stdout(std::process::Stdio::piped())
+        .args(["compile", "javalib"])
+        .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    std::thread::sleep(std::time::Duration::from_secs(15));
-    let out = child.wait_with_output().unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{}", &stderr[stderr.len().saturating_sub(2000)..]);
-    assert!(stderr.matches("A pure expression does nothing").count() >= 3000, "warnings were lost");
+    // Pause only once diagnostics start, so JVM startup can't consume the 10s write timeout.
+    let mut pipe = BufReader::new(child.stderr.take().unwrap());
+    let mut stderr = String::new();
+    while !stderr.contains("Noisy.java:") {
+        assert_ne!(pipe.read_line(&mut stderr).unwrap(), 0, "no javac warnings: {stderr}");
+    }
+    std::thread::sleep(std::time::Duration::from_secs(11));
+    assert!(child.try_wait().unwrap().is_none(), "terminal pipe never filled");
+    pipe.read_to_string(&mut stderr).unwrap();
+    assert!(child.wait().unwrap().success(), "{stderr}");
+    assert!(!stderr.contains("without the shared daemon"), "{stderr}");
+    assert_eq!(stderr.matches("Noisy.java:").count(), WARNINGS, "warnings were lost");
 }
 
 #[test]
@@ -1816,10 +1821,31 @@ fn a_compile_during_a_graceful_stop_does_not_disable_the_daemon() {
     let daemons = Daemons::new();
     let (busy, other) = (locked_workspace(), locked_workspace());
     assert!(daemons.scpk(busy.path()).args(["compile", "javalib"]).output().unwrap().status.success());
-    add_slow_sources_n(busy.path(), 6);
+
+    // Hold a real compile in flight by pausing just this daemon's JVM. The daemon
+    // can still handle status and stop. Resume the JVM even on an assertion failure.
+    struct ResumeWorker(String);
+    impl Drop for ResumeWorker {
+        fn drop(&mut self) {
+            let _ = StdCommand::new("kill").args(["-CONT", &self.0]).status();
+        }
+    }
+    let ls = daemons.ls();
+    let worker = ls[0]["workerPid"].as_u64().filter(|&pid| pid > 1).unwrap().to_string();
+    let log = Path::new(ls[0]["log"].as_str().unwrap());
+    let change = |ws: &Path| {
+        fs::write(
+            ws.join("modules/javalib/src/main/java/javalib/Extra.java"),
+            "package javalib;\npublic class Extra {}\n",
+        )
+        .unwrap();
+    };
+    change(busy.path());
+    assert!(StdCommand::new("kill").args(["-STOP", &worker]).status().unwrap().success());
+    let resume = ResumeWorker(worker);
     let mut compile = daemons
         .std_scpk(busy.path())
-        .args(["compile", "util@jvm-3"])
+        .args(["compile", "javalib"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -1835,29 +1861,34 @@ fn a_compile_during_a_graceful_stop_does_not_disable_the_daemon() {
         .spawn()
         .unwrap();
     assert!(
-        wait_for(std::time::Duration::from_secs(10), || daemons
-            .ls()
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|d| d["state"] != "running")),
+        wait_for(std::time::Duration::from_secs(10), || daemons.ls()[0]["state"] == "stopping"),
         "{:#}",
         daemons.ls()
     );
-    let out = daemons.scpk(other.path()).args(["compile", "javalib"]).output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    // The second client opens the daemon log before spawning a replacement,
+    // which needs the draining daemon's lock. Wait for that attempt before releasing it.
+    fs::rename(log, log.with_extension("draining")).unwrap();
+    let second = daemons
+        .std_scpk(other.path())
+        .args(["compile", "javalib"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    assert!(wait_for(std::time::Duration::from_secs(10), || log.exists()), "no replacement attempted");
+    drop(resume);
+    let out = second.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stderr.contains("without the shared daemon"), "{stderr}");
     let failed =
         |d: &Path| fs::read_dir(d).unwrap().flatten().any(|e| e.path().extension().is_some_and(|x| x == "failed"));
     assert!(!failed(daemons.path()), "a stopping daemon is not a failed start");
-    stop.wait().unwrap();
-    compile.wait().unwrap();
+    assert!(stop.wait().unwrap().success());
+    assert!(compile.wait().unwrap().success());
 
     // The daemon is used again right away.
-    fs::write(
-        other.path().join("modules/javalib/src/main/java/javalib/Extra.java"),
-        "package javalib;\npublic class Extra {}\n",
-    )
-    .unwrap();
+    change(other.path());
     let out = daemons.scpk(other.path()).args(["compile", "javalib"]).output().unwrap();
     assert!(out.status.success());
     assert_eq!(daemons.ls()[0]["state"], "running");

@@ -6,7 +6,7 @@
 [test-groups]
 jvm = { max-threads = 6 }
 
-# CI runs `[profile.default]`, which executes the full test suite.
+# The default and CI profiles both execute the full test suite.
 # Explicitly set `status-level = "pass"` so PASS lines and the final summary
 # remain visible even in non-TTY / piped logs, while `final-status-level = "flaky"`
 # avoids repeating every passing test after the summary.
@@ -17,6 +17,17 @@ final-status-level = "flaky"
 [[profile.default.overrides]]
 filter = 'binary(integration) & (test(/^(bsp|compile|deps|generators|ide|install|resolver|worktree)::/) | test(=import::live_sbt_e2e_import))'
 test-group = 'jvm'
+
+# Start long tests that otherwise run late in their CI shards while other
+# work can still run alongside them. Inherit the default JVM concurrency cap.
+[[profile.ci.overrides]]
+filter = '''
+binary(integration) & (
+  test(=import::live_sbt_e2e_import)
+  | test(=ide::test_launch::preview_matches_test_jvm_and_first_request)
+)
+'''
+priority = 100
 
 # Quick local iteration profile (`cargo nextest run -P fast`) that inherits the
 # `default` profile settings (including `jvm` throttling and pass output)
