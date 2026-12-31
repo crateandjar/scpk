@@ -16,8 +16,8 @@ see the comparison of graph sharing across variants, classpaths and systems.
 Start in a clean checkout with the repository's mise tools installed, Git,
 Python 3.11+ (standard library only), and the native Bleep 1.0.0-M15 launcher
 on PATH. Use Temurin 25.0.5.1+2 for JAVA_HOME. The runner checks this exact build,
-so check the version selected by mise if its Java 25 alias has moved. The mise
-sbt launcher is 2.0.11. Each generated sbt build pins **sbt 1.13.0**.
+so check the version selected by mise if its Java 25 alias has moved. Install the sbt launcher separately for the comparison
+with `mise exec sbt@2.0.11 -- <command>`. Each generated sbt build pins **sbt 1.13.0**.
 Leave loopback port 18479 free. Allow several GB of free space and use a new
 output directory. Avoid other builds, indexing and power-state changes.
 

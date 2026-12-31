@@ -1,0 +1,12 @@
+name: scpk-compile-worker
+extends: [helper]
+mainClass: scpk.worker.Main
+scalacOptions: [-deprecation, -feature, '-Wunused:all']
+dependencies:
+  org.scala-sbt:zinc_3: 2.1.0
+  com.github.plokhotnyuk.jsoniter-scala:jsoniter-scala-core_3: 2.43.0
+providedDependencies:
+  ch.epfl.scala:scala-debug-adapter_3: 4.2.13
+  com.github.plokhotnyuk.jsoniter-scala:jsoniter-scala-macros_3: 2.43.0
+testDependencies:
+  org.scalameta:munit_3: 1.3.6

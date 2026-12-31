@@ -88,8 +88,8 @@ def release():
         return Path(os.environ["SCPK_BIN"]).resolve(strict=True)
     root = HERE.parent
     subprocess.run(
-        ["mise", "exec", "--", "sbt", "--server", "-batch", "embedHelpers"],
-        cwd=root / "worker",
+        ["mise", "run", "worker"],
+        cwd=root,
         check=True,
     )
     subprocess.run(

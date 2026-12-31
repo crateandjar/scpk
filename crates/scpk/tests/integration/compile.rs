@@ -1,5 +1,5 @@
 //! `scpk compile` end to end: needs `cs`, a JDK, network access, and the worker jar built by
-//! `sbt package` in worker/ (or SCPK_WORKER_JAR). Skipped with a message otherwise.
+//! `mise run worker` (or SCPK_WORKER_JAR). Skipped with a message otherwise.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,7 +24,7 @@ fn prerequisites() -> bool {
     let has_worker = scpk_jvm::worker::helper_jar(Helper::CompileWorker).is_ok();
     let has_java = scpk_jvm::worker::java().is_ok();
     if !(has_worker && has_java) {
-        support::skip("needs a JDK and the worker jar (run `sbt package` in worker/)");
+        support::skip("needs a JDK and the worker jar (run `mise run worker`)");
         return false;
     }
     true
@@ -2197,7 +2197,7 @@ fn a_single_module_project_runs_tests_and_converts_with_its_lock() {
 }
 
 /// Without `SCPK_WORKER_JAR` and `SCPK_TEST_RUNNER_JAR`, a development build uses the checkout's
-/// own helper jars (`worker/target/out/jvm`), and `scpk install --verify` works cleanly.
+/// own helper jars (`worker/target/embed-helpers`), and `scpk install --verify` works cleanly.
 #[test]
 fn dev_build_discovers_local_worker_and_test_runner_jars() {
     if !prerequisites() {
@@ -2206,7 +2206,7 @@ fn dev_build_discovers_local_worker_and_test_runner_jars() {
     if scpk_jvm::helpers::checkout_build(scpk_jvm::helpers::Helper::CompileWorker).is_none()
         || scpk_jvm::helpers::checkout_build(scpk_jvm::helpers::Helper::TestRunner).is_none()
     {
-        support::skip("needs both compile-worker and test-runner jars built in worker/ (run `sbt package` in worker/)");
+        support::skip("needs both compile-worker and test-runner jars built in worker/ (run `mise run worker`)");
         return;
     }
     let ws = locked_workspace();

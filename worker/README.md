@@ -8,17 +8,19 @@ The JVM processes the Rust CLI drives over the [worker protocol](../internal-doc
 | test runner | `scpk.testrunner.Main` | Java 17 | [`deps/test-runner.txt`](deps/test-runner.txt): `org.scala-sbt:test-interface:1.0` |
 
 Each ships as a plain jar. Release binaries embed the two helpers' own jars
-(`scpk-compile-worker.jar` and `scpk-test-runner.jar`, staged by `sbt embedHelpers` into
+(`scpk-compile-worker.jar` and `scpk-test-runner.jar`, staged by [build.sh](build.sh) into
 `target/embed-helpers/` and passed via `SCPK_EMBED_HELPERS_DIR`) and materialize them into
 `<cache>/scpk/helpers/<sha256>.jar` with zero network. See
 [internal-docs/releasing.md](../internal-docs/releasing.md). The `deps/*.txt` files list each
 helper's third-party dependencies as `org:name:version`, one per line, with full artifact names
-(`zinc_3`, not `zinc` with `::`), and `build.sbt` reads the same files so the sbt build and the
-CLI share the same roots.
+such as `zinc_3`. A Rust integration test checks the build lock against the CLI's embedded
+runtime classpaths in order, including artifact hashes and sizes on each system.
 
 ## Updating the helper runtime
 
-After editing either root list, run `mise exec -- cargo run -p scpk --example lock_helpers` from
+Keep the helper manifests and `deps/*.txt` in sync. After editing a runtime dependency,
+update the matching root list and run `mise exec -- worker/bootstrap/scpk install`
+to regenerate [scpk-lock.yaml](scpk-lock.yaml). Then run `mise exec -- cargo run -p scpk --example lock_helpers` from
 the repository root. Review and commit [deps/helpers.lock.json](deps/helpers.lock.json) alongside
 the roots. The generator uses the standard resolver in a temporary workspace and rejects
 system-specific classpaths. Each helper has an ordered list of artifact keys. Both lists share
@@ -30,23 +32,31 @@ is required for a frozen restore.
 
 ## Build
 
+From the repository root on Linux or macOS with the mise tools installed, run
+
 ```sh
-cd worker
-mise exec -- sbt package     # both jars
-mise exec -- sbt testFull    # unit tests (sbt 2's `test` only reruns what changed)
-mise exec -- it/run.sh       # end-to-end tests (needs jq); SCPK_IT_SKIP_BUILD=1 reuses the jars
+mise run worker
+mise run worker-test
+SCPK_IT_SKIP_BUILD=1 mise exec -- worker/it/run.sh  # also needs jq
 ```
 
-sbt 2 writes every project's output under the build root:
+[bootstrap/scpk](bootstrap/scpk) runs the published v0.0.1 binary in this workspace
+with its embedded helpers and the daemon disabled. The first invocation downloads
+the host archive with curl. Every invocation checks the archive in
+`$XDG_CACHE_HOME/scpk/bootstrap` (default `~/.cache/scpk/bootstrap`) against the
+committed SHA-256 pin before extracting it. The build and tests use a frozen lock.
+No system scpk or sbt installation is needed.
 
-- `worker/target/out/jvm/scala-3.9.0/scpk-compile-worker/scpk-compile-worker_3-0.0.1.jar`
-- `worker/target/out/jvm/u/scpk-test-runner/scpk-test-runner-0.0.1.jar`
+`worker/build.sh` stages both plain JARs in `worker/target/embed-helpers/` and
+preserves unchanged files. The adjacent `version.txt` lets development builds reject
+stale output. Cargo embeds only the JARs. See [releasing](../internal-docs/releasing.md)
+for how to advance the bootstrap version and verify a clean rebuild.
 
 ## Launch by hand
 
 ```sh
 cd worker
-WORKER_JAR=target/out/jvm/scala-3.9.0/scpk-compile-worker/scpk-compile-worker_3-0.0.1.jar
+WORKER_JAR=target/embed-helpers/scpk-compile-worker.jar
 FLAGS="-XX:+DisplayVMOutputToStderr -Xlog:disable -Xlog:all=warning:stderr -XX:+ExitOnOutOfMemoryError"
 java $FLAGS --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow \
   -cp "$WORKER_JAR:$(cs fetch -p $(cat deps/compile-worker.txt))" scpk.worker.Main
@@ -64,7 +74,7 @@ its stdin open until it answers: end of input makes it exit (status 4), so it ne
 the CLI.
 
 ```sh
-RUNNER_JAR=target/out/jvm/u/scpk-test-runner/scpk-test-runner-0.0.1.jar
+RUNNER_JAR=target/embed-helpers/scpk-test-runner.jar
 { echo '{"id":1,"method":"run","params":{"target":"core@jvm-3","testClassesDirs":["/abs/test-classes"]}}'; sleep 600; } |
   java $FLAGS -cp "$RUNNER_JAR:$(cs fetch -p $(cat deps/test-runner.txt)):<test runtime classpath>:/abs/test-classes" \
     scpk.testrunner.Main

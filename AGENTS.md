@@ -1,6 +1,6 @@
 # scpk
 
-A fast, package-manager-first workspace tool for Scala: a Rust CLI (`crates/scpk`, Rust edition 2024, embedding `rustier` for Maven dependency resolution) plus JVM helpers built with sbt 2 in `worker/` (`compile-worker` embedding Zinc 2.1, plain-Java `test-runner`).
+A fast, package-manager-first workspace tool for Scala: a Rust CLI (`crates/scpk`, Rust edition 2024, embedding `rustier` for Maven dependency resolution) plus JVM helpers built with a pinned scpk release in `worker/` (`compile-worker` embedding Zinc 2.1, plain-Java `test-runner`).
 
 - **Docs:** User-facing VitePress site in `docs/`; internal specs in [internal-docs/design.md](internal-docs/design.md), [internal-docs/roadmap.md](internal-docs/roadmap.md), [internal-docs/worker-protocol.md](internal-docs/worker-protocol.md), [internal-docs/releasing.md](internal-docs/releasing.md). GitHub Issues and Milestones on `crateandjar/scpk` are the live source of truth for roadmap status.
 - **Skills** (`.agents/skills/`): `scpk-dev-loop`, `scpk-helper-jars`.
@@ -17,8 +17,8 @@ A fast, package-manager-first workspace tool for Scala: a Rust CLI (`crates/scpk
 
 - **Mise in agents:** Start with `mise status` to check tool versions and skipped configs offline. Set `MISE_PROMPT=0` for unattended commands so a prompt fails immediately. After changing tool versions, run `mise lock` and `mise lock --check` and include `mise.lock` in the change.
 - **Tasks & Mise:** Prefer the `mise run` tasks in `mise.toml`: `mise run check` (full pre-push check: `fmt-check`, `clippy`, `test`, `docs-check`), `mise run check-fast` (quick local iteration), `mise run lint-ci` (`arbitre` + `shellcheck scripts/*.sh`), `mise run worker`, `mise run schemas`, and `mise run docs-check`. Prefer `mise trust --worktrees` once per repo so all worktrees trust `mise.toml`; use `MISE_TRUSTED_CONFIG_PATHS=$PWD/mise.toml mise exec -- <cmd>` (or `MISE_TRUSTED_CONFIG_PATHS=$PWD/mise.toml mise run <task>`) as fallback in untrusted or sandboxed worktrees. `mise.toml` enables project-scoped `mr-boxington` (`mbx`) for Cargo (`mr_boxington = true`); do not set `RUSTC_WRAPPER=sccache` (use `MBX_DISABLE=1` if you ever need to bypass `mbx`).
-- **Processes:** Other agents may run `scpk` daemons on this machine. Always use a private `SCPK_DAEMON_DIR`, kill only PIDs you started (never broad `pkill`), and stop any `sbt` servers you start (`sbt --server -batch` runs in the foreground, or stop with `sbt -batch shutdown`).
-- **Worker jars & linters:** After changing `worker/`, rebuild (`mise run worker`) before running Rust tests (see `scpk-dev-loop`). In fresh worktrees that do not modify `worker/`, run `scripts/ensure-helpers.sh` to reuse matching helper JARs instead of running a redundant `sbt` build. Run `mise run lint-ci` before pushing `.github/` or `scripts/*.sh` changes.
+- **Processes:** Other agents may run `scpk` daemons on this machine. Always use a private `SCPK_DAEMON_DIR`, kill only PIDs you started (never broad `pkill`), and run the worker build via `mise run worker` (the bootstrap disables its daemon).
+- **Worker jars & linters:** After changing `worker/`, rebuild (`mise run worker`) before running Rust tests (see `scpk-dev-loop`). In fresh worktrees that do not modify `worker/`, run `scripts/ensure-helpers.sh` to reuse matching helper JARs instead of running a redundant helper build. Run `mise run lint-ci` before pushing `.github/` or `scripts/*.sh` changes.
 
 ## Code Invariants
 

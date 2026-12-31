@@ -2,7 +2,7 @@
 name: scpk-dev-loop
 description: >-
   Use before building, testing, or running anything in the scpk repo (cargo build/test/clippy/fmt,
-  sbt in worker/, regenerating schema/*.json, running the scpk binary against a scratch workspace)
+  scpk in worker/, regenerating schema/*.json, running the scpk binary against a scratch workspace)
   and when diagnosing local test failures (HTTP 429s, flakes, "skipping:" lines). Covers mise in
   fresh worktrees, helper jars needed by Rust tests, and environmental failures.
 ---
@@ -11,7 +11,7 @@ description: >-
 
 Run `mise status` in a new worktree to inspect the selected tools, skipped configs and lockfile offline. Set `MISE_PROMPT=0` in unattended shells so missing trust fails immediately.
 
-Tools are declared in `mise.toml` and resolved in `mise.lock` (Rust with `rustfmt`, `clippy`, and `mr_boxington = true`, `mr-boxington`, Java 25, `coursier` for `crates/scpk/tests/integration/install.rs` Coursier-cache interop tests, `sbt` 2, `shellcheck`, `arbitre`, `cargo-nextest`, `node` 26, `aube`, `cargo-about`). Prefer `mise trust --worktrees` once per repo so all worktrees trust `mise.toml`, with `MISE_TRUSTED_CONFIG_PATHS=$PWD/mise.toml mise ...` as fallback in untrusted or sandboxed worktrees.
+Tools are declared in `mise.toml` and resolved in `mise.lock` (Rust with `rustfmt`, `clippy`, and `mr_boxington = true`, `mr-boxington`, Java 25, `coursier` for `crates/scpk/tests/integration/install.rs` Coursier-cache interop tests, `shellcheck`, `arbitre`, `cargo-nextest`, `node` 26, `aube`, `cargo-about`). Prefer `mise trust --worktrees` once per repo so all worktrees trust `mise.toml`, with `MISE_TRUSTED_CONFIG_PATHS=$PWD/mise.toml mise ...` as fallback in untrusted or sandboxed worktrees.
 
 ## Tool updates
 - Run `mise lock` after editing tool pins, or `mise lock --bump` to refresh floating versions. Check `mise lock --check` and include the lockfile in the change.
@@ -22,7 +22,7 @@ Tools are declared in `mise.toml` and resolved in `mise.lock` (Rust with `rustfm
   - `mise run check`: runs `fmt-check`, `clippy`, `test`, and `docs-check` in order (ensuring `target/debug/scpk` exists before `docs-check`).
   - `mise run check-fast`: runs `fmt-check`, `clippy`, and `test-fast` (`cargo nextest run -P fast --no-fail-fast --status-level pass`) for quick local iteration.
   - `mise run docs-check`: builds `scpk` (`cargo build -p scpk`) and runs `node docs/scripts/sync-reference.mjs --check`.
-  - `mise run worker`: rebuilds JVM helper JARs in `worker/` (`sbt --server -batch package`).
+  - `mise run worker`: rebuilds JVM helper JARs in `worker/` with the checksum-pinned scpk release. Use `mise run worker-test` for JVM tests.
   - `mise run schemas`: regenerates all four JSON schemas (`workspace`, `module`, `single-module`, `user-config`).
   - `mise run lint-ci`: runs `arbitre && shellcheck scripts/*.sh`.
 - **Pre-push details & test runner rules:**
@@ -43,17 +43,14 @@ Tools are declared in `mise.toml` and resolved in `mise.lock` (Rust with `rustfm
 
 ## JVM Helpers (`worker/`)
 - **JVM Helpers (`worker/`):**
-  - Rust integration tests run this checkout's own helper jars. In a fresh worktree that does not modify `worker/`, run `scripts/ensure-helpers.sh` instead of rebuilding from scratch: when `worker/` is clean it reuses dereferenced helper JARs from the shared dev-helpers cache (`SCPK_DEV_HELPERS_CACHE`, defaulting to `<user-cache-dir>/scpk/dev-helpers`) or a matching clean sibling worktree (using APFS reflinks on macOS), and falls back to `sbt --server -batch package` when needed.
-  - Pass `--rebuild` to force a fresh local `sbt` build, or `--print-env` (e.g. `eval "$(scripts/ensure-helpers.sh --print-env)"`) to export `SCPK_WORKER_JAR` and `SCPK_TEST_RUNNER_JAR` directly.
+  - Rust integration tests run this checkout's own helper jars. In a fresh worktree that does not modify `worker/`, run `scripts/ensure-helpers.sh` instead of rebuilding from scratch: when `worker/` is clean it reuses helper JARs from the shared dev-helpers cache (`SCPK_DEV_HELPERS_CACHE`, defaulting to `<user-cache-dir>/scpk/dev-helpers`) or a matching clean sibling worktree (using APFS reflinks on macOS), and falls back to `worker/build.sh` when needed.
+  - Pass `--rebuild` to force a local build with the pinned release, or `--print-env` (e.g. `eval "$(scripts/ensure-helpers.sh --print-env)"`) to export `SCPK_WORKER_JAR` and `SCPK_TEST_RUNNER_JAR` directly.
 - After any change under `worker/`, or after switching to a branch that changed `worker/`, rebuild from the repository root before running Rust tests:
   ```bash
   mise run worker
   ```
   Stale jars cause failures that look like Rust bugs (e.g., BSP "unknown method").
-- **sbt 2 quirks:**
-  - Pass multiple commands as one quoted string (`sbt -batch package testFull` fails with `"Expected whitespace character"`).
-  - `test` runs `testQuick`; use `testFull`.
-  - Prefer `sbt --server -batch "…"` (runs in foreground and leaves no daemon). Plain `sbt -batch` starts a background server that outlives the command and ignores updated environment variables; stop one with `sbt -batch shutdown`.
+- Use `mise exec -- worker/bootstrap/scpk install` to refresh the build lock after changing dependencies. To run the protocol tests after a build, use `SCPK_IT_SKIP_BUILD=1 mise exec -- worker/it/run.sh`.
 
 ## Cross-Worktree Rust Caching (`mr-boxington` / `mbx`)
 - `mr-boxington` (`mbx`) is configured project-scoped in `mise.toml` (`rust = { ..., mr_boxington = true }` and a pinned `mr-boxington` version):

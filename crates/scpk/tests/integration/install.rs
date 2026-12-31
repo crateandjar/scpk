@@ -110,6 +110,32 @@ fn v2_keeps_plugins_and_boot_separate_across_partial_updates() {
 }
 
 #[test]
+fn bootstrap_helpers_match_the_cli_version_and_embedded_runtime() {
+    use scpk_jvm::worker;
+    use scpk_model::lockfile::{ClasspathEntry, Lockfile};
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../worker");
+    let ws = scpk_model::workspace::load(&root).unwrap();
+    let lock = Lockfile::read(&root).unwrap().unwrap();
+    let runtime = worker::helper_lock();
+    for (id, boot) in
+        [("scpk-compile-worker@jvm-3", worker::worker_boot()), ("scpk-test-runner@jvm", worker::test_runner_boot())]
+    {
+        let variant = ws.variant(id).unwrap();
+        assert_eq!(variant.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        assert_eq!(variant.organization.as_deref(), Some("dev.scpk"));
+        let expected: Vec<_> = runtime.boot[&boot].iter().cloned().map(ClasspathEntry::Artifact).collect();
+        for system in &lock.systems {
+            assert_eq!(lock.variants[id].runtime_classpath.project(system), expected, "{id} on {system}");
+        }
+    }
+    for (key, pin) in &runtime.artifacts {
+        assert_eq!(lock.artifacts[key].sha256, pin.sha256, "{key}");
+        assert_eq!(lock.artifacts[key].size, pin.size, "{key}");
+    }
+}
+
+#[test]
 fn embedded_helper_lock_matches_the_roots_and_has_complete_pins() {
     use scpk_jvm::worker;
     use std::collections::BTreeSet;

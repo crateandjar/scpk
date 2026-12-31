@@ -32,7 +32,7 @@ features:
 ---
 
 ::: warning Early Work in Progress
-`scpk` is pre-alpha and **not ready for production use**. There are no prebuilt releases yet—you currently build it from a git checkout—and several major features (Scala.js/Native, `scpk publish`, and remote compile cache) are not implemented yet. See [Current Status & Roadmap](/status) before relying on it.
+`scpk` is pre-alpha and **not ready for production use**. An experimental [bootstrap release](https://github.com/crateandjar/scpk/releases/tag/v0.0.1) is available for Linux and macOS. See [Current Status & Roadmap](/status) before relying on it.
 :::
 
 ## A quick look

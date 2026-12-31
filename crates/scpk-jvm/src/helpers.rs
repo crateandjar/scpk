@@ -63,7 +63,7 @@ impl Helper {
         }
     }
 
-    /// The sbt project in `worker/` that builds it.
+    /// The scpk module in `worker/` that builds it.
     fn project(self) -> &'static str {
         match self {
             Helper::CompileWorker => "scpk-compile-worker",
@@ -73,7 +73,7 @@ impl Helper {
 
     /// How to build it in a source checkout.
     fn build_hint(self) -> &'static str {
-        "`sbt package` in worker/"
+        "`mise run worker`"
     }
 }
 
@@ -150,7 +150,7 @@ fn from_env(helper: Helper, value: &std::ffi::OsStr, released: bool) -> Result<J
     Ok(Jars { paths: vec![path], notice, pinned: None })
 }
 
-/// Discovers a helper's local checkout build under `worker/target/out/jvm` above the running
+/// Discovers a helper's local checkout build under `worker/target/embed-helpers` above the running
 /// binary, ignoring environment overrides.
 pub fn checkout_build(helper: Helper) -> Option<Vec<PathBuf>> {
     local_build(helper)
@@ -174,10 +174,10 @@ pub(crate) fn checkout_ancestors(exe: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// `<dir>/worker/target/out/jvm`, joined one component at a time: Windows doesn't read `/` as
+/// `<dir>/worker/target/embed-helpers`, joined one component at a time: Windows doesn't read `/` as
 /// a separator in a `\\?\` path.
 pub(crate) fn worker_out(dir: &Path) -> PathBuf {
-    ["worker", "target", "out", "jvm"].iter().fold(dir.to_path_buf(), |p, c| p.join(c))
+    ["worker", "target", "embed-helpers"].iter().fold(dir.to_path_buf(), |p, c| p.join(c))
 }
 
 /// A source checkout's own build of `helper`, above the running binary.
@@ -189,23 +189,11 @@ fn local_build(helper: Helper) -> Option<Vec<PathBuf>> {
     })
 }
 
-/// The current version's helper JAR in sbt 2's output (`<out>/<scala dir>/<project>/`).
+/// Avoid picking up staged helpers from a different checkout version.
 pub(crate) fn find_jar(out: &Path, project: &str) -> Option<PathBuf> {
-    let version = env!("CARGO_PKG_VERSION");
-    let java = format!("{project}-{version}.jar");
-    let scala = format!("{project}_3-{version}.jar");
-    let mut found = Vec::new();
-    for scala_dir in std::fs::read_dir(out).ok()?.flatten() {
-        let dir = scala_dir.path().join(project);
-        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name == java || name == scala {
-                found.push(entry.path());
-            }
-        }
-    }
-    found.sort();
-    found.pop()
+    let version = fs::read_to_string(out.join("version.txt")).ok()?;
+    let jar = out.join(format!("{project}.jar"));
+    (version.trim() == env!("CARGO_PKG_VERSION") && jar.is_file()).then_some(jar)
 }
 
 /// Materializes an embedded helper JAR into `<dir>/<sha256>.jar` atomically when missing or when
@@ -328,11 +316,6 @@ mod tests {
     use sha2::Digest as _;
 
     #[test]
-    fn worker_version_matches_local_jar_lookup() {
-        assert_eq!(include_str!("../../../worker/version.txt").trim(), env!("CARGO_PKG_VERSION"));
-    }
-
-    #[test]
     fn embedded_helpers_materialize_verify_and_repair_atomically() {
         let dir = tempfile::tempdir().unwrap();
         let bytes = b"embedded-helper-bytes";
@@ -419,14 +402,23 @@ mod checkout_symlink_tests {
     use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
 
-    const WORKER: &str = concat!("scpk-compile-worker_3-", env!("CARGO_PKG_VERSION"), ".jar");
+    const WORKER: &str = "scpk-compile-worker.jar";
 
-    /// A checkout with a built compile worker jar and a stale output.
+    /// A checkout with a built compile worker jar.
     fn checkout(dir: &Path) {
-        let jars = worker_out(dir).join("scala-3.9.0/scpk-compile-worker");
+        let jars = worker_out(dir);
         fs::create_dir_all(&jars).unwrap();
         fs::write(jars.join(WORKER), b"").unwrap();
-        fs::write(jars.join("scpk-compile-worker_3-99.0.0.jar"), b"").unwrap();
+        fs::write(jars.join("version.txt"), env!("CARGO_PKG_VERSION")).unwrap();
+    }
+
+    #[test]
+    fn stale_helpers_are_ignored() {
+        let tmp = tempfile::tempdir().unwrap();
+        checkout(tmp.path());
+        let out = worker_out(tmp.path());
+        fs::write(out.join("version.txt"), "99.0.0").unwrap();
+        assert!(find_jar(&out, "scpk-compile-worker").is_none());
     }
 
     fn binary(path: &Path) {

@@ -800,7 +800,7 @@ fn metals_v2_discovered_classes_opt_in_importer_and_launch() {
     let has_worker = scpk_jvm::worker::helper_jar(scpk_jvm::helpers::Helper::CompileWorker).is_ok()
         && scpk_jvm::worker::helper_jar(scpk_jvm::helpers::Helper::TestRunner).is_ok();
     if !has_worker {
-        support::skip("needs worker jars (run `sbt package` in worker/)");
+        support::skip("needs worker jars (run `mise run worker`)");
         return;
     }
     let ws = locked_copy_fixture("app");
@@ -1005,7 +1005,7 @@ fn multi_variant_test_debug_streams_jdwp_port_and_honors_explicit_timeout() {
     let has_worker = scpk_jvm::worker::helper_jar(scpk_jvm::helpers::Helper::CompileWorker).is_ok()
         && scpk_jvm::worker::helper_jar(scpk_jvm::helpers::Helper::TestRunner).is_ok();
     if !has_worker {
-        support::skip("needs worker jars (run `sbt package` in worker/)");
+        support::skip("needs worker jars (run `mise run worker`)");
         return;
     }
     let ws = locked_copy_fixture("app");
@@ -1039,7 +1039,7 @@ fn print_command_skips_ide_refresh_handles_multi_variant_and_json_errors() {
     let has_worker = scpk_jvm::worker::helper_jar(scpk_jvm::helpers::Helper::CompileWorker).is_ok()
         && scpk_jvm::worker::helper_jar(scpk_jvm::helpers::Helper::TestRunner).is_ok();
     if !has_worker {
-        support::skip("needs worker jars (run `sbt package` in worker/)");
+        support::skip("needs worker jars (run `mise run worker`)");
         return;
     }
     let ws = locked_copy_fixture("app");

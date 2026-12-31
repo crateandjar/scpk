@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prepares the release of scpk VERSION (e.g. 0.2.0) in this checkout: sets the version in
-# Cargo.toml, Cargo.lock and worker/version.txt. It commits nothing and pushes nothing; internal-docs/releasing.md
+# Cargo.toml, Cargo.lock and worker/scpk-workspace.yaml. It commits nothing and pushes nothing; internal-docs/releasing.md
 # has the rest.
 set -euo pipefail
 
@@ -26,7 +26,10 @@ grep -q "^version = \"$version\"$" Cargo.toml || { echo "error: could not set th
 # Updates only the workspace's own entries in Cargo.lock.
 cargo update --workspace --offline --quiet
 
-printf '%s\n' "$version" > worker/version.txt
+manifest=worker/scpk-workspace.yaml
+sed "s/^    version: .*/    version: $version/" "$manifest" > "$manifest.new"
+grep -Fxq "    version: $version" "$manifest.new" || { echo "error: missing helper version" >&2; exit 1; }
+mv "$manifest.new" "$manifest"
 
 git --no-pager diff --stat
 cat <<EOF

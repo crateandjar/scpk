@@ -1,0 +1,10 @@
+name: scpk-test-runner
+extends: [helper]
+mainClass: scpk.testrunner.Main
+scala: none
+release: 17
+javacOptions: ['-Xlint:all', '-Werror']
+dependencies:
+  org.scala-sbt:test-interface: '1.0'
+testDependencies:
+  com.github.sbt:junit-interface: 0.13.3

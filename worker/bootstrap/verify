@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Rebuild the two helpers with the newly embedded CLI, outside the checkout.
+set -euo pipefail
+cli=${1:?usage: worker/bootstrap/verify EMBEDDED_SCPK [EXPECTED_JAR_DIR]}
+worker=$(cd "$(dirname "$0")/.." && pwd)
+expected=${2:-$worker/target/embed-helpers}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+unset SCPK_WORKER_JAR SCPK_TEST_RUNNER_JAR
+export SCPK_NO_DAEMON=1 SCPK_DAEMON_DIR="$tmp/daemon"
+mkdir "$tmp/workspace"
+cp "$worker"/scpk-{workspace,lock}.yaml "$tmp/workspace/"
+cp -R "$worker/protocol-fixtures" "$tmp/workspace/"
+for project in compile-worker test-runner; do
+  mkdir "$tmp/workspace/$project"
+  cp -R "$worker/$project"/{scpk.yaml,src} "$tmp/workspace/$project/"
+done
+"$cli" -C "$tmp/workspace" package --frozen --output-dir "$tmp/jars"
+for project in compile-worker test-runner; do
+  original="$expected/scpk-$project.jar"
+  rebuilt=("$tmp/jars/scpk-$project"*.jar)
+  [[ ${#rebuilt[@]} == 1 ]] || exit 1
+  shasum -a 256 "$original" "${rebuilt[0]}"
+  cmp "$original" "${rebuilt[0]}"
+done

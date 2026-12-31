@@ -1,6 +1,6 @@
 //! `scpk bsp` end to end: a client speaking real `Content-Length`-framed JSON-RPC over the
 //! server's stdio, against copies of the fixtures. Tests that resolve or compile need a
-//! JDK and the worker jars (`sbt package` in worker/),
+//! JDK and the worker jars (`mise run worker`),
 //! and are skipped with a message otherwise.
 
 use std::fs;
@@ -28,7 +28,7 @@ fn prerequisites() -> bool {
         && scpk_jvm::worker::helper_jar(scpk_jvm::helpers::Helper::TestRunner).is_ok();
     let has_java = scpk_jvm::worker::java().is_ok();
     if !(has_worker && has_java) {
-        support::skip("needs a JDK and the worker jars (run `sbt package` in worker/)");
+        support::skip("needs a JDK and the worker jars (run `mise run worker`)");
         return false;
     }
     true

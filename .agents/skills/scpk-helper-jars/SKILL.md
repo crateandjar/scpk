@@ -1,20 +1,22 @@
 ---
 name: scpk-helper-jars
 description: >-
-  Use whenever a change touches worker/ (compile-worker, test-runner), worker/build.sbt,
+  Use whenever a change touches worker/ (compile-worker, test-runner), worker/bootstrap/,
   scripts/prepare-release.sh, .github/workflows/release.yml, crates/scpk-jvm/build.rs, or helper code
   (crates/scpk-jvm/src/helpers.rs). Covers embedded helper JARs and the release flow.
 ---
 
 # Embedded Helper JARs
 
-`scpk`'s own 2 helper JARs (`scpk-compile-worker.jar`, `scpk-test-runner.jar`) are built by `sbt embedHelpers` in `worker/` and embedded into release binaries at build time (`SCPK_EMBED_HELPERS_DIR`). At runtime, release binaries materialize them atomically into `<cache>/scpk/helpers/<sha256>.jar` (zero network).
+`scpk`'s own 2 helper JARs (`scpk-compile-worker.jar`, `scpk-test-runner.jar`) are built by `worker/build.sh` using the pinned scpk release and embedded into release binaries at build time (`SCPK_EMBED_HELPERS_DIR`). At runtime, release binaries materialize them atomically into `<cache>/scpk/helpers/<sha256>.jar` (zero network).
 
 ## Updating third-party helper dependencies
 After changing `worker/deps/*.txt`, run `MISE_PROMPT=0 mise exec -- cargo run -p scpk --example lock_helpers` from the repository root. Review and commit the regenerated `worker/deps/helpers.lock.json` with the root lists. The executable embeds these classpaths and checksums. See [the worker guide](../../../worker/README.md#updating-the-helper-runtime).
 
 ## Building Helper JARs After `worker/` Changes
-- **Dereferencing symlinks:** sbt 2 outputs jars in `worker/target/out/jvm` as symlinks into its CAS cache. Always dereference symlinks before caching or copying (CI's `worker-jars-v2` cache step relies on this). `sbt embedHelpers` copies regular files into `worker/target/embed-helpers/`.
+- `mise run worker` packages both helpers with the frozen build lock and stages them in `worker/target/embed-helpers/`. Run `mise run worker-test` for the JVM unit tests.
+- Keep module dependencies and `worker/deps/*.txt` aligned. Update the build lock with `mise exec -- worker/bootstrap/scpk install`. The integration suite checks the runtime classpaths against the embedded lock.
+- After `mise run build-local`, run `mise exec -- worker/bootstrap/verify "${SCPK_LOCAL_PREFIX:-$HOME/.local/share/scpk/local}/bin/scpk"` to check a clean rebuild.
 
 ## Release Flow (`internal-docs/releasing.md`)
 - Run `scripts/prepare-release.sh X.Y.Z` on a clean checkout of `main`, commit on a branch, open a PR, and merge once CI is green.

@@ -14,30 +14,50 @@ Every asset also has a [build provenance attestation](https://docs.github.com/en
 Publish the CLI archives on GitHub. Both JVM helpers travel inside each binary. Neither Maven Central nor crates.io requires a publishing account, token or upload for this release process. Maven repositories still supply third-party dependencies.
 
 - [v0.0.1](https://github.com/crateandjar/scpk/issues/380) uses sbt to build both helpers. The release job checks each JAR's implementation title, version and vendor against the helper name, CLI version and `dev.scpk`.
-- [v0.0.2](https://github.com/crateandjar/scpk/issues/381) will use the verified v0.0.1 executable to package the helpers. Record the published archive digests for that build.
+- [v0.0.2](https://github.com/crateandjar/scpk/issues/381) uses the verified v0.0.1 executable to package the helpers from the locked worker workspace.
 
-Before the first tag, restrict creation, updates and deletion of `v*` tags and enable immutable releases in the repository settings. Check the [dry run](#dry-runs) for the exact release changes.
+Keep the `v*` tag ruleset and immutable releases enabled. Check the [dry run](#dry-runs) for the exact release changes.
+
+### Advancing the bootstrap version
+
+The compiler for a release must already be published. Keep the bootstrap pin separate
+from the version being prepared. To adopt a newer published release, download its
+`SHA256SUMS`, verify its attestation and replace `worker/bootstrap/SHA256SUMS`.
+Set `tag` in `worker/bootstrap/scpk` to the same release. Commit both changes together.
+For example, to verify the current pin from the repository root, run
+
+```bash
+gh attestation verify worker/bootstrap/SHA256SUMS --repo crateandjar/scpk --source-ref refs/tags/v0.0.1 --signer-workflow crateandjar/scpk/.github/workflows/release.yml
+mise run worker
+mise run worker-test
+mise run build-local
+mise exec -- worker/bootstrap/verify "${SCPK_LOCAL_PREFIX:-$HOME/.local/share/scpk/local}/bin/scpk"
+```
+
+The last step copies only the worker manifests, lock, fixtures and sources into a
+temporary workspace. The newly built CLI must reproduce both JARs byte-for-byte
+with its embedded helpers. The Linux x86_64 release job performs this check too.
 
 ## Steps
 
 1. **Prepare.** In a clean checkout of main:
 
    ```bash
-   scripts/prepare-release.sh 0.0.1
+   scripts/prepare-release.sh 0.0.2
    ```
 
-   This sets the version in `Cargo.toml`, `Cargo.lock` and `worker/version.txt`. Commit the result on a branch, open a PR, and merge it once CI is green.
+   This sets the version in `Cargo.toml`, `Cargo.lock` and `worker/scpk-workspace.yaml`. Commit the result on a branch, open a PR, and merge it once CI is green.
 
 2. **Tag** the merge commit and push the tag:
 
    ```bash
-   git tag -a v0.0.1 -m "scpk v0.0.1" <merge commit>
-   git push origin v0.0.1
+   git tag -a v0.0.2 -m "scpk v0.0.2" <merge commit>
+   git push origin v0.0.2
    ```
 
 3. **The `release` workflow** (`.github/workflows/release.yml`) runs on the tag. It:
    - checks that the tag matches `Cargo.toml`'s version and that the tagged commit is on main;
-   - builds `scpk`'s own 2 helper JARs (`sbt embedHelpers`), and uploads ONLY those 2 JARs as an internal workflow artifact (`embed-helpers`);
+   - builds `scpk`'s own 2 helper JARs (`worker/build.sh`), and uploads ONLY those 2 JARs as an internal workflow artifact (`embed-helpers`);
    - builds the binary for each target with `SCPK_EMBED_HELPERS_DIR` set and the Rust version `mise.toml` pins (`cargo build --release --locked`), and generates `THIRD-PARTY-LICENSES` for that target via `cargo-about` (`about.toml` / `about.hbs`);
    - smoke-tests the binaries for Linux x86_64, Linux arm64 and macOS arm64 (the Intel macOS binary is built on an arm64 runner and isn't run). Each binary, unpacked outside the checkout alongside `THIRD-PARTY-LICENSES`, extracts its 2 embedded helper JARs into `<cache>/scpk/helpers/` with zero network, fetches project/boot Maven requests through a local mirror (`mirrors:` in `config.yaml`) into `COURSIER_CACHE`, reuses cached entries on a subsequent install, and runs `init`, `install`, `ci`, `why`, and `run` with only a JDK installed (no coursier CLI);
    - writes `SHA256SUMS`, attests every asset, and attaches the platform tarballs and `SHA256SUMS` to a **draft** release with generated notes.
@@ -52,17 +72,17 @@ On a pull request that changes the workflow or the release scripts, or when run 
 
 ## Between releases
 
-Run `mise run build-local` for a host build with both helpers embedded. It runs `sbt embedHelpers`, stages the two JARs with stable timestamps for unchanged contents, and sets `SCPK_EMBED_HELPERS_DIR` for `cargo build --profile local --locked`. The `local` profile inherits `release` and speeds up rebuilds by disabling LTO and using 16 codegen units.
+Run `mise run build-local` for a host build with both helpers embedded. It runs the pinned scpk bootstrap, stages the two JARs with stable timestamps for unchanged contents, and sets `SCPK_EMBED_HELPERS_DIR` for `cargo build --profile local --locked`. The `local` profile inherits `release` and speeds up rebuilds by disabling LTO and using 16 codegen units.
 
 The task replaces `$SCPK_LOCAL_PREFIX/bin/scpk` after the new binary passes `--version`. The default prefix is `~/.local/share/scpk/local`. See [local registration](../README.md#try-it-from-a-checkout) for `mise use scpk@local`. The task creates no tags, archives, attestations or GitHub releases.
 
-Local development builds without `SCPK_EMBED_HELPERS_DIR` find `scpk`'s helper JARs in the checkout's `worker/target/out/jvm` output.
+Local development builds without `SCPK_EMBED_HELPERS_DIR` find `scpk`'s helper JARs in the checkout's `worker/target/embed-helpers` output.
 
 ## Verifying a download
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing      # macOS without coreutils: shasum -a 256 -c SHA256SUMS --ignore-missing
-gh attestation verify scpk-v0.0.1-x86_64-unknown-linux-musl.tar.gz --repo crateandjar/scpk
+gh attestation verify scpk-v0.0.2-x86_64-unknown-linux-musl.tar.gz --repo crateandjar/scpk
 ```
 
 The macOS binaries aren't signed or notarized. macOS quarantines a file downloaded through a browser, so remove the quarantine attribute (`xattr -d com.apple.quarantine scpk`) or download with `curl`.

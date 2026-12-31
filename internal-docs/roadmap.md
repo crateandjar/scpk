@@ -15,8 +15,8 @@ one to two people.
 
 ## Building scpk with scpk
 
-- [ ] [v0.0.1 · Bootstrap release](https://github.com/crateandjar/scpk/issues/380). Build the Scala compile worker and Java test runner with sbt. Embed both in the CLI and verify that `scpk package` can reproduce their implementation metadata. Publish the verified binaries on GitHub.
-- [ ] [v0.0.2 · First self-hosted release](https://github.com/crateandjar/scpk/issues/381). Pin and verify the v0.0.1 binary, use it to build both helpers locally and in CI, then embed them with Cargo. Rebuild the helpers with the resulting CLI and compare their SHA-256 digests before retiring sbt.
+- [x] [v0.0.1 · Bootstrap release](https://github.com/crateandjar/scpk/issues/380). Build the Scala compile worker and Java test runner with sbt. Embed both in the CLI and verify that `scpk package` can reproduce their implementation metadata. [Published on GitHub](https://github.com/crateandjar/scpk/releases/tag/v0.0.1).
+- [ ] [v0.0.2 · First self-hosted release](https://github.com/crateandjar/scpk/issues/381). Local builds and CI use the checksum-pinned v0.0.1 binary to package the helpers. Cargo embeds both JARs and the release workflow compares a clean rebuild byte-for-byte. Tagging and publication remain separate steps.
 
 See the [release procedure](releasing.md). The [v0.1.0 milestone](https://github.com/crateandjar/scpk/issues/55) follows these bootstrap releases.
 

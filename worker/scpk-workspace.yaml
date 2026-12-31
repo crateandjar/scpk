@@ -1,0 +1,8 @@
+modules: [compile-worker, test-runner]
+organization: dev.scpk
+toolchain:
+  scala: 3.9.0
+presets:
+  helper:
+    version: 0.0.2
+    testResources: [../protocol-fixtures]
