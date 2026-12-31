@@ -6,7 +6,8 @@ worker=$(cd "$(dirname "$0")/.." && pwd)
 expected=${2:-$worker/target/embed-helpers}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-unset SCPK_WORKER_JAR SCPK_TEST_RUNNER_JAR
+# Use the same JDK selection as bootstrap/scpk for a comparable rebuild.
+unset SCPK_WORKER_JAR SCPK_TEST_RUNNER_JAR SCPK_JAVA SCPK_JAVA_HOME
 export SCPK_NO_DAEMON=1 SCPK_DAEMON_DIR="$tmp/daemon"
 mkdir "$tmp/workspace"
 cp "$worker"/scpk-{workspace,lock}.yaml "$tmp/workspace/"
