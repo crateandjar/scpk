@@ -1,7 +1,7 @@
 # Getting Started
 
-::: warning No Prebuilt Releases Yet
-There are no published GitHub releases yet. To try `scpk` today, [build it from a git checkout](https://github.com/crateandjar/scpk#try-it-from-a-checkout).
+::: warning Experimental release
+For Linux or macOS, [install the v0.0.1 bootstrap binary](https://github.com/crateandjar/scpk#install-a-release) and skip to step 2. To try the latest changes, build from source below.
 :::
 
 ## Prerequisites

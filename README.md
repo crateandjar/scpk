@@ -38,7 +38,7 @@ Milestones land as a stack of PRs; see [internal-docs/roadmap.md](internal-docs/
   starting a JVM, and every run writes `.scpk/runs/*.ndjson`. Output is text, GitHub
   Actions annotations plus a step summary (automatic under `GITHUB_ACTIONS`), or `--json`.
   A release binary embeds `scpk`'s own 2 helper JARs (`compile-worker`, `test-runner`); a
-  build from a checkout uses the checkout's own, so build them first: `cd worker && sbt package`
+  build from a checkout uses the checkout's own, so build them first: `mise run worker`
   (or `./scripts/ensure-helpers.sh`), or set `SCPK_WORKER_JAR` and `SCPK_TEST_RUNNER_JAR`
   (needed to compile and test a project).
 - [`scpk package`](docs/cli/package.md) builds a thin JAR per selected JVM variant. Add `--sources` for source JARs or `--output-dir dist` to collect all artifacts. Use `scpk package app --app --output-dir dist` to stage a runnable application with its dependencies and launchers. Add `--archive zip` or `--archive tar.gz` to write a downloadable archive in `dist/`. For a single fat JAR, run `scpk package app --assembly -o dist/app.jar`.
@@ -81,15 +81,15 @@ Milestones land as a stack of PRs; see [internal-docs/roadmap.md](internal-docs/
 
 ## Install a release
 
-There are no releases yet. Each release will attach a `scpk` binary for Linux (x86_64 and
-arm64, static) and macOS (arm64 and Intel), with `SHA256SUMS` and build provenance
-attestations:
+The experimental [v0.0.1 bootstrap release](https://github.com/crateandjar/scpk/releases/tag/v0.0.1)
+includes Linux (x86_64 and arm64, static) and macOS (arm64 and Intel) binaries,
+`SHA256SUMS` and build provenance attestations. For Linux x86_64, run
 
 ```bash
-curl -fsSLO https://github.com/crateandjar/scpk/releases/download/vX.Y.Z/scpk-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz
-gh attestation verify scpk-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz --repo crateandjar/scpk
+curl -fsSLO https://github.com/crateandjar/scpk/releases/download/v0.0.1/scpk-v0.0.1-x86_64-unknown-linux-musl.tar.gz
+gh attestation verify scpk-v0.0.1-x86_64-unknown-linux-musl.tar.gz --repo crateandjar/scpk
 mkdir -p ~/.local/bin
-tar -xzf scpk-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz scpk && mv scpk ~/.local/bin/
+tar -xzf scpk-v0.0.1-x86_64-unknown-linux-musl.tar.gz scpk && mv scpk ~/.local/bin/
 ```
 
 A release binary embeds its own 2 JVM helper JARs (`compile-worker` and `test-runner`) directly in
@@ -101,7 +101,8 @@ through a JDK home: `SCPK_JAVA_HOME`, `JAVA_HOME`, or a `java` on `PATH` inside 
 ## Try it from a checkout
 
 On macOS or Linux, run these commands from the checkout with mise 2026.12.13 or newer.
-The local build embeds the same two JVM helpers as a release. It installs a standalone
+The local build uses [the pinned scpk release](worker/README.md#build) to compile
+and embed the Scala and Java helpers. It installs a standalone
 binary in `~/.local/share/scpk/local/bin` by default.
 
 ```bash

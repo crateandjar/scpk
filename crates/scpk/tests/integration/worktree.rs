@@ -16,7 +16,7 @@ fn prerequisites() -> bool {
     let has_java = scpk_jvm::worker::java().is_ok();
     let has_git = StdCommand::new("git").arg("--version").output().is_ok_and(|o| o.status.success());
     if !(has_worker && has_java && has_git) {
-        support::skip("needs git, a JDK and the worker jar (run `sbt package` in worker/)");
+        support::skip("needs git, a JDK and the worker jar (run `mise run worker`)");
         return false;
     }
     true

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end tests for the scpk JVM helpers: drives the compile worker and the test runner over
-# the worker protocol, the way the CLI does. Needs java, cs (coursier), sbt and jq on PATH;
+# the worker protocol, the way the CLI does. Needs java, cs (coursier) and jq on PATH;
 # from the repo root: `mise exec -- worker/it/run.sh`. Set SCPK_IT_SKIP_BUILD=1 to reuse jars.
 set -euo pipefail
 
@@ -43,13 +43,12 @@ expect() {
 
 section "build"
 if [ -z "${SCPK_IT_SKIP_BUILD:-}" ]; then
-  (cd "$WORKER_DIR" && sbt --client package >/dev/null)
+  "$WORKER_DIR/build.sh"
 fi
-# jar_of PROJECT -> the packaged jar of an sbt 2 project (target/out/jvm/<scala or u>/<name>/)
-VERSION="$(cat "$WORKER_DIR/version.txt")"
-jar_of() { ls "$WORKER_DIR"/target/out/jvm/*/"$1"/"$1${2:-}-$VERSION.jar"; }
-WORKER_JAR="$(jar_of scpk-compile-worker _3)"
-RUNNER_JAR="$(jar_of scpk-test-runner)"
+HELPERS="$WORKER_DIR/target/embed-helpers"
+VERSION="$(sed -n 's/^    version: //p' "$WORKER_DIR/scpk-workspace.yaml")"
+WORKER_JAR="$HELPERS/scpk-compile-worker.jar"
+RUNNER_JAR="$HELPERS/scpk-test-runner.jar"
 echo "  $WORKER_JAR"
 echo "  $RUNNER_JAR"
 

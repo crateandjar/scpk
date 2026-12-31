@@ -3,19 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-(cd worker && sbt --server -batch embedHelpers)
-
-# embedHelpers recreates its output. Keep unchanged inputs stable so Cargo
-# doesn't relink the binary on every invocation.
-export SCPK_EMBED_HELPERS_DIR="$PWD/worker/target/local-helpers"
-mkdir -p "$SCPK_EMBED_HELPERS_DIR"
-for jar in scpk-compile-worker.jar scpk-test-runner.jar; do
-  src="worker/target/embed-helpers/$jar"
-  dst="$SCPK_EMBED_HELPERS_DIR/$jar"
-  if ! cmp -s "$src" "$dst"; then
-    cp "$src" "$dst"
-  fi
-done
+scripts/ensure-helpers.sh --rebuild
+export SCPK_EMBED_HELPERS_DIR="$PWD/worker/target/embed-helpers"
 
 host=$(rustc --print host-tuple)
 target_dir=${CARGO_TARGET_DIR:-target}

@@ -16,7 +16,7 @@ fn prerequisites() -> bool {
     let has_java = scpk_jvm::worker::java().is_ok();
     if !(has_worker && has_runner && has_java) {
         support::skip(
-            "needs a JDK, worker jar, and test-runner jar (run `scripts/ensure-helpers.sh` or `sbt package` in worker/)",
+            "needs a JDK, worker jar, and test-runner jar (run `scripts/ensure-helpers.sh` or `mise run worker`)",
         );
         return false;
     }

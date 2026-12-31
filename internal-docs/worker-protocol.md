@@ -61,7 +61,7 @@ belong to. Unknown fields must be ignored by both sides (forward compatibility).
 `result`:
 
 ```json
-{"protocolVersion": 1, "workerVersion": "0.0.1", "javaVersion": "25.0.2", "pid": 12345}
+{"protocolVersion": 1, "workerVersion": "0.0.2", "javaVersion": "25.0.2", "pid": 12345}
 ```
 
 ### `compile`
@@ -245,10 +245,9 @@ using the configured repositories and launches `java -cp <helper jar>:<deps> <ma
 the scpk binary: release builds embed `scpk`'s own 2 helper jars at build time
 (`SCPK_EMBED_HELPERS_DIR`) and materialize them atomically into
 `<cache>/scpk/helpers/<sha256>.jar` at runtime (zero network, design §5.2.1). During development
-the CLI finds them via `SCPK_WORKER_JAR` and `SCPK_TEST_RUNNER_JAR`, or in the sbt 2 output
-directory of the repo checkout next to the binary:
-`worker/target/out/jvm/scala-*/scpk-compile-worker/scpk-compile-worker_3-*.jar` and
-`worker/target/out/jvm/u/scpk-test-runner/scpk-test-runner-*.jar` (ignore `*-tests.jar`).
+the CLI finds them via `SCPK_WORKER_JAR` and `SCPK_TEST_RUNNER_JAR`, or in the checkout's
+`worker/target/embed-helpers/` directory when its `version.txt` matches the CLI version.
+Run `mise run worker` to stage both files with the pinned scpk release.
 
 ### Required launch flags
 

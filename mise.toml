@@ -5,6 +5,7 @@ rust = { version = "1.100.1", components = "rustfmt,clippy", mr_boxington = true
 mr-boxington = "2.4.0"
 java = "25"
 coursier = "2.1.27"
+# Launcher for the live sbt importer test and comparison benchmarks.
 sbt = "2.0.11"
 shellcheck = "0.11.0"
 arbitre = "3.1.0"
@@ -67,8 +68,11 @@ run = "scripts/build-local.sh"
 
 [tasks.worker]
 description = "Build JVM helper JARs in worker/"
-dir = "worker"
-run = "sbt --server -batch package"
+run = "scripts/ensure-helpers.sh --rebuild"
+
+[tasks.worker-test]
+description = "Test the JVM helpers with the pinned scpk release"
+run = "worker/bootstrap/scpk test --frozen"
 
 [tasks.schemas]
 description = "Regenerate JSON schemas in schema/"
@@ -81,4 +85,4 @@ cargo run -q -p scpk-api --example api_schemas
 
 [tasks.lint-ci]
 description = "Lint GitHub workflows and shell scripts"
-run = "arbitre && shellcheck scripts/*.sh"
+run = "arbitre && shellcheck scripts/*.sh worker/build.sh worker/bootstrap/scpk worker/bootstrap/verify"

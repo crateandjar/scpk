@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Ensures worker/target/out/jvm has valid helper JARs (compile-worker, test-runner),
+# Ensures worker/target/embed-helpers has valid helper JARs (compile-worker, test-runner),
 # reusing dereferenced artifacts from the shared dev-helpers cache or a matching sibling git
-# worktree when worker/ is clean, and falling back to `sbt --server -batch package`.
+# worktree when worker/ is clean, and falling back to the pinned scpk release.
 #
 # Usage:
 #   scripts/ensure-helpers.sh [--rebuild] [--print-env]
@@ -17,7 +17,7 @@ for arg in "$@"; do
       cat >&2 <<'EOF'
 Usage: scripts/ensure-helpers.sh [--rebuild] [--print-env]
 
-  --rebuild    Ignore cached/sibling helper JARs and rebuild locally with sbt.
+  --rebuild    Ignore cached/sibling helper JARs and rebuild with the pinned scpk release.
   --print-env  Print shell exports for SCPK_WORKER_JAR and SCPK_TEST_RUNNER_JAR
                to stdout (for eval).
 EOF
@@ -32,8 +32,8 @@ done
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$script_dir/.." && pwd)
-jvm_dir="$root/worker/target/out/jvm"
-version=$(cat "$root/worker/version.txt")
+jvm_dir="$root/worker/target/embed-helpers"
+version=$(sed -n 's/^    version: //p' "$root/worker/scpk-workspace.yaml")
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
   default_cache="${HOME}/Library/Caches/scpk/dev-helpers"
@@ -48,32 +48,16 @@ shell_quote() {
   printf "'%s'" "$escaped"
 }
 
-find_jar() {
-  # Match the last path in byte order, as in scpk-jvm helper lookup.
-  local LC_ALL=C out=$1 project=$2 scala_dir candidate found=""
-  for scala_dir in "$out"/*; do
-    for candidate in "$scala_dir/$project/$project"{,_3}"-$version.jar"; do
-      if [[ -f "$candidate" ]]; then
-        found=$candidate
-      fi
-    done
-  done
-  [[ -n "$found" ]] || return 1
-  printf '%s\n' "$found"
-}
-
 valid_helpers_dir() {
   local dir=$1
-  find_jar "$dir" "scpk-compile-worker" >/dev/null || return 1
-  find_jar "$dir" "scpk-test-runner" >/dev/null || return 1
+  [[ -s "$dir/scpk-compile-worker.jar" && -s "$dir/scpk-test-runner.jar" &&
+     -n "$version" && -f "$dir/version.txt" && "$(<"$dir/version.txt")" == "$version" ]]
 }
 
 emit_env() {
-  local dir=$1 worker_jar runner_jar
-  worker_jar=$(find_jar "$dir" "scpk-compile-worker")
-  runner_jar=$(find_jar "$dir" "scpk-test-runner")
-  printf 'export SCPK_WORKER_JAR=%s\n' "$(shell_quote "$worker_jar")"
-  printf 'export SCPK_TEST_RUNNER_JAR=%s\n' "$(shell_quote "$runner_jar")"
+  local dir=$1
+  printf 'export SCPK_WORKER_JAR=%s\n' "$(shell_quote "$dir/scpk-compile-worker.jar")"
+  printf 'export SCPK_TEST_RUNNER_JAR=%s\n' "$(shell_quote "$dir/scpk-test-runner.jar")"
 }
 
 worker_is_clean() {
@@ -142,15 +126,6 @@ populate_cache() {
   fi
 }
 
-run_sbt_build() {
-  echo "ensure-helpers: building worker helpers via sbt..." >&2
-  if command -v sbt >/dev/null 2>&1; then
-    (cd "$root/worker" && sbt --server -batch package) >&2
-  else
-    (cd "$root/worker" && MISE_TRUSTED_CONFIG_PATHS="$root/mise.toml" mise exec -- sbt --server -batch package) >&2
-  fi
-}
-
 clean_worker=0
 tree_sha=""
 if (( rebuild == 0 )) && worker_is_clean "$root"; then
@@ -178,7 +153,7 @@ if (( clean_worker == 1 )); then
       emit_env "$cache_entry"
       exit 0
     fi
-    echo "ensure-helpers: copying cached helpers ($tree_sha) into worker/target/out/jvm" >&2
+    echo "ensure-helpers: copying cached helpers ($tree_sha) into worker/target/embed-helpers" >&2
     install_helpers_dir "$cache_entry" "$jvm_dir" "$tree_sha"
     exit 0
   fi
@@ -190,7 +165,7 @@ if (( clean_worker == 1 )); then
         wt=${line#"worktree "}
         [[ "$wt" == "$root" ]] && continue
         [[ -d "$wt" ]] || continue
-        wt_jvm="$wt/worker/target/out/jvm"
+        wt_jvm="$wt/worker/target/embed-helpers"
         [[ -d "$wt_jvm" ]] || continue
         worker_is_clean "$wt" || continue
         wt_sha=$(git -C "$wt" rev-parse HEAD:worker 2>/dev/null || true)
@@ -213,11 +188,11 @@ if (( clean_worker == 1 )); then
   done < <(git -C "$root" worktree list --porcelain 2>/dev/null || true)
 fi
 
-# 4. Fallback: build locally with sbt.
-rm -f "$jvm_dir/.worker-tree-sha"
-run_sbt_build
+# 4. Build with the pinned release. Keep stdout clean for --print-env.
+# Use the repository JDK even when called directly with a different JAVA_HOME.
+(cd "$root" && MISE_TRUSTED_CONFIG_PATHS="$root/mise.toml" mise exec -- worker/build.sh) >&2
 valid_helpers_dir "$jvm_dir" || {
-  echo "ensure-helpers: sbt build completed, but expected helper JARs are missing under $jvm_dir" >&2
+  echo "ensure-helpers: scpk build completed, but expected helper JARs are missing under $jvm_dir" >&2
   exit 1
 }
 
