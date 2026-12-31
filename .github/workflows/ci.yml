@@ -137,15 +137,17 @@ jobs:
         with:
           cache-generation: scpk-test-v2
           incremental: false
-      # The tests' shared cache (~/.cache/scpk/test-cache: coursier-cache and fixture-locks),
-      # kept between runs so release artifacts are downloaded once and fixture locks are reused.
+      # Persist HTTPS dependencies and fixture locks only. Local HTTP fixture servers
+      # reuse ephemeral ports and may serve different bytes at the same Maven URL.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: ~/.cache/scpk/test-cache
-          key: test-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.shard }}-${{ hashFiles('Cargo.lock', 'crates/scpk/tests/**', 'crates/scpk-resolve/src/install/**', 'crates/scpk-model/src/lockfile.rs', 'crates/scpk-model/src/natives.rs', 'crates/scpk-model/src/system.rs', 'worker/deps/**') }}
+          path: |
+            ~/.cache/scpk/test-cache/coursier-cache/https
+            ~/.cache/scpk/test-cache/fixture-locks
+          key: test-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ matrix.shard }}-${{ hashFiles('Cargo.lock', 'crates/scpk/tests/**', 'crates/scpk-resolve/src/install/**', 'crates/scpk-model/src/lockfile.rs', 'crates/scpk-model/src/natives.rs', 'crates/scpk-model/src/system.rs', 'worker/deps/**') }}
           restore-keys: |
-            test-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.shard }}-
-            test-cache-v2-${{ runner.os }}-${{ runner.arch }}-
+            test-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ matrix.shard }}-
+            test-cache-v3-${{ runner.os }}-${{ runner.arch }}-
       # Shard 3 always runs the shared protocol suites. Other shards reuse a cache
       # hit because the helper JARs depend only on worker/ sources. Exclude build output
       # so the cache's post-build hash matches its initial key.
@@ -154,19 +156,6 @@ jobs:
         with:
           path: worker/target/embed-helpers
           key: worker-jars-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/**', '!worker/**/target/**', '!worker/.bsp/**', '!worker/.scpk/**') }}
-      # The bootstrap script checks the archive against its pin on every use.
-      - name: Cache the scpk bootstrap archive
-        if: matrix.shard == 3 || steps.worker-jars.outputs.cache-hit != 'true'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/scpk/bootstrap/*.tar.gz
-          key: scpk-bootstrap-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/bootstrap/SHA256SUMS') }}
-      - name: Build the JVM helpers
-        if: matrix.shard == 3 || steps.worker-jars.outputs.cache-hit != 'true'
-        run: worker/build.sh
-      - name: Test the Scala and Java helpers
-        if: matrix.shard == 3
-        run: worker/bootstrap/scpk test --frozen
       # Project Leyden AOT caches for compile-worker (JDK 25+), keyed by runner
       # OS/arch, resolved JDK release file, and worker inputs.
       - id: jdk-id
@@ -181,6 +170,30 @@ jobs:
           restore-keys: |
             aot-${{ runner.os }}-${{ runner.arch }}-${{ steps.jdk-id.outputs.hash }}-
             aot-${{ runner.os }}-${{ runner.arch }}-
+      # The bootstrap script checks the archive against its pin on every use.
+      - name: Cache the scpk bootstrap archive
+        if: matrix.shard == 3 || steps.worker-jars.outputs.cache-hit != 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/scpk/bootstrap/*.tar.gz
+          key: scpk-bootstrap-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/bootstrap/SHA256SUMS') }}
+      # The bootstrap CLI embeds different JARs from the checkout. Keep its
+      # classpath (including mtimes) with its AOT archive, separate from nextest.
+      - name: Cache worker dependencies and bootstrap AOT
+        if: matrix.shard == 3 || steps.worker-jars.outputs.cache-hit != 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/scpk/worker/coursier
+            ~/.cache/scpk/worker/helpers/*.jar
+            ~/.cache/scpk/worker/aot/*.aot
+          key: worker-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.jdk-id.outputs.hash }}-${{ hashFiles('worker/scpk-lock.yaml', 'worker/bootstrap/SHA256SUMS') }}
+      - name: Build the JVM helpers
+        if: matrix.shard == 3 || steps.worker-jars.outputs.cache-hit != 'true'
+        run: SCPK_CACHE_DIR="$HOME/.cache/scpk/worker" COURSIER_CACHE="$HOME/.cache/scpk/worker/coursier" worker/build.sh
+      - name: Test the Scala and Java helpers
+        if: matrix.shard == 3
+        run: SCPK_CACHE_DIR="$HOME/.cache/scpk/worker" COURSIER_CACHE="$HOME/.cache/scpk/worker/coursier" worker/bootstrap/scpk test --frozen
       - run: SCPK_AOT_DIR="$HOME/.cache/scpk/aot" cargo nextest run -P ci --no-fail-fast --partition hash:${{ matrix.shard }}/${{ strategy.job-total }}
       # Exercise real delivery tools once, reusing the compiled CLI and helpers.
       - name: Provision Jib CLI and nFPM
