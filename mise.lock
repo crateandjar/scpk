@@ -210,6 +210,35 @@ specifiers = ["1.100.1"]
 [tools.rust.options]
 components = "clippy,rustfmt"
 
+[[tools.sbt]]
+version = "2.0.11"
+backend = "github:sbt/sbt"
+specifiers = ["2.0.11"]
+
+[tools.sbt."platforms.linux-arm64"]
+checksum = "sha256:d8409a244e97c3839f27c4f435f49421196c126a450d30f4cf53522d39e3c379"
+checksum_source = "mise-versions"
+url = "https://github.com/sbt/sbt/releases/download/v2.0.11/sbt-2.0.11.tgz"
+url_api = "https://api.github.com/repos/sbt/sbt/releases/assets/652474942"
+
+[tools.sbt."platforms.linux-x64"]
+checksum = "sha256:d8409a244e97c3839f27c4f435f49421196c126a450d30f4cf53522d39e3c379"
+checksum_source = "mise-versions"
+url = "https://github.com/sbt/sbt/releases/download/v2.0.11/sbt-2.0.11.tgz"
+url_api = "https://api.github.com/repos/sbt/sbt/releases/assets/652474942"
+
+[tools.sbt."platforms.macos-arm64"]
+checksum = "sha256:d8409a244e97c3839f27c4f435f49421196c126a450d30f4cf53522d39e3c379"
+checksum_source = "mise-versions"
+url = "https://github.com/sbt/sbt/releases/download/v2.0.11/sbt-2.0.11.tgz"
+url_api = "https://api.github.com/repos/sbt/sbt/releases/assets/652474942"
+
+[tools.sbt."platforms.macos-x64"]
+checksum = "sha256:d8409a244e97c3839f27c4f435f49421196c126a450d30f4cf53522d39e3c379"
+checksum_source = "mise-versions"
+url = "https://github.com/sbt/sbt/releases/download/v2.0.11/sbt-2.0.11.tgz"
+url_api = "https://api.github.com/repos/sbt/sbt/releases/assets/652474942"
+
 [[tools.shellcheck]]
 version = "0.11.0"
 backend = "aqua:koalaman/shellcheck"

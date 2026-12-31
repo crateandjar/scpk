@@ -11,7 +11,7 @@ description: >-
 
 Run `mise status` in a new worktree to inspect the selected tools, skipped configs and lockfile offline. Set `MISE_PROMPT=0` in unattended shells so missing trust fails immediately.
 
-Tools are declared in `mise.toml` and resolved in `mise.lock` (Rust with `rustfmt`, `clippy`, and `mr_boxington = true`, `mr-boxington`, Java 25, `coursier` for `crates/scpk/tests/integration/install.rs` Coursier-cache interop tests, `shellcheck`, `arbitre`, `cargo-nextest`, `node` 26, `aube`, `cargo-about`). Prefer `mise trust --worktrees` once per repo so all worktrees trust `mise.toml`, with `MISE_TRUSTED_CONFIG_PATHS=$PWD/mise.toml mise ...` as fallback in untrusted or sandboxed worktrees.
+Tools are declared in `mise.toml` and resolved in `mise.lock` (Rust with `rustfmt`, `clippy`, and `mr_boxington = true`, `mr-boxington`, Java 25, `sbt` for the live import test and comparison benchmarks, `coursier` for `crates/scpk/tests/integration/install.rs` Coursier-cache interop tests, `shellcheck`, `arbitre`, `cargo-nextest`, `node` 26, `aube`, `cargo-about`). Prefer `mise trust --worktrees` once per repo so all worktrees trust `mise.toml`, with `MISE_TRUSTED_CONFIG_PATHS=$PWD/mise.toml mise ...` as fallback in untrusted or sandboxed worktrees.
 
 ## Tool updates
 - Run `mise lock` after editing tool pins, or `mise lock --bump` to refresh floating versions. Check `mise lock --check` and include the lockfile in the change.
@@ -50,7 +50,7 @@ Tools are declared in `mise.toml` and resolved in `mise.lock` (Rust with `rustfm
   mise run worker
   ```
   Stale jars cause failures that look like Rust bugs (e.g., BSP "unknown method").
-- Use `mise exec -- worker/bootstrap/scpk install` to refresh the build lock after changing dependencies. To run the protocol tests after a build, use `SCPK_IT_SKIP_BUILD=1 mise exec -- worker/it/run.sh`.
+- Use `mise exec -- worker/bootstrap/scpk install` to refresh the build lock after changing dependencies. To run the protocol tests after a build, install `jq` separately and use `SCPK_IT_SKIP_BUILD=1 mise exec -- worker/it/run.sh`.
 
 ## Cross-Worktree Rust Caching (`mr-boxington` / `mbx`)
 - `mr-boxington` (`mbx`) is configured project-scoped in `mise.toml` (`rust = { ..., mr_boxington = true }` and a pinned `mr-boxington` version):

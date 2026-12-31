@@ -1,7 +1,8 @@
 ---
 name: scpk-helper-jars
 description: >-
-  Use whenever a change touches worker/ (compile-worker, test-runner), worker/bootstrap/,
+  Use for any change under worker/ including build.sh, bootstrap/, module and workspace
+  manifests, scpk-lock.yaml and deps/helpers.lock.json. Also use for changes to
   scripts/prepare-release.sh, .github/workflows/release.yml, crates/scpk-jvm/build.rs, or helper code
   (crates/scpk-jvm/src/helpers.rs). Covers embedded helper JARs and the release flow.
 ---

@@ -44,11 +44,12 @@ SCPK_IT_SKIP_BUILD=1 mise exec -- worker/it/run.sh  # also needs jq
 with its embedded helpers and the daemon disabled. The first invocation downloads
 the host archive with curl. Every invocation checks the archive in
 `$XDG_CACHE_HOME/scpk/bootstrap` (default `~/.cache/scpk/bootstrap`) against the
-committed SHA-256 pin before extracting it. The build and tests use a frozen lock.
-No system scpk or sbt installation is needed.
+committed SHA-256 pin before extracting it. The workspace build and `worker-test` use a frozen
+lock. The protocol tests in `it/run.sh` fetch fixture dependencies separately with
+`cs fetch`. Neither command requires a system scpk or sbt installation.
 
 `worker/build.sh` stages both plain JARs in `worker/target/embed-helpers/` and
-preserves unchanged files. The adjacent `version.txt` lets development builds reject
+preserves timestamps on unchanged JARs. The adjacent `version.txt` lets development builds reject
 stale output. Cargo embeds only the JARs. See [releasing](../internal-docs/releasing.md)
 for how to advance the bootstrap version and verify a clean rebuild.
 

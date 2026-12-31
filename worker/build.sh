@@ -5,7 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 out=target/embed-helpers
 mkdir -p "$out"
-rm -f "$out/.worker-tree-sha"
+# Invalidate checkout discovery until both JARs have staged successfully.
+rm -f "$out/.worker-tree-sha" "$out/version.txt"
 version=$(sed -n 's/^    version: //p' scpk-workspace.yaml)
 [[ -n "$version" ]] || { echo "Missing helper version" >&2; exit 1; }
 bootstrap/scpk package --frozen
@@ -14,8 +15,9 @@ trap 'rm -rf "$stage"' EXIT
 cp ".scpk/out/scpk-compile-worker@jvm-3/package/scpk-compile-worker_3-$version.jar" "$stage/scpk-compile-worker.jar"
 cp ".scpk/out/scpk-test-runner@jvm/package/scpk-test-runner-$version.jar" "$stage/scpk-test-runner.jar"
 printf '%s\n' "$version" > "$stage/version.txt"
-for file in scpk-compile-worker.jar scpk-test-runner.jar version.txt; do
+for file in scpk-compile-worker.jar scpk-test-runner.jar; do
   if ! cmp -s "$stage/$file" "$out/$file"; then
     mv -f "$stage/$file" "$out/$file"
   fi
 done
+mv "$stage/version.txt" "$out/version.txt"
