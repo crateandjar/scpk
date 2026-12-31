@@ -19,15 +19,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
+  contracts:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.changes.outputs.docs_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Check CLI contract compatibility
+      - name: Check CLI contract compatibility and identify docs-only changes
+        id: changes
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -36,8 +39,20 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == push ]] && ! git rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
             BASE=$(git rev-parse -q --verify HEAD^ || git rev-parse HEAD)
             echo "Previous push commit unavailable. Comparing contracts against $BASE."
+          # The MCP schema test reads docs/ide/mcp.md. Run tests on unknown bases too.
+          elif git diff --quiet --no-renames "$BASE" HEAD -- . ':!docs' ':!internal-docs' ':!README.md' &&
+               git diff --quiet "$BASE" HEAD -- docs/ide/mcp.md; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
           fi
           python3 -B scripts/check_contracts.py "$BASE"
+
+  lint:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check Rust toolchain matches mise.toml
         run: |
           python3 - << 'PY'
@@ -100,12 +115,14 @@ jobs:
   # standard runner, so they are spread over parallel shards (nextest's `count:` partitioning
   # distributes each test binary evenly across shards).
   test:
+    needs: contracts
+    if: needs.contracts.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -163,10 +180,10 @@ jobs:
           restore-keys: |
             aot-${{ runner.os }}-${{ runner.arch }}-${{ steps.jdk-id.outputs.hash }}-
             aot-${{ runner.os }}-${{ runner.arch }}-
-      - run: SCPK_AOT_DIR="$HOME/.cache/scpk/aot" cargo nextest run --no-fail-fast --partition count:${{ matrix.shard }}/4
+      - run: SCPK_AOT_DIR="$HOME/.cache/scpk/aot" cargo nextest run --no-fail-fast --partition count:${{ matrix.shard }}/${{ strategy.job-total }}
       # Exercise real delivery tools once, reusing the compiled CLI and helpers.
       - name: Provision Jib CLI and nFPM
-        if: matrix.shard == 4
+        if: matrix.shard == 2
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSL --retry 3 -o jib.zip https://github.com/GoogleContainerTools/jib/releases/download/v0.14.0-cli/jib-jre-0.14.0.zip
@@ -179,7 +196,7 @@ jobs:
           echo "$PWD/jib-0.14.0/bin" >> "$GITHUB_PATH"
           echo "$PWD/tools" >> "$GITHUB_PATH"
       - name: Verify app image, OCI layout and Debian package
-        if: matrix.shard == 4
+        if: matrix.shard == 2
         run: |
           cargo build --locked -p scpk
           # The build target may resolve outside the checkout.

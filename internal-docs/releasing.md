@@ -48,7 +48,11 @@ Before the first tag, restrict creation, updates and deletion of `v*` tags and e
 
 ## Dry runs
 
-On a pull request that changes the workflow or the release scripts, or when run by hand from the Actions tab (even on a tag), the workflow does everything except create the release. Only a pushed tag creates one. The archives are named `scpk-dev-<target>.tar.gz` and kept as run artifacts.
+Pull requests that change the release workflow, preparation script or license configuration build and smoke-test Linux x86_64, Linux arm64 and macOS arm64. The Linux jobs run on GitHub-hosted runners. The Mac job uses Blacksmith's 6-vCPU macOS 15 runner.
+
+To verify Intel macOS before tagging, run the workflow manually from the Actions tab on the branch. Manual runs and tag pushes build both Mac targets in one Cargo invocation on the same arm64 runner and package them separately.
+
+Dry runs keep `scpk-dev-<target>.tar.gz` archives as workflow artifacts. Only a pushed tag creates a draft, even if you select a tag for a manual run.
 
 ## Between releases
 
