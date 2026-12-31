@@ -137,15 +137,17 @@ jobs:
         with:
           cache-generation: scpk-test-v2
           incremental: false
-      # The tests' shared cache (~/.cache/scpk/test-cache: coursier-cache and fixture-locks),
-      # kept between runs so release artifacts are downloaded once and fixture locks are reused.
+      # Persist HTTPS dependencies and fixture locks only. Local HTTP fixture servers
+      # reuse ephemeral ports and may serve different bytes at the same Maven URL.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: ~/.cache/scpk/test-cache
-          key: test-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.shard }}-${{ hashFiles('Cargo.lock', 'crates/scpk/tests/**', 'crates/scpk-resolve/src/install/**', 'crates/scpk-model/src/lockfile.rs', 'crates/scpk-model/src/natives.rs', 'crates/scpk-model/src/system.rs', 'worker/deps/**') }}
+          path: |
+            ~/.cache/scpk/test-cache/coursier-cache/https
+            ~/.cache/scpk/test-cache/fixture-locks
+          key: test-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ matrix.shard }}-${{ hashFiles('Cargo.lock', 'crates/scpk/tests/**', 'crates/scpk-resolve/src/install/**', 'crates/scpk-model/src/lockfile.rs', 'crates/scpk-model/src/natives.rs', 'crates/scpk-model/src/system.rs', 'worker/deps/**') }}
           restore-keys: |
-            test-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.shard }}-
-            test-cache-v2-${{ runner.os }}-${{ runner.arch }}-
+            test-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ matrix.shard }}-
+            test-cache-v3-${{ runner.os }}-${{ runner.arch }}-
       # Shard 3 always runs the shared protocol suites. Other shards reuse a cache
       # hit because the helper JARs depend only on worker/ sources. Exclude build output
       # so the cache's post-build hash matches its initial key.
