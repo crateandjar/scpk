@@ -20,6 +20,47 @@ pub(crate) fn scpk_cache_dir_from(override_dir: Option<&OsStr>, platform_cache: 
     platform_cache.map(|c| c.join("scpk"))
 }
 
+/// Absolute v1 root for inspection and file selection, including relative COURSIER_CACHE.
+pub fn artifact_dir() -> std::io::Result<PathBuf> {
+    std::path::absolute(cache_dir())
+}
+
+/// The retired JVM resolver predates the scpk rename. Respect isolation when the
+/// caller overrides the cache root instead of probing the real user cache.
+pub fn legacy_resolver_dir() -> Option<PathBuf> {
+    if env::var_os(SCPK_CACHE_DIR_ENV).is_some_and(|v| !v.is_empty()) {
+        scpk_cache_dir().map(|dir| dir.join("resolver"))
+    } else {
+        dirs::cache_dir().map(|dir| dir.join("scpm").join("resolver"))
+    }
+}
+
+/// Manual cleanup has stricter boundaries than eviction after writing an
+/// archive to a configured directory. Missing roots are a no-op.
+pub fn check_cleanup_root(path: &Path, artifacts: &Path) -> std::io::Result<()> {
+    use std::io;
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+        Ok(meta) if !meta.is_dir() => return Err(io::Error::other("expected a directory, refusing links")),
+        _ => {}
+    }
+    let resolved = path.canonicalize()?;
+    if resolved.components().any(|part| part.as_os_str() == ".scpk") {
+        return Err(io::Error::other("inside a workspace .scpk directory"));
+    }
+    check_outside_artifacts(&resolved, artifacts)
+}
+
+/// Both automatic and manual cleanup must preserve the shared artifact cache,
+/// even if a cache override reaches it through an alias.
+pub fn check_outside_artifacts(resolved: &Path, artifacts: &Path) -> std::io::Result<()> {
+    if artifacts.try_exists()? && resolved.starts_with(artifacts.canonicalize()?) {
+        return Err(std::io::Error::other("inside the shared Coursier cache"));
+    }
+    Ok(())
+}
+
 /// The coursier cache directory: `COURSIER_CACHE`, the legacy `~/.coursier/cache/v1` if it
 /// exists, then the platform default.
 pub fn cache_dir() -> PathBuf {

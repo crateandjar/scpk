@@ -241,6 +241,7 @@ const CLI_PAGES = [
   { file: 'cli/ci.md', marker: 'CLI:ci', calls: [['ci']] },
   { file: 'cli/run.md', marker: 'CLI:run', calls: [['run']] },
   { file: 'cli/console.md', marker: 'CLI:console', calls: [['console']] },
+  { file: 'cli/cache.md', marker: 'CLI:cache', calls: [['cache'], ['cache', 'dir'], ['cache', 'info'], ['cache', 'prune'], ['cache', 'clean']] },
   { file: 'cli/daemon.md', marker: 'CLI:daemon', calls: [['daemon'], ['daemon', 'ls'], ['daemon', 'top'], ['daemon', 'stop'], ['daemon', 'logs']] },
   { file: 'cli/mcp.md', marker: 'CLI:mcp', calls: [['mcp']] },
   { file: 'cli/bsp.md', marker: 'CLI:bsp', calls: [['bsp']] },

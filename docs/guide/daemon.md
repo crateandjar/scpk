@@ -37,6 +37,8 @@ When running on **JDK 25 or newer**, `scpk` automatically generates and uses Pro
 
 The cache lives in `<cache>/scpk/aot/` (overridable via `SCPK_AOT_DIR`). If a cached archive becomes incompatible (or conflicting JVM flags like `-javaagent:` or `-Xshare:` are present), `scpk` invalidates the stale archive or skips AOT automatically.
 
+Use [`scpk cache info`](/cli/cache) to check disk usage and retention limits. Preview cleanup with `scpk cache prune --aot --dry-run`.
+
 To disable Leyden AOT caching explicitly:
 
 ```bash

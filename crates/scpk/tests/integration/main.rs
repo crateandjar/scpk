@@ -1,4 +1,5 @@
 mod bsp;
+mod cache;
 mod cli;
 mod compile;
 mod deps;

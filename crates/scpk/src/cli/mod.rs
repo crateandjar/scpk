@@ -2,6 +2,7 @@
 
 mod args;
 mod build;
+mod cache;
 mod deps;
 mod monitor;
 mod query;
@@ -242,6 +243,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
             },
             use_daemon,
         ),
+        Command::Cache { action } => cache::run(action, cli.json),
         Command::Daemon { action } => build::daemon(cli.json, action),
         Command::Bsp => build::bsp(start, use_daemon),
         Command::Mcp => build::mcp(start, use_daemon),

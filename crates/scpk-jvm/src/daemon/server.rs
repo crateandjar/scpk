@@ -216,6 +216,8 @@ pub fn serve(args: ServeArgs) -> Result<(), WorkerError> {
             None => return Ok(()),
         }
     };
+    // The client that materialized the worker JAR can exit before this daemon.
+    let _helper = args.classpath.first().and_then(|path| crate::cache::reader(path).ok());
     redirect_output(&p.log);
     if UnixStream::connect(&p.sock).is_ok() {
         eprintln!("a daemon is already serving {}", p.sock.display());

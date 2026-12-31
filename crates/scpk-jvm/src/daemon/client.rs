@@ -115,6 +115,13 @@ pub fn connect_or_start(
             .stdin(std::process::Stdio::null())
             .stdout(log.try_clone().map_err(|e| setup(&p.log, e))?)
             .stderr(log);
+        // Resolve relative overrides before changing the daemon's working directory.
+        if let Some(aot) = crate::aot::cache_dir() {
+            cmd.env(crate::aot::AOT_DIR_ENV, aot);
+        }
+        if let Ok(artifacts) = scpk_fs::cache::artifact_dir() {
+            cmd.env("COURSIER_CACHE", artifacts);
+        }
         // SAFETY: setsid is async-signal-safe. Its own session: no controlling terminal, so a
         // Ctrl-C or a closed terminal doesn't stop it.
         unsafe {

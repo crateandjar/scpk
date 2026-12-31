@@ -1,6 +1,7 @@
 //! Application operations shared by scpk frontends.
 
 pub mod build;
+pub mod cache;
 pub mod contracts;
 pub mod daemon;
 pub mod deps;

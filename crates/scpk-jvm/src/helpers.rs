@@ -130,6 +130,11 @@ pub fn jars(helper: Helper) -> Result<Jars, HelperError> {
     })?;
     let dir = cache_dir()?;
     let (path, _) = materialize_embedded(&dir, emb, false)?;
+    if pin(helper, &path).is_err() {
+        // A concurrent clean may have won the race between verification and pinning.
+        materialize_embedded(&dir, emb, false)?;
+        pin(helper, &path).map_err(|e| HelperError::Setup(format!("cannot pin {}: {e}", path.display())))?;
+    }
     Ok(Jars { paths: vec![path], notice: None, pinned: Some(vec![emb.sha256.to_string()]) })
 }
 
@@ -310,10 +315,100 @@ fn verify_cached_in(helpers_dir: Option<&Path>) -> Result<VerifyReport, HelperEr
     Ok(report)
 }
 
+/// Helper paths are passed around independently of Jars, including to long-lived
+/// servers. Keep a shared handle for the process lifetime (at most two embeds).
+fn pin(helper: Helper, path: &Path) -> std::io::Result<()> {
+    static WORKER: Mutex<Option<fs::File>> = Mutex::new(None);
+    static RUNNER: Mutex<Option<fs::File>> = Mutex::new(None);
+    let mut slot = scpk_fs::lock(match helper {
+        Helper::CompileWorker => &WORKER,
+        Helper::TestRunner => &RUNNER,
+    });
+    if slot.as_ref().is_none_or(|f| !fs_util::is_current(f, path)) {
+        *slot = helper_reader(path, crate::cache::reader(path))?;
+    }
+    Ok(())
+}
+
+/// A missing generation or a busy cleaner must trigger the materialization retry.
+/// On filesystems without advisory locks, keep using the verified JAR if readable.
+fn helper_reader(path: &Path, reader: std::io::Result<fs::File>) -> std::io::Result<Option<fs::File>> {
+    use std::io::ErrorKind;
+    match reader {
+        Ok(file) => Ok(Some(file)),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::WouldBlock) => Err(e),
+        Err(_) => fs::File::open(path).map(|_| None),
+    }
+}
+
+/// Group JARs and their verdicts and partial downloads under the materializer's
+/// lock. Pruning always retains this binary's embedded versions.
+pub fn prune(dir: &Path, age: Option<std::time::Duration>, dry_run: bool) -> std::io::Result<crate::cache::Cleanup> {
+    use crate::cache::{Cleanup, Entry, entries, exclusive, hex_key, publication_lock};
+    let mut groups = std::collections::BTreeMap::<String, Vec<Entry>>::new();
+    for file in entries(dir)? {
+        let Some(name) = file.path.file_name().and_then(|s| s.to_str()) else { continue };
+        let jar = match name.strip_prefix('.') {
+            Some(s) => s.strip_suffix(".scpk-sha256").or_else(|| s.strip_suffix(".part")),
+            None => Some(name),
+        };
+        if let Some(sha) = jar.and_then(|s| s.strip_suffix(".jar")).filter(|s| hex_key(s, 64)) {
+            groups.entry(sha.to_owned()).or_default().push(file);
+        }
+    }
+    let mut report = Cleanup::default();
+    for (sha, files) in groups {
+        if let Some(age) = age
+            && (Helper::ALL.into_iter().filter_map(embedded_helper).any(|e| e.sha256 == sha)
+                || files.iter().any(|f| !f.old(age)))
+        {
+            continue;
+        }
+        let jar = dir.join(format!("{sha}.jar"));
+        let local = embedded_dest_lock(&jar);
+        let _guard = scpk_fs::lock(&local);
+        let lock_path = fs_util::lock_path(&jar);
+        let Some(_publication) = publication_lock(&lock_path, dry_run)? else {
+            report.skipped += files.len();
+            continue;
+        };
+        let _reader = if files.iter().any(|f| f.path == jar) {
+            let Some(reader) = exclusive(&jar)? else {
+                report.skipped += files.len();
+                continue;
+            };
+            Some(reader)
+        } else {
+            None
+        };
+        for file in files {
+            report.remove(&file, dry_run)?;
+        }
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use sha2::Digest as _;
+
+    #[test]
+    fn pinning_tolerates_unsupported_locks_but_retries_cleanup_races() {
+        use std::io::ErrorKind;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("helper.jar");
+        fs::write(&path, b"jar").unwrap();
+        assert!(helper_reader(&path, Err(ErrorKind::Unsupported.into())).unwrap().is_none());
+        for kind in [ErrorKind::WouldBlock, ErrorKind::NotFound] {
+            assert_eq!(helper_reader(&path, Err(kind.into())).unwrap_err().kind(), kind);
+        }
+        let reader = helper_reader(&path, crate::cache::reader(&path)).unwrap().unwrap();
+        assert!(crate::cache::exclusive(&path).unwrap().is_none());
+        drop(reader);
+        fs::remove_file(&path).unwrap();
+        assert_eq!(helper_reader(&path, Err(ErrorKind::Unsupported.into())).unwrap_err().kind(), ErrorKind::NotFound);
+    }
 
     #[test]
     fn embedded_helpers_materialize_verify_and_repair_atomically() {

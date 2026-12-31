@@ -120,7 +120,7 @@ pub fn worker_stack_option_from(stack: Option<&str>) -> Result<String, WorkerErr
     Ok(format!("-Xss{stack}"))
 }
 
-fn parse_size_min(s: &str, min_bytes: u64) -> Option<u64> {
+pub(crate) fn parse_size_min(s: &str, min_bytes: u64) -> Option<u64> {
     let digits = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
     let n: u64 = s[..digits].parse().ok()?;
     let unit = match s[digits..].to_ascii_lowercase().as_str() {

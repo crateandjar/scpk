@@ -20,6 +20,7 @@ pub struct Explanation {
     #[serde(skip_serializing_if = "indexmap::IndexMap::is_empty")]
     pub include: indexmap::IndexMap<String, Vec<String>>,
     pub user_config: UserConfigInfo,
+    pub aot_limits: Option<crate::cache::Limits>,
     pub proxy: ProxyInfo,
     pub repositories: Vec<RepoExplanation>,
     /// Settings of other tools that would have applied to these repositories.
@@ -125,6 +126,10 @@ pub fn explain(ws: &Workspace) -> Result<Explanation, InstallError> {
         &|var| std::env::var(var).ok(),
         locations.home.as_deref(),
     );
+    match crate::cache::limits() {
+        Ok(limits) => e.aot_limits = Some(limits),
+        Err(error) => e.warnings.push(error.message),
+    }
     e.include.clone_from(&ws.config.include);
     let file = ws.setting_file("repositories");
     if file != scpk_model::config::WORKSPACE_FILE {
@@ -239,6 +244,7 @@ fn build(
         .collect();
     Explanation {
         include: Default::default(),
+        aot_limits: None,
         user_config: UserConfigInfo { path: machine.path.as_deref().map(shown), exists: machine.exists },
         proxy: ProxyInfo { settings: proxy.cloned() },
         repositories,
@@ -332,6 +338,9 @@ pub fn render(e: &Explanation) -> String {
         (None, _) => "none (no config directory)".to_string(),
     };
     let _ = writeln!(out, "{:width$}  {config}", "config");
+    if let Some(limits) = e.aot_limits {
+        let _ = writeln!(out, "{:width$}  {limits}", "aot");
+    }
     for (file, keys) in &e.include {
         let _ = writeln!(out, "{:width$}  {file} ({})", "include", keys.join(", "));
     }

@@ -77,6 +77,7 @@ export const sidebar: DefaultTheme.Sidebar = [
       { text: 'scpk ci', link: '/cli/ci' },
       { text: 'scpk run', link: '/cli/run' },
       { text: 'scpk console', link: '/cli/console' },
+      { text: 'scpk cache', link: '/cli/cache' },
       { text: 'scpk daemon', link: '/cli/daemon' },
       { text: 'scpk mcp', link: '/cli/mcp' },
       { text: 'scpk bsp', link: '/cli/bsp' },

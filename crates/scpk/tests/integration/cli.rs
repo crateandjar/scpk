@@ -1769,6 +1769,7 @@ fn config_explain_shows_machine_settings_and_ignored_sources() {
         let mut cmd = scpk(dir.path());
         cmd.env("SCPK_CONFIG", &config)
             .env("MAVEN_HOME", &maven)
+            .env("SCPK_AOT_MAX_SIZE", "128m")
             .env("NEXUS_TOKEN", "s3cret-token")
             .env_remove("ACME_TOKEN")
             .env_remove("COURSIER_MAVEN_SETTINGS")
@@ -1794,6 +1795,7 @@ fn config_explain_shows_machine_settings_and_ignored_sources() {
     );
 
     let json: serde_json::Value = serde_json::from_str(&explain(true)).unwrap();
+    assert_eq!(json["aotLimits"]["maxBytes"], 128 << 20);
     assert_eq!(json["repositories"][0]["effectiveUrl"], "https://nexus.example/m/");
     assert_eq!(
         json["repositories"][1]["credentials"]["secret"],

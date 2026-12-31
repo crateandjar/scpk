@@ -14,6 +14,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
+mod prune;
+pub use prune::{Limits, parse_age, parse_size, prune};
+
 use crate::helpers::Helper;
 use crate::jdk::{Java, kill_process_group};
 use scpk_fs::fs_util;
@@ -68,6 +71,7 @@ impl Drop for InProcessGuard {
 #[derive(Debug, Clone)]
 pub struct AotArchive {
     pub path: PathBuf,
+    _reader: std::sync::Arc<File>,
     lock_path: PathBuf,
     len: u64,
     modified: Option<SystemTime>,
@@ -263,7 +267,7 @@ pub fn invalidate_cache(archive: &AotArchive) {
     else {
         return;
     };
-    let Ok(true) = fs_util::try_lock(&lock_file) else {
+    let Ok(Some(_lock)) = fs_util::lock_opened(lock_file, &archive.lock_path) else {
         return;
     };
     if let Ok(meta) = fs::metadata(&archive.path)
@@ -276,9 +280,11 @@ pub fn invalidate_cache(archive: &AotArchive) {
 }
 
 fn archive_stamp(path: &Path, lock_path: &Path) -> Option<AotArchive> {
-    let meta = fs::metadata(path).ok()?;
+    let reader = crate::cache::reader(path).ok()?;
+    let meta = reader.metadata().ok()?;
     (meta.is_file() && meta.len() > 0).then(|| AotArchive {
         path: path.to_path_buf(),
+        _reader: std::sync::Arc::new(reader),
         lock_path: lock_path.to_path_buf(),
         len: meta.len(),
         modified: meta.modified().ok(),
@@ -323,16 +329,6 @@ fn touch_existing_no_fd(path: &Path) -> std::io::Result<bool> {
     if err.raw_os_error() == Some(libc::ENOENT) { Ok(false) } else { Err(err) }
 }
 
-fn helper_group(stem: &str) -> &str {
-    for helper in Helper::ALL {
-        let name = helper.name();
-        if stem.starts_with(name) && stem[name.len()..].starts_with('-') {
-            return name;
-        }
-    }
-    stem.rsplit_once('-').map_or(stem, |(prefix, _)| prefix)
-}
-
 fn is_temp_leftover_name(name: &str) -> bool {
     name.contains(".aot.tmp-")
 }
@@ -369,158 +365,6 @@ pub fn inspect_cache_dir(dir: &Path) -> CacheInspection {
 
 fn is_stale(mtime: Option<SystemTime>, now: SystemTime, stale_age: Duration) -> bool {
     mtime.is_some_and(|t| now.duration_since(t).is_ok_and(|age| age > stale_age))
-}
-
-fn try_evict_archive(aot_path: &Path, lock_path: &Path) -> bool {
-    let Some(_in_process) = InProcessGuard::try_acquire(aot_path) else {
-        return false;
-    };
-    let Ok(lock_file) = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(lock_path) else {
-        return false;
-    };
-    if !matches!(fs_util::try_lock(&lock_file), Ok(true)) {
-        return false;
-    }
-    let aot_removed = match fs::remove_file(aot_path) {
-        Ok(()) => true,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
-        Err(_) => false,
-    };
-    if !aot_removed {
-        return false;
-    }
-    let _ = fs::remove_file(lock_path);
-    drop(lock_file);
-    true
-}
-
-struct CacheEntry {
-    aot_path: PathBuf,
-    lock_path: PathBuf,
-    helper: String,
-    len: u64,
-    last_used: SystemTime,
-    is_keep: bool,
-    evicted: bool,
-}
-
-/// Enforces per-helper count and total byte-size LRU caps across `dir` (never evicting
-/// `keep_path`), and removes stale `.aot.tmp-*` / orphan `.lock` leftovers older than `stale_age`.
-fn prune_cache_in(dir: &Path, keep_path: Option<&Path>, max_bytes: u64, max_per_helper: usize, stale_age: Duration) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let now = SystemTime::now();
-    let mut existing_aots: HashSet<PathBuf> = HashSet::new();
-    let mut lock_files: Vec<(PathBuf, Option<SystemTime>)> = Vec::new();
-    let mut lock_mtimes: HashMap<PathBuf, SystemTime> = HashMap::new();
-    let mut temp_files: Vec<(PathBuf, Option<SystemTime>)> = Vec::new();
-    let mut raw_aots: Vec<(PathBuf, u64, Option<SystemTime>)> = Vec::new();
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        let Some(name_os) = path.file_name() else {
-            continue;
-        };
-        let name = name_os.to_string_lossy();
-        if path.extension().is_some_and(|e| e == "aot") {
-            existing_aots.insert(path.clone());
-            raw_aots.push((path, meta.len(), meta.modified().ok()));
-        } else if path.extension().is_some_and(|e| e == "lock") {
-            let mtime = meta.modified().ok();
-            if let Some(t) = mtime {
-                lock_mtimes.insert(path.clone(), t);
-            }
-            lock_files.push((path, mtime));
-        } else if is_temp_leftover_name(&name) {
-            temp_files.push((path, meta.modified().ok()));
-        }
-    }
-
-    for (tmp_path, mtime) in temp_files {
-        if is_stale(mtime, now, stale_age) {
-            let _ = fs::remove_file(&tmp_path);
-        }
-    }
-
-    for (lock_path, mtime) in lock_files {
-        let aot_path = lock_path.with_extension("aot");
-        if existing_aots.contains(&aot_path) || !is_stale(mtime, now, stale_age) {
-            continue;
-        }
-        let Some(_in_process) = InProcessGuard::try_acquire(&aot_path) else {
-            continue;
-        };
-        let Ok(lock_file) = OpenOptions::new().read(true).write(true).open(&lock_path) else {
-            continue;
-        };
-        if matches!(fs_util::try_lock(&lock_file), Ok(true)) && !aot_path.exists() {
-            let _ = fs::remove_file(&lock_path);
-        }
-        drop(lock_file);
-    }
-
-    let mut total_bytes: u64 = 0;
-    let mut helper_counts: HashMap<String, usize> = HashMap::new();
-    let mut archives: Vec<CacheEntry> = raw_aots
-        .into_iter()
-        .map(|(aot_path, len, aot_mtime)| {
-            let lock_path = aot_path.with_extension("lock");
-            let lock_mtime = lock_mtimes.get(&lock_path).copied();
-            let last_used = match (aot_mtime, lock_mtime) {
-                (Some(a), Some(l)) => a.max(l),
-                (Some(a), None) => a,
-                (None, Some(l)) => l,
-                (None, None) => UNIX_EPOCH,
-            };
-            let stem = aot_path.file_stem().and_then(OsStr::to_str).unwrap_or("");
-            let helper = helper_group(stem).to_string();
-            let is_keep = keep_path.is_some_and(|k| k == aot_path);
-            total_bytes = total_bytes.saturating_add(len);
-            *helper_counts.entry(helper.clone()).or_insert(0) += 1;
-            CacheEntry { aot_path, lock_path, helper, len, last_used, is_keep, evicted: false }
-        })
-        .collect();
-
-    archives.sort_by(|a, b| a.last_used.cmp(&b.last_used).then_with(|| a.aot_path.cmp(&b.aot_path)));
-
-    for entry in &mut archives {
-        if entry.is_keep {
-            continue;
-        }
-        let count = helper_counts.get(&entry.helper).copied().unwrap_or(0);
-        if count <= max_per_helper {
-            continue;
-        }
-        if try_evict_archive(&entry.aot_path, &entry.lock_path) {
-            entry.evicted = true;
-            total_bytes = total_bytes.saturating_sub(entry.len);
-            if let Some(c) = helper_counts.get_mut(&entry.helper) {
-                *c = c.saturating_sub(1);
-            }
-        }
-    }
-
-    if total_bytes > max_bytes {
-        for entry in &mut archives {
-            if total_bytes <= max_bytes {
-                break;
-            }
-            if entry.evicted || entry.is_keep {
-                continue;
-            }
-            if try_evict_archive(&entry.aot_path, &entry.lock_path) {
-                entry.evicted = true;
-                total_bytes = total_bytes.saturating_sub(entry.len);
-            }
-        }
-    }
 }
 
 fn ambient_java_options(clear_env: bool) -> Vec<(&'static str, String)> {
@@ -605,9 +449,7 @@ fn prepare_cache_in_with(
 
     let _in_process = InProcessGuard::try_acquire(&aot_path)?;
     let lock_file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path).ok()?;
-    if !fs_util::try_lock(&lock_file).ok()? {
-        return None;
-    }
+    let lock_file = fs_util::lock_opened(lock_file, &lock_path).ok()??;
     // Another process may have finished training just before we acquired the lock.
     if let Some(existing) = archive_stamp(&aot_path, &lock_path) {
         let _ = lock_file.set_modified(SystemTime::now());
@@ -617,7 +459,7 @@ fn prepare_cache_in_with(
     let published = train_cache(dir, &aot_path, &lock_path, helper, &key, spec, java, java_flags, classpath);
     if let Some(ref archive) = published {
         let _ = lock_file.set_modified(SystemTime::now());
-        prune_cache_in(dir, Some(&archive.path), DEFAULT_MAX_BYTES, DEFAULT_MAX_PER_HELPER, STALE_LEFTOVER_AGE);
+        prune::after_publish(&archive.path);
     }
     published
 }
@@ -808,6 +650,7 @@ fn prepare_tool_cache_in(
     let aot_path = dir.join(format!("tool-{key}.aot"));
     let lock_path = dir.join(format!("tool-{key}.lock"));
     if let Some(existing) = archive_stamp(&aot_path, &lock_path) {
+        touch_lock(&aot_path, &lock_path);
         return Some(ToolAotPlan {
             aot_path,
             lock_path,
@@ -819,10 +662,9 @@ fn prepare_tool_cache_in(
     }
     let in_process = InProcessGuard::try_acquire(&aot_path)?;
     let lock_file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path).ok()?;
-    if !fs_util::try_lock(&lock_file).ok()? {
-        return None;
-    }
+    let lock_file = fs_util::lock_opened(lock_file, &lock_path).ok()??;
     if let Some(existing) = archive_stamp(&aot_path, &lock_path) {
+        let _ = lock_file.set_modified(SystemTime::now());
         return Some(ToolAotPlan {
             aot_path,
             lock_path,
@@ -853,6 +695,8 @@ pub fn finish_tool_training(plan: &ToolAotPlan, ok: bool) {
     if ok && is_valid_cache_file(tmp_path) {
         if fs::rename(tmp_path, &plan.aot_path).is_err() {
             let _ = fs::remove_file(tmp_path);
+        } else {
+            prune::after_publish(&plan.aot_path);
         }
     } else {
         let _ = fs::remove_file(tmp_path);
@@ -984,6 +828,7 @@ mod tests {
         let stale = archive_stamp(&aot_path, &lock_path).unwrap();
 
         // Replace with a newer generation (different length) before stale invalidation runs.
+        fs::remove_file(&aot_path).unwrap();
         fs::write(&aot_path, b"valid-gen-2-larger").unwrap();
         invalidate_cache(&stale);
         assert!(aot_path.exists(), "newer generation must not be deleted");
@@ -1093,6 +938,10 @@ mod tests {
         OpenOptions::new().write(true).open(path).unwrap().set_modified(t).unwrap();
     }
 
+    fn prune_cache_in(dir: &Path, keep: Option<&Path>, max_bytes: u64, max_per_helper: usize) {
+        prune(dir, keep, Limits { max_bytes, max_per_helper, ..Limits::default() }, false, false).unwrap();
+    }
+
     fn write_archive_pair(
         dir: &Path,
         name: &str,
@@ -1100,6 +949,8 @@ mod tests {
         aot_mtime: SystemTime,
         lock_mtime: SystemTime,
     ) -> (PathBuf, PathBuf) {
+        let helper = name.rsplit_once('-').unwrap().0;
+        let name = format!("{helper}-{}", &fs_util::sha256_hex(name.as_bytes())[..KEY_LEN]);
         let aot_path = dir.join(format!("{name}.aot"));
         let lock_path = dir.join(format!("{name}.lock"));
         fs::write(&aot_path, bytes).unwrap();
@@ -1158,6 +1009,20 @@ mod tests {
     }
 
     #[test]
+    fn active_archive_survives_clean_until_its_last_reader_exits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let (path, lock) = write_archive_pair(tmp.path(), "tool-active", b"archive", now, now);
+        let archive = archive_stamp(&path, &lock).unwrap();
+        let clean = || prune(tmp.path(), None, Limits::default(), true, false).unwrap();
+        assert_eq!(clean().skipped, 1);
+        assert!(path.exists() && lock.exists());
+        drop(archive);
+        assert_eq!(clean().files, 2);
+        assert!(!path.exists() && !lock.exists());
+    }
+
+    #[test]
     fn lru_eviction_orders_by_lock_touch_and_preserves_aot_mtime() {
         let tmp = tempfile::tempdir().unwrap();
         let now = SystemTime::now();
@@ -1183,7 +1048,7 @@ mod tests {
         );
 
         // Budget fits 2 archives (200 bytes); mid is now the least recently used.
-        prune_cache_in(tmp.path(), Some(&new_aot), 220, 8, STALE_LEFTOVER_AGE);
+        prune_cache_in(tmp.path(), Some(&new_aot), 220, 8);
 
         assert!(old_aot.exists(), "touched older archive must be retained");
         assert!(old_lock.exists());
@@ -1292,7 +1157,7 @@ mod tests {
 
         // Total is 50 <= 100, but resolver has 3 > max_per_helper=2. Only resolver-1 is evicted,
         // even though compile-worker-1 and compile-worker-2 are older overall.
-        prune_cache_in(tmp.path(), Some(&r3), 100, 2, STALE_LEFTOVER_AGE);
+        prune_cache_in(tmp.path(), Some(&r3), 100, 2);
         assert!(!r1.exists(), "oldest resolver over per-helper cap must be evicted");
         assert!(r2.exists());
         assert!(r3.exists());
@@ -1308,7 +1173,7 @@ mod tests {
             now - Duration::from_secs(50),
             now - Duration::from_secs(50),
         );
-        prune_cache_in(tmp.path(), Some(&r_keep), 25, 8, STALE_LEFTOVER_AGE);
+        prune_cache_in(tmp.path(), Some(&r_keep), 25, 8);
         assert!(r_keep.exists(), "keep_path must never be evicted even when larger than max_bytes");
         assert!(!cw1.exists());
         assert!(!cw2.exists());
@@ -1355,7 +1220,7 @@ mod tests {
 
         // Budget allows 300 bytes (3 archives out of 4); the two locked older ones are skipped, so
         // resolver-evictable must be evicted instead.
-        prune_cache_in(tmp.path(), Some(&newest_aot), 300, 8, STALE_LEFTOVER_AGE);
+        prune_cache_in(tmp.path(), Some(&newest_aot), 300, 8);
 
         assert!(oldest_aot.exists(), "cross-process locked archive must be skipped");
         assert!(oldest_lock.exists());
@@ -1373,18 +1238,18 @@ mod tests {
         let stale = now - Duration::from_secs(120);
         let fresh = now - Duration::from_secs(5);
 
-        let stale_tmp = tmp.path().join("resolver-abc.aot.tmp-111-1");
-        let stale_cfg = tmp.path().join("resolver-abc.aot.tmp-111-1.config");
-        let fresh_tmp = tmp.path().join("resolver-def.aot.tmp-222-2");
-        let fresh_cfg = tmp.path().join("resolver-def.aot.tmp-222-2.config");
+        let stale_tmp = tmp.path().join("resolver-0000000000000000.aot.tmp-111-1");
+        let stale_cfg = tmp.path().join("resolver-0000000000000000.aot.tmp-111-1.config");
+        let fresh_tmp = tmp.path().join("resolver-1111111111111111.aot.tmp-222-2");
+        let fresh_cfg = tmp.path().join("resolver-1111111111111111.aot.tmp-222-2.config");
         for (p, t) in [(&stale_tmp, stale), (&stale_cfg, stale), (&fresh_tmp, fresh), (&fresh_cfg, fresh)] {
             fs::write(p, b"tmp").unwrap();
             set_mtime(p, t);
         }
 
-        let stale_orphan_lock = tmp.path().join("resolver-dead.lock");
-        let fresh_orphan_lock = tmp.path().join("resolver-starting.lock");
-        let locked_orphan_lock = tmp.path().join("resolver-locked-orphan.lock");
+        let stale_orphan_lock = tmp.path().join("resolver-2222222222222222.lock");
+        let fresh_orphan_lock = tmp.path().join("resolver-3333333333333333.lock");
+        let locked_orphan_lock = tmp.path().join("resolver-4444444444444444.lock");
         for (p, t) in [(&stale_orphan_lock, stale), (&fresh_orphan_lock, fresh), (&locked_orphan_lock, stale)] {
             fs::write(p, b"").unwrap();
             set_mtime(p, t);
@@ -1393,7 +1258,7 @@ mod tests {
 
         let _child_lock = spawn_lock_holder(&locked_orphan_lock);
 
-        prune_cache_in(tmp.path(), None, DEFAULT_MAX_BYTES, DEFAULT_MAX_PER_HELPER, Duration::from_secs(60));
+        prune_cache_in(tmp.path(), None, DEFAULT_MAX_BYTES, DEFAULT_MAX_PER_HELPER);
 
         assert!(!stale_tmp.exists(), "stale .aot.tmp-* must be removed");
         assert!(!stale_cfg.exists(), "stale .aot.tmp-*.config must be removed");

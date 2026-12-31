@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 pub use env::in_ci;
 pub use hash::{hex, sha256_file, sha256_hex};
-pub use lock::{FileLockError, acquire, lock_path, part_path, release, try_lock};
+pub use lock::{FileLockError, acquire, is_current, lock_opened, lock_path, part_path, release, try_lock};
 pub use verdict::{
     FileStamp, file_stamp, file_stamp_from_meta, has_verdict, is_valid_verdict_file, read_verdict, remove_verdict,
     take_verdict_flag, verdict_path, verify_cached_sha256_with, write_verdict, write_verdict_if_unchanged,

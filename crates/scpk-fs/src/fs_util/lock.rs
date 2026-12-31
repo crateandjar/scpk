@@ -46,7 +46,7 @@ pub fn acquire(lock_path: &Path) -> Result<File, FileLockError> {
 /// waiter may open the file just before its owner unlinks it in [`release`]; locking that
 /// orphaned inode would not exclude a process that locks a new file at the same path, so the
 /// caller retries with whatever is at the path now.
-fn lock_opened(file: File, lock_path: &Path) -> io::Result<Option<File>> {
+pub fn lock_opened(file: File, lock_path: &Path) -> io::Result<Option<File>> {
     if !try_lock(&file)? {
         return Ok(None);
     }
@@ -54,7 +54,7 @@ fn lock_opened(file: File, lock_path: &Path) -> io::Result<Option<File>> {
 }
 
 #[cfg(unix)]
-fn is_current(file: &File, path: &Path) -> bool {
+pub fn is_current(file: &File, path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     match (file.metadata(), fs::metadata(path)) {
         (Ok(held), Ok(at_path)) => held.dev() == at_path.dev() && held.ino() == at_path.ino(),
@@ -63,7 +63,7 @@ fn is_current(file: &File, path: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn is_current(_file: &File, path: &Path) -> bool {
+pub fn is_current(_file: &File, path: &Path) -> bool {
     // Windows can't delete a file another handle has open, so an open lock file is still there.
     path.exists()
 }

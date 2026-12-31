@@ -292,6 +292,11 @@ pub(super) enum Command {
     /// Compile a module and start an interactive Scala REPL on its classpath. The REPL runs
     /// in the current directory (not the module's, and not `-C`'s).
     Console(ConsoleArgs),
+    /// Inspect machine caches and reclaim space in scpk-owned caches.
+    Cache {
+        #[command(subcommand)]
+        action: super::cache::Action,
+    },
     /// Manage the shared compile daemon.
     Daemon {
         #[command(subcommand)]
@@ -651,7 +656,7 @@ pub(super) struct IdeaArgs {
 #[derive(Debug, Subcommand)]
 pub(super) enum ConfigCommand {
     /// Show delegated workspace files and keys, the source of each repository's credentials,
-    /// mirror and proxy, and which settings of other tools are ignored.
+    /// mirror and proxy, ignored settings from other tools, and AOT cache limits.
     Explain,
 }
 
