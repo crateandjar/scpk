@@ -3,8 +3,8 @@
 # and build provenance attestations, all attached to a DRAFT GitHub release. Publishing the draft
 # is a person's decision, made on GitHub. internal-docs/releasing.md has the steps.
 #
-# On a pull request that changes this workflow or the release scripts, or when run by hand, it
-# does everything except create the release: only a pushed tag does that.
+# PRs build the native targets. Manual runs also cross-compile for Intel macOS.
+# Only a pushed tag creates a draft release.
 name: release
 on:
   push:
@@ -78,13 +78,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04, smoke: true }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, smoke: true }
-          - { target: aarch64-apple-darwin, os: macos-15, smoke: true }
-          # Built on the arm64 runner, so it can't run there.
-          - { target: x86_64-apple-darwin, os: macos-15, smoke: false }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: aarch64-apple-darwin, os: blacksmith-6vcpu-macos-15 }
     env:
-      TARGET: ${{ matrix.target }}
+      NATIVE_TARGET: ${{ matrix.target }}
       MACOSX_DEPLOYMENT_TARGET: "11.0"
       # aws-lc-sys (rustls' crypto) is C: compile it against musl too.
       CC_x86_64_unknown_linux_musl: musl-gcc
@@ -119,10 +117,19 @@ jobs:
         env:
           SCPK_EMBED_HELPERS_DIR: ${{ runner.temp }}/embed-helpers
         run: |
-          cargo build --release --locked --target "$TARGET"
-          bin="target/$TARGET/release/scpk"
-          file "$bin"
+          # Cross-compile Intel alongside the native build on the same Mac.
+          targets=("$NATIVE_TARGET")
+          if [[ "$RUNNER_OS" == macOS && "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            rustup target add x86_64-apple-darwin
+            targets+=(x86_64-apple-darwin)
+          fi
+          args=()
+          for target in "${targets[@]}"; do
+            args+=(--target "$target")
+          done
+          cargo build --release --locked "${args[@]}"
           if [ "$RUNNER_OS" = Linux ]; then
+            bin="target/$NATIVE_TARGET/release/scpk"
             # x86_64 musl binaries are static-pie: no interpreter, and no shared libraries.
             # (Read first, so a failing readelf fails the step rather than passing the check.)
             headers=$(readelf -lW "$bin")
@@ -130,28 +137,31 @@ jobs:
             ! grep -q INTERP <<< "$headers" || { echo "::error::$bin has a dynamic loader"; exit 1; }
             ! grep -q NEEDED <<< "$dynamic" || { echo "::error::$bin needs shared libraries"; exit 1; }
           fi
-          cargo about generate --locked --fail --target "$TARGET" -o "target/$TARGET/release/THIRD-PARTY-LICENSES" about.hbs
-          [ -s "target/$TARGET/release/THIRD-PARTY-LICENSES" ] || { echo "::error::THIRD-PARTY-LICENSES is empty"; exit 1; }
           mkdir -p dist
-          tar -czf "dist/scpk-$VERSION-$TARGET.tar.gz" -C "target/$TARGET/release" scpk THIRD-PARTY-LICENSES -C "$GITHUB_WORKSPACE" README.md LICENSE-MIT LICENSE-APACHE
+          for target in "${targets[@]}"; do
+            out="target/$target/release"
+            file "$out/scpk"
+            cargo about generate --locked --fail --target "$target" -o "$out/THIRD-PARTY-LICENSES" about.hbs
+            [ -s "$out/THIRD-PARTY-LICENSES" ] || { echo "::error::$target THIRD-PARTY-LICENSES is empty"; exit 1; }
+            # Keep macOS extended attributes (._ files) out of the archive.
+            COPYFILE_DISABLE=1 tar -czf "dist/scpk-$VERSION-$target.tar.gz" -C "$out" scpk THIRD-PARTY-LICENSES -C "$GITHUB_WORKSPACE" README.md LICENSE-MIT LICENSE-APACHE
+          done
       # A new project, locked by the built-in rustier resolver (the default), then built, tested
       # and run by the binary as installed (outside the checkout, so it can't find the checkout's
       # own jars). The 2 own helper jars must be extracted from the embedded bytes (zero network),
       # and project/boot Maven requests must go through a local mirror (`mirrors:` in config.yaml)
       # and be reused from the Coursier cache on a subsequent lock.
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-        if: matrix.smoke
         with:
           # Only a JDK: a release binary needs no coursier CLI.
           install_args: java
           cache: false
       - name: Smoke test
-        if: matrix.smoke
         run: |
           set -x
           tmp="$RUNNER_TEMP/smoke"
           mkdir -p "$tmp/bin" "$tmp/home/.cache" "$tmp/coursier-cache"
-          tar -xzf "dist/scpk-$VERSION-$TARGET.tar.gz" -C "$tmp/bin"
+          tar -xzf "dist/scpk-$VERSION-$NATIVE_TARGET.tar.gz" -C "$tmp/bin"
           [ -s "$tmp/bin/THIRD-PARTY-LICENSES" ]
           python3 - "$tmp/mirror.log" "$tmp/reject-mirror" << 'PY' &
           import http.server, pathlib, sys
@@ -229,7 +239,7 @@ jobs:
         run: worker/bootstrap/verify "$RUNNER_TEMP/smoke/bin/scpk" "$RUNNER_TEMP/embed-helpers"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: scpk-${{ matrix.target }}
+          name: scpk-${{ runner.os == 'macOS' && 'macos' || matrix.target }}
           path: dist/
           if-no-files-found: error
 
