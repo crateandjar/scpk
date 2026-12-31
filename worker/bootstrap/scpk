@@ -35,7 +35,7 @@ if [[ ! -f "$archive" ]] || [[ "$(verify "$archive")" != "$digest" ]]; then
   mv "$tmp/archive" "$archive"
 fi
 tar -xzf "$archive" -C "$tmp" scpk
-unset SCPK_WORKER_JAR SCPK_TEST_RUNNER_JAR
+unset SCPK_WORKER_JAR SCPK_TEST_RUNNER_JAR SCPK_JAVA SCPK_JAVA_HOME
 export SCPK_NO_DAEMON=1 SCPK_DAEMON_DIR="$tmp/daemon"
 cd "$here/.."
 "$tmp/scpk" "$@"

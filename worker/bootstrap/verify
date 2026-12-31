@@ -16,10 +16,19 @@ for project in compile-worker test-runner; do
   cp -R "$worker/$project"/{scpk.yaml,src} "$tmp/workspace/$project/"
 done
 "$cli" -C "$tmp/workspace" package --frozen --output-dir "$tmp/jars"
+if command -v sha256sum >/dev/null 2>&1; then
+  checksum=(sha256sum)
+else
+  checksum=(shasum -a 256)
+fi
+shopt -s nullglob
 for project in compile-worker test-runner; do
   original="$expected/scpk-$project.jar"
   rebuilt=("$tmp/jars/scpk-$project"*.jar)
-  [[ ${#rebuilt[@]} == 1 ]] || exit 1
-  shasum -a 256 "$original" "${rebuilt[0]}"
+  if (( ${#rebuilt[@]} != 1 )); then
+    echo "Expected one archive matching $tmp/jars/scpk-$project*.jar, found ${#rebuilt[@]}" >&2
+    exit 1
+  fi
+  "${checksum[@]}" "$original" "${rebuilt[0]}"
   cmp "$original" "${rebuilt[0]}"
 done

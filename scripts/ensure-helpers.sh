@@ -189,11 +189,8 @@ if (( clean_worker == 1 )); then
 fi
 
 # 4. Build with the pinned release. Keep stdout clean for --print-env.
-if command -v java >/dev/null 2>&1 && [[ -n "${JAVA_HOME:-}" ]]; then
-  "$root/worker/build.sh" >&2
-else
-  (cd "$root" && mise exec -- worker/build.sh) >&2
-fi
+# Use the repository JDK even when called directly with a different JAVA_HOME.
+(cd "$root" && MISE_TRUSTED_CONFIG_PATHS="$root/mise.toml" mise exec -- worker/build.sh) >&2
 valid_helpers_dir "$jvm_dir" || {
   echo "ensure-helpers: scpk build completed, but expected helper JARs are missing under $jvm_dir" >&2
   exit 1
