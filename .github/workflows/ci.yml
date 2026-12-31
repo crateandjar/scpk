@@ -192,12 +192,6 @@ jobs:
       - name: Test the Scala and Java helpers
         if: matrix.shard == 3
         run: SCPK_CACHE_DIR="$HOME/.cache/scpk/worker" COURSIER_CACHE="$HOME/.cache/scpk/worker/coursier" worker/bootstrap/scpk test --frozen
-      # The live sbt import on hash shard 1 generates its build files at runtime.
-      - name: Cache live sbt import dependencies
-        if: matrix.shard == 1
-        uses: coursier/cache-action@ee0650f98295f27a505e4bfd284c9bfaa913a465 # v9.0.1
-        with:
-          extraSbtFiles: crates/scpk/tests/integration/import.rs
       - run: SCPK_AOT_DIR="$HOME/.cache/scpk/aot" cargo nextest run -P ci --no-fail-fast --partition hash:${{ matrix.shard }}/${{ strategy.job-total }}
       # Exercise real delivery tools once, reusing the compiled CLI and helpers.
       - name: Provision Jib CLI and nFPM
