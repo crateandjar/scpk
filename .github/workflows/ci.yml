@@ -97,9 +97,11 @@ jobs:
         run: mise lock --check --platform linux-arm64,linux-x64,macos-arm64
       - name: Lint GitHub workflows and scripts
         run: mise run lint-ci
-      - uses: jdx/mr-boxington-action@135272c4f3b4a44642b52dab5df66a49403b8dd9 # v1.8.0
+      # Generations isolate fallback restores too. Keep the action's dependency-based keys.
+      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
-          cache-key-suffix: lint
+          cache-generation: scpk-lint-v2
+          incremental: false
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
@@ -131,9 +133,11 @@ jobs:
         with:
           # The live sbt import test needs the launcher on PATH.
           install_args: rust mr-boxington coursier java sbt aqua:nextest-rs/nextest/cargo-nextest
-      - uses: jdx/mr-boxington-action@135272c4f3b4a44642b52dab5df66a49403b8dd9 # v1.8.0
+      # Both shards build the same test binaries. Only test execution is partitioned.
+      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
-          cache-key-suffix: test
+          cache-generation: scpk-test-v2
+          incremental: false
       # The tests' shared cache (~/.cache/scpk/test-cache: coursier-cache and fixture-locks),
       # kept between runs so release artifacts are downloaded once and fixture locks are reused.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
