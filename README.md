@@ -81,15 +81,15 @@ Milestones land as a stack of PRs; see [internal-docs/roadmap.md](internal-docs/
 
 ## Install a release
 
-The experimental [v0.0.1 bootstrap release](https://github.com/crateandjar/scpk/releases/tag/v0.0.1)
+The experimental [v0.0.2 release](https://github.com/crateandjar/scpk/releases/tag/v0.0.2)
 includes Linux (x86_64 and arm64, static) and macOS (arm64 and Intel) binaries,
 `SHA256SUMS` and build provenance attestations. For Linux x86_64, run
 
 ```bash
-curl -fsSLO https://github.com/crateandjar/scpk/releases/download/v0.0.1/scpk-v0.0.1-x86_64-unknown-linux-musl.tar.gz
-gh attestation verify scpk-v0.0.1-x86_64-unknown-linux-musl.tar.gz --repo crateandjar/scpk
+curl -fsSLO https://github.com/crateandjar/scpk/releases/download/v0.0.2/scpk-v0.0.2-x86_64-unknown-linux-musl.tar.gz
+gh attestation verify scpk-v0.0.2-x86_64-unknown-linux-musl.tar.gz --repo crateandjar/scpk --source-ref refs/tags/v0.0.2
 mkdir -p ~/.local/bin
-tar -xzf scpk-v0.0.1-x86_64-unknown-linux-musl.tar.gz scpk && mv scpk ~/.local/bin/
+tar -xzf scpk-v0.0.2-x86_64-unknown-linux-musl.tar.gz scpk && mv scpk ~/.local/bin/
 ```
 
 A release binary embeds its own 2 JVM helper JARs (`compile-worker` and `test-runner`) directly in

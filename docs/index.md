@@ -32,7 +32,7 @@ features:
 ---
 
 ::: warning Early Work in Progress
-`scpk` is pre-alpha and **not ready for production use**. An experimental [bootstrap release](https://github.com/crateandjar/scpk/releases/tag/v0.0.1) is available for Linux and macOS. See [Current Status & Roadmap](/status) before relying on it.
+`scpk` is pre-alpha and **not ready for production use**. The experimental [v0.0.2 release](https://github.com/crateandjar/scpk/releases/tag/v0.0.2) is available for Linux and macOS. See [Current Status & Roadmap](/status) before relying on it.
 :::
 
 ## A quick look

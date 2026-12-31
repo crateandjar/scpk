@@ -13,8 +13,10 @@ Every asset also has a [build provenance attestation](https://docs.github.com/en
 
 Publish the CLI archives on GitHub. Both JVM helpers travel inside each binary. Neither Maven Central nor crates.io requires a publishing account, token or upload for this release process. Maven repositories still supply third-party dependencies.
 
-- [v0.0.1](https://github.com/crateandjar/scpk/issues/380) uses sbt to build both helpers. The release job checks each JAR's implementation title, version and vendor against the helper name, CLI version and `dev.scpk`.
-- [v0.0.2](https://github.com/crateandjar/scpk/issues/381) uses the verified v0.0.1 executable to package the helpers from the locked worker workspace.
+- [v0.0.1](https://github.com/crateandjar/scpk/issues/380) used sbt to build both helpers.
+- [v0.0.2](https://github.com/crateandjar/scpk/issues/381) used the verified v0.0.1 executable to package the helpers from the locked worker workspace.
+
+The current bootstrap pin is [v0.0.2](https://github.com/crateandjar/scpk/releases/tag/v0.0.2). The release job checks each JAR's implementation title, version and vendor against the helper name, CLI version and `dev.scpk`.
 
 Keep the `v*` tag ruleset and immutable releases enabled. Check the [dry run](#dry-runs) for the exact release changes.
 
@@ -27,7 +29,7 @@ Set `tag` in `worker/bootstrap/scpk` to the same release. Commit both changes to
 For example, to verify the current pin from the repository root, run
 
 ```bash
-gh attestation verify worker/bootstrap/SHA256SUMS --repo crateandjar/scpk --source-ref refs/tags/v0.0.1 --signer-workflow crateandjar/scpk/.github/workflows/release.yml
+gh attestation verify worker/bootstrap/SHA256SUMS --repo crateandjar/scpk --source-ref refs/tags/v0.0.2 --signer-workflow crateandjar/scpk/.github/workflows/release.yml
 mise run worker
 mise run worker-test
 mise run build-local
@@ -40,19 +42,20 @@ with its embedded helpers. The Linux x86_64 release job performs this check too.
 
 ## Steps
 
-1. **Prepare.** In a clean checkout of main:
+1. **Prepare.** In a clean checkout of main, choose an unused version. These steps use 0.0.3 as an example.
 
    ```bash
-   scripts/prepare-release.sh 0.0.2
+   scripts/prepare-release.sh 0.0.3
    ```
 
    This sets the version in `Cargo.toml`, `Cargo.lock` and `worker/scpk-workspace.yaml`. Commit the result on a branch, open a PR, and merge it once CI is green.
 
-2. **Tag** the merge commit and push the tag:
+2. **Tag** the verified merge commit. Set `merge_commit` to its full SHA before running these commands.
 
    ```bash
-   git tag -a v0.0.2 -m "scpk v0.0.2" <merge commit>
-   git push origin v0.0.2
+   git fetch origin
+   git tag -a v0.0.3 -m "scpk v0.0.3" "${merge_commit:?Set merge_commit to the verified merge SHA}"
+   git push origin v0.0.3
    ```
 
 3. **The `release` workflow** (`.github/workflows/release.yml`) runs on the tag. It:
@@ -86,7 +89,7 @@ Local development builds without `SCPK_EMBED_HELPERS_DIR` find `scpk`'s helper J
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing      # macOS without coreutils: shasum -a 256 -c SHA256SUMS --ignore-missing
-gh attestation verify scpk-v0.0.2-x86_64-unknown-linux-musl.tar.gz --repo crateandjar/scpk
+gh attestation verify scpk-v0.0.2-x86_64-unknown-linux-musl.tar.gz --repo crateandjar/scpk --source-ref refs/tags/v0.0.2
 ```
 
 The macOS binaries aren't signed or notarized. macOS quarantines a file downloaded through a browser, so remove the quarantine attribute (`xattr -d com.apple.quarantine scpk`) or download with `curl`.
