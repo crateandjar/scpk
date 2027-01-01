@@ -190,3 +190,74 @@ fn bom_repair_includes_all_consumers_and_preserves_members() {
     assert_eq!(preview["removed"], out["findings"]);
     assert!(fs::read_to_string(root.join("scpk-workspace.yaml")).unwrap().contains("platform: 1"));
 }
+
+#[test]
+fn cancellation_during_resolution_never_publishes_edits() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let signal = cancelled.clone();
+    let server = Server::start(move |_, _| {
+        signal.store(true, Ordering::Release);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        Reply::Status(404, vec![])
+    });
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let manifest = root.join("scpk.yaml");
+    let contents = format!(
+        "name: app\nscala: none\nrepositories: [{{id: local, url: '{}'}}]\ndependencies: {{org.fix:parent: 1.0.0}}\n",
+        server.url("/maven")
+    );
+    fs::write(&manifest, &contents).unwrap();
+    let id = scpk_api::deps::inventory(root, &[], false).unwrap().dependencies.remove(0).id.unwrap();
+    let pins = [scpk_api::deps::TargetedPin { id, from: "1.0.0".into(), to: "2.0.0".into() }];
+    let err = scpk_api::deps::repair(root, &pins, None, Some(&cancelled)).unwrap_err();
+    assert!(err.to_string().contains("cancelled"), "{err}");
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), contents);
+    assert!(!root.join("scpk-lock.yaml").exists());
+    assert!(!root.join(".scpk").exists());
+}
+
+#[test]
+fn activation_keeps_windows_only_evictions_out_of_other_systems() {
+    let mut repo = Repo::default();
+    repo.module("org.fix:parent:1", &[], None).module("org.fix:leaf:1.0.0", &[], None).module(
+        "org.fix:leaf:2.0.0",
+        &[],
+        None,
+    );
+    let pom = repo.files.get_mut("/maven/org/fix/parent/1/parent-1.pom").unwrap();
+    *pom = String::from_utf8(pom.clone())
+        .unwrap()
+        .replace(
+            "</project>",
+            r#"
+        <profiles><profile><id>win</id><activation><os><family>windows</family></os></activation>
+        <dependencies><dependency><groupId>org.fix</groupId><artifactId>leaf</artifactId>
+        <version>1.0.0</version></dependency></dependencies></profile></profiles></project>"#,
+        )
+        .into_bytes();
+    let server = Server::maven(repo.files, None);
+    let ws = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    fs::write(
+        ws.path().join("scpk.yaml"),
+        format!(
+            "name: app\nscala: none\nrepositories: [{{id: local, url: '{}'}}]\npolicy: {{versionConflicts: warn}}\n\
+         dependencies: {{org.fix:leaf: 2.0.0, org.fix:parent: 1}}\n",
+            server.url("/maven")
+        ),
+    )
+    .unwrap();
+    let live = run(ws.path(), cache.path(), &["install", "--lock-graphs"]);
+    let offline = run(ws.path(), cache.path(), &["conflicts", "--offline"]);
+    assert_eq!(offline["findings"], live["findings"]);
+    let rows = offline["findings"].as_array().unwrap();
+    assert!(!rows.is_empty());
+    for f in rows {
+        assert!(f["system"].as_str().unwrap().starts_with("windows-"));
+        assert_eq!(f["schemeSource"], "unknown");
+        assert_eq!(f["verdict"], "unknown");
+        assert_eq!(f["severity"], "info");
+    }
+}

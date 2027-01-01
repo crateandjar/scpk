@@ -65,7 +65,11 @@ impl EditPlan {
 
     pub(super) fn guard_repair(&mut self, lock: Option<String>) -> String {
         self.expected_lock = Some(lock);
-        let inputs = self.files.iter().map(|(p, f)| (p, &f.original)).collect::<Vec<_>>();
+        let inputs = self
+            .files
+            .iter()
+            .map(|(path, file)| (scpk_fs::fs_util::sha256_hex(path.as_os_str().as_encoded_bytes()), &file.original))
+            .collect::<Vec<_>>();
         scpk_fs::fs_util::sha256_hex(
             &serde_json::to_vec(&(inputs, &self.expected_lock)).expect("manifest paths serialize"),
         )

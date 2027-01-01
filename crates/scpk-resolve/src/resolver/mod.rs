@@ -103,6 +103,7 @@ pub struct CapturedResolution {
     pub resolution: Resolution,
     pub evictions: Vec<EvictionInfo>,
     pub evidence: BTreeMap<String, evidence::LockedFetch>,
+    pub(crate) diagnostics: BTreeMap<String, Result<evidence::LockedResolution, String>>,
 }
 
 /// A resolved artifact, in classpath order.

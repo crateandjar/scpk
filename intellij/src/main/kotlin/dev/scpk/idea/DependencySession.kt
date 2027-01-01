@@ -215,10 +215,14 @@ internal class DependencySession(private val project: Project, private val works
         if (!write) handlers.add(handler)
         try {
             if (!write && disposed) handler.destroyProcess()
-            val output = handler.runProcess(if (write) 15 * 60_000 else 120_000)
-            check(!output.isTimeout) {
-                if (write) "Update timed out. Inspect the manifest and lock before retrying." else "scpk timed out"
+            // Never kill the CLI between manifest publication and commit or rollback.
+            // A preview has a two-minute resolver budget plus planning and serialization.
+            val output = when {
+                write -> handler.runProcess()
+                args.firstOrNull() == "repair" -> handler.runProcess(180_000)
+                else -> handler.runProcess(120_000)
             }
+            check(!output.isTimeout) { "scpk timed out" }
             check(output.exitCode == 0) { failure(output.stdout, output.stderr) }
             return output.stdout
         } finally { handlers.remove(handler) }
@@ -321,25 +325,24 @@ internal class DependencySession(private val project: Project, private val works
             applying = true
             workspace.update()
             query("Revalidating repair…", { root ->
-                try {
+                val outcome = runCatching {
                     validate()
                     val result = contract(invoke(root, args + listOf("--apply", confirmation), write = true))
                     check(result["install"]?.isJsonObject == true)
-                    affected = preview.variants
-                    updateResult = "Repair applied. Run affected tests after reload."
-                } catch (e: Exception) {
-                    updateResult = safeMessage(e.message ?: "Repair failed")
-                    throw e
-                } finally {
+                }
+                try {
                     val files = listOf(root.resolve("scpk-lock.yaml").toFile()) +
-                        conflicts.flatMap { it.owners }.filter { it.id == change.id }.map { root.resolve(it.file).toFile() }
-                    try { LocalFileSystem.getInstance().refreshIoFiles(files, false, false, null) }
-                    finally {
-                        app.invokeLater {
-                            applying = false
-                            if (!disposed && !project.isDisposed && generation == token && TrustedProjects.isProjectTrusted(project))
-                                workspace.sync(root)
-                        }
+                        chosen.owners.filter { it.id == change.id }.map { root.resolve(it.file).toFile() }
+                    LocalFileSystem.getInstance().refreshIoFiles(files, false, false, null)
+                } finally {
+                    app.invokeLater {
+                        applying = false
+                        if (disposed || project.isDisposed || generation != token) return@invokeLater
+                        updateResult = outcome.fold({
+                            affected = preview.variants
+                            "Repair applied. Run affected tests after reload."
+                        }, { safeMessage(it.message ?: "Repair failed") })
+                        if (TrustedProjects.isProjectTrusted(project)) workspace.sync(root) else workspace.update()
                     }
                 }
             }, repair = true) {}

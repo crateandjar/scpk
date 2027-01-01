@@ -10,7 +10,7 @@ use rustier::core::{
     ActivationOs, BomDependency, Classifier, Configuration, Dependency, MinimizedExclusions, Module, ModuleName,
     Organization, Requester, Resolution, SelectionSource,
 };
-use rustier::lock::LockedFetch;
+use rustier::lock::{LockedFetch, LockedResolution};
 use rustier::versions::{Version, VersionCompatibility, VersionConstraint};
 use rustier::{
     Artifacts, ChecksumAlgorithm, Error, Extension, Fetch, FileCache, ProxyConfig, RepositoryError, ResolutionError,
@@ -47,6 +47,7 @@ struct SystemResult {
     entries: Vec<Entry>,
     evictions: Vec<EvictionInfo>,
     evidence: Option<LockedFetch>,
+    diagnostics: Option<Result<LockedResolution, String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -66,6 +67,7 @@ pub(super) struct RequestResult {
     classpaths: Result<Vec<Entry>, BTreeMap<String, Vec<Entry>>>,
     evictions: Vec<EvictionInfo>,
     evidence: BTreeMap<String, LockedFetch>,
+    diagnostics: BTreeMap<String, Result<LockedResolution, String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -111,7 +113,12 @@ impl RequestResult {
                     .collect::<Result<_, String>>()?,
             ),
         };
-        Ok(super::CapturedResolution { resolution, evictions: self.evictions, evidence: self.evidence })
+        Ok(super::CapturedResolution {
+            resolution,
+            evictions: self.evictions,
+            evidence: self.evidence,
+            diagnostics: self.diagnostics,
+        })
     }
 }
 
@@ -739,15 +746,19 @@ async fn resolve_system(
     }
 
     let evictions = evictions_of(result.resolution());
-    let evidence = match capture {
-        Capture::Conflicts if evictions.is_empty() => None,
-        Capture::Skip => None,
-        Capture::Fetch | Capture::Conflicts => Some(
+    // Plain installs do not require portable publication records. A missing diagnostic
+    // must not change the install outcome or suppress policy enforcement via evictions.
+    let diagnostics = (matches!(capture, Capture::Conflicts) && !evictions.is_empty())
+        .then(|| LockedResolution::capture(result.resolution()).map_err(|error| error.to_string()));
+    let evidence = if matches!(capture, Capture::Fetch) {
+        Some(
             LockedFetch::capture(&result)
                 .map_err(|err| ErrorBody::plain("graph_capture", format!("{} on {system}: {err}", req.label)))?,
-        ),
+        )
+    } else {
+        None
     };
-    Ok(SystemResult { entries, evictions, evidence })
+    Ok(SystemResult { entries, evictions, evidence, diagnostics })
 }
 
 // Dropping a Tokio JoinHandle detaches its task. Propagate preview cancellation
@@ -801,10 +812,14 @@ async fn resolve_request(
     let mut evictions: Vec<EvictionInfo> = Vec::new();
     let mut seen_evictions = HashSet::new();
     let mut evidence = BTreeMap::new();
+    let mut diagnostics = BTreeMap::new();
     for (system, res) in results {
         let resolved = res?;
         if let Some(fetch) = resolved.evidence {
             evidence.insert(system.clone(), fetch);
+        }
+        if let Some(graph) = resolved.diagnostics {
+            diagnostics.insert(system.clone(), graph);
         }
         classpaths.insert(system, resolved.entries);
         for ev in resolved.evictions {
@@ -822,7 +837,7 @@ async fn resolve_request(
         ))
     });
 
-    Ok(RequestResult { classpaths: merge::merge(classpaths), evictions, evidence })
+    Ok(RequestResult { classpaths: merge::merge(classpaths), evictions, evidence, diagnostics })
 }
 
 pub(super) async fn resolve_raw(
@@ -1059,6 +1074,13 @@ pub(crate) async fn sources(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scheme_precedence_preserves_unknown_selected_metadata() {
+        assert_eq!(scheme(Some("Unrecognized"), Some("strict")), (Some("unrecognized".into()), "selected"));
+        assert_eq!(scheme(Some(" "), Some(" Strict ")), (Some("strict".into()), "requested"));
+        assert_eq!(scheme(None, None), (None, "unknown"));
+    }
 
     #[test]
     fn maven_intervals_parse_and_match() {

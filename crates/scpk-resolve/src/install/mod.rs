@@ -883,8 +883,22 @@ fn resolve_and_build_lock(
     for (id, kind, req) in
         requests.iter().map(|((id, k), r)| (id, Some(*k), r)).chain(plugin_requests.iter().map(|(id, r)| (id, None, r)))
     {
-        for (system, fetch) in &results[req].evidence {
-            msgs.findings.extend(conflicts::findings(env.ws, env.graph, id, kind, system, fetch.resolution()));
+        let result = &results[req];
+        let graphs = result
+            .evidence
+            .iter()
+            .map(|(system, f)| (system, Ok(f.resolution())))
+            .chain(result.diagnostics.iter().map(|(system, r)| (system, r.as_ref())));
+        for (system, graph) in graphs {
+            match graph {
+                Ok(resolution) => {
+                    msgs.findings.extend(conflicts::findings(env.ws, env.graph, id, kind, system, resolution))
+                }
+                Err(reason) => push_unique(
+                    &mut msgs.warnings,
+                    format!("eviction paths unavailable for {id} on {system}: {reason}"),
+                ),
+            }
         }
     }
     conflicts::sort(&mut msgs.findings);

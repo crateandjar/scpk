@@ -62,6 +62,27 @@ class LifecycleTest : HeavyPlatformTestCase() {
         assertNull(workspace.model)
     }
 
+    fun testFirstSyncUsesTheFailedResolutionWithoutALock() {
+        val dir = createTempDir("scpk first conflict")
+        dir.resolve("scpk.yaml").writeText("name: app\nscala: none\n")
+        val example = contract(File(System.getProperty("scpk.repair")).readText())
+        val error = """{"schemaVersion":1,"ok":false,"error":{"message":"conflict","findings":${example["removed"]}}}"""
+        dir.resolve("error.json").writeText(error)
+        val cli = dir.resolve("conflicting scpk")
+        cli.writeText("#!/bin/sh\ncat error.json\nexit 1\n")
+        check(cli.setExecutable(true))
+        val workspace = project.service<Workspace>()
+        workspace.executable = cli.path
+        workspace.sync(dir.toPath())
+        waitWithEventsDispatching("Report first sync conflict", { !workspace.busy }, 20)
+        assertNull(workspace.model)
+        assertFalse(dir.resolve("scpk-lock.yaml").exists())
+        assertEquals("org.fix:leaf", workspace.dependencies.conflicts.single().request.module)
+        assertEquals(dir.toPath(), workspace.dependencies.conflictRoot)
+        assertTrue(workspace.dependencies.evidenceLabel.startsWith("Failed sync"))
+        Compatibility(project).focus("org.fix:leaf", Projection("app@jvm", "test-compile", "linux-aarch64"))
+    }
+
     fun testTrustCancellationAndRetry() {
         val dir = createTempDir("scpk lifecycle")
         File(System.getProperty("scpk.fixture")).copyRecursively(dir)
