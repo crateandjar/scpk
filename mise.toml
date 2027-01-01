@@ -42,7 +42,7 @@ run = "cargo nextest run --locked --workspace --lib --bins --no-fail-fast"
 
 [tasks.test-pr]
 description = "Run unit tests plus schema and architecture checks"
-run = "cargo nextest run --locked --workspace --lib --bins --test architecture --test integration -P pr --no-fail-fast"
+run = "cargo nextest run --locked --workspace --lib --bins --test architecture --test schemas -P pr --no-fail-fast"
 
 [tasks.test-integration]
 description = "Run all Rust integration test targets across the workspace"

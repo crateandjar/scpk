@@ -101,6 +101,11 @@ Cargo rejects cycles in the resolved graph.
   detection. It has no workspace dependencies.
 - The only workspace dependency allowed for [`scpk-package`](../crates/scpk-package/README.md)
   is `scpk-fs`. The build adapter supplies the ordered runtime and file paths.
+- `scpk-runtime` depends only on `scpk-fs` within the workspace. It owns the
+  lockfile, dependency scopes, system definitions and defaults, and JDK major version parsing.
+  `scpk-model` re-exports those types and functions. The JVM client depends
+  only on `scpk-fs` and `scpk-runtime` within the workspace, so it can compile
+  in parallel with the workspace loader.
 - The API calls the domain crates. Domain crates cannot import frontends or
   the API. Only `scpk-resolve` calls Rustier. Only the CLI uses Clap.
 

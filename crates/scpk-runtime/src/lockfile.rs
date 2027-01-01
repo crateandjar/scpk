@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::workspace::Scope;
+use crate::scope::Scope;
 
 pub const LOCK_FILE: &str = "scpk-lock.yaml";
 /// Default for new workspaces. Version 2 is opt-in and retained across edits.

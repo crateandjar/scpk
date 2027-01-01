@@ -188,7 +188,7 @@ jobs:
           path: |
             ~/.cache/scpk/test-cache/coursier-cache/https
             ~/.cache/scpk/test-cache/fixture-locks
-          key: test-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ matrix.shard }}-${{ hashFiles('Cargo.lock', 'crates/scpk/tests/**', 'crates/scpk-resolve/src/install/**', 'crates/scpk-model/src/lockfile.rs', 'crates/scpk-model/src/natives.rs', 'crates/scpk-model/src/system.rs', 'worker/deps/**') }}
+          key: test-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ matrix.shard }}-${{ hashFiles('Cargo.lock', 'crates/scpk/tests/**', 'crates/scpk-resolve/src/install/**', 'crates/scpk-runtime/src/lockfile.rs', 'crates/scpk-model/src/natives.rs', 'crates/scpk-runtime/src/scope.rs', 'crates/scpk-runtime/src/system.rs', 'worker/deps/**') }}
           restore-keys: |
             test-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ matrix.shard }}-
             test-cache-v3-${{ runner.os }}-${{ runner.arch }}-

@@ -17,6 +17,7 @@ scpk-fs = { path = "crates/scpk-fs" }
 scpk-ide = { path = "crates/scpk-ide" }
 scpk-import = { path = "crates/scpk-import" }
 scpk-jvm = { path = "crates/scpk-jvm" }
+scpk-runtime = { path = "crates/scpk-runtime" }
 scpk-model = { path = "crates/scpk-model" }
 scpk-package = { path = "crates/scpk-package" }
 scpk-resolve = { path = "crates/scpk-resolve" }

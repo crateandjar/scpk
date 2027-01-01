@@ -13,7 +13,7 @@ doctest = false
 
 [dependencies]
 scpk-fs.workspace = true
-scpk-model.workspace = true
+scpk-runtime.workspace = true
 
 ignore.workspace = true
 libc.workspace = true

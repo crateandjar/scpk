@@ -13,6 +13,7 @@ doctest = false
 
 [dependencies]
 scpk-fs.workspace = true
+scpk-runtime.workspace = true
 
 globset.workspace = true
 ignore.workspace = true

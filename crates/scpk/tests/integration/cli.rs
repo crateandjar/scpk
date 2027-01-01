@@ -727,34 +727,6 @@ fn no_workspace_found() {
 }
 
 #[test]
-fn committed_schemas_are_up_to_date() {
-    for (kind, file) in [
-        ("workspace", "workspace.json"),
-        ("module", "module.json"),
-        ("single-module", "single-module.json"),
-        ("user-config", "user-config.json"),
-    ] {
-        let generated = stdout(&fixture("basic"), &["schema", kind]);
-        let committed = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema").join(file))
-            .unwrap_or_default();
-        assert!(
-            generated == committed,
-            "schema/{file} is stale; regenerate with `cargo run -- schema {kind} > schema/{file}`"
-        );
-    }
-}
-
-#[test]
-fn committed_cli_contracts_are_up_to_date() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/api");
-    for (name, schema) in scpk_api::contracts::schemas() {
-        let committed = fs::read_to_string(root.join(name)).unwrap();
-        let generated = format!("{}\n", serde_json::to_string_pretty(&schema).unwrap());
-        assert_eq!(committed, generated, "schema/api/{name} is stale, run mise run schemas");
-    }
-}
-
-#[test]
 fn rust_toolchain_matches_mise_toml() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mise = fs::read_to_string(root.join("mise.toml")).expect("read mise.toml");

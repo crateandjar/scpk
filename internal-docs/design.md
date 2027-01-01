@@ -752,7 +752,7 @@ artifacts:                           # every system's files, one entry each, all
   - The resolver evaluates affected classpaths for each locked system concurrently in process (§5.2).
   - A re-lock also **downloads every system's files**, because Rust hashes them for the lock. JavaFX or LWJGL natives are then fetched five times over (once per system), on a re-lock only. Restores still fetch only the host's.
 
-**Default systems and compatibility.** The [lock writer](../crates/scpk-model/src/lockfile.rs) defaults to `lockfileVersion: 1` and supports version 2 with graphs. With no explicit `lock.systems`, scpk remembers the default set recorded by an existing lock. An explicit non-frozen install can advance an older default. `--reset-systems` requests the current default when no explicit set is configured. See [system selection](../crates/scpk-resolve/src/install/mod.rs) and [install options](../docs/cli/install.md).
+**Default systems and compatibility.** The [lock writer](../crates/scpk-runtime/src/lockfile.rs) defaults to `lockfileVersion: 1` and supports version 2 with graphs. With no explicit `lock.systems`, scpk remembers the default set recorded by an existing lock. An explicit non-frozen install can advance an older default. `--reset-systems` requests the current default when no explicit set is configured. See [system selection](../crates/scpk-resolve/src/install/mod.rs) and [install options](../docs/cli/install.md).
 
 The [earlier migration plan](https://github.com/crateandjar/scpk/blob/9e53ef26129c0f359295ac5b9fcfdaf7c64624b8/internal-docs/design.md#L998-L1027) described switching between the Coursier CLI and the resolver sidecar. Its version 2 markers and resolver switches are historical.
 

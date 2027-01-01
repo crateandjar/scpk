@@ -226,26 +226,7 @@ impl Variant {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub enum Scope {
-    Compile,
-    Provided,
-    Runtime,
-    Test,
-}
-
-impl Scope {
-    /// The manifest key listing dependencies of this scope.
-    pub fn key(self) -> &'static str {
-        match self {
-            Scope::Compile => "dependencies",
-            Scope::Provided => "providedDependencies",
-            Scope::Runtime => "runtimeDependencies",
-            Scope::Test => "testDependencies",
-        }
-    }
-}
+pub use scpk_runtime::scope::Scope;
 
 /// Which manifest key a dependency belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]

@@ -27,8 +27,8 @@ pub(crate) const PROTOCOL_VERSION: u64 = 1;
 /// Release-pinned dependencies of the two JVM helpers. A workspace never selects these.
 const HELPER_LOCK: &str = include_str!("../../../worker/deps/helpers.lock.json");
 
-pub fn helper_lock() -> &'static scpk_model::lockfile::RuntimeLock {
-    static LOCK: std::sync::LazyLock<scpk_model::lockfile::RuntimeLock> =
+pub fn helper_lock() -> &'static scpk_runtime::lockfile::RuntimeLock {
+    static LOCK: std::sync::LazyLock<scpk_runtime::lockfile::RuntimeLock> =
         std::sync::LazyLock::new(|| serde_json::from_str(HELPER_LOCK).expect("valid embedded JVM helper lock"));
     &LOCK
 }
@@ -44,22 +44,22 @@ pub(crate) const TEST_RUNNER_DEPS: &str = include_str!("../../../worker/deps/tes
 
 /// The compile worker's boot entry name.
 pub fn worker_boot() -> String {
-    scpk_model::lockfile::helper_boot_name("worker", COMPILE_WORKER_DEPS)
+    scpk_runtime::lockfile::helper_boot_name("worker", COMPILE_WORKER_DEPS)
 }
 
 /// The test runner's boot entry name.
 pub fn test_runner_boot() -> String {
-    scpk_model::lockfile::helper_boot_name("test-runner", TEST_RUNNER_DEPS)
+    scpk_runtime::lockfile::helper_boot_name("test-runner", TEST_RUNNER_DEPS)
 }
 
 /// For regenerating the embedded lock only, never for workspace resolution.
-pub fn boot_specs() -> Vec<scpk_model::lockfile::BootSpec> {
+pub fn boot_specs() -> Vec<scpk_runtime::lockfile::BootSpec> {
     let lines = |text: &str| -> Vec<String> {
         text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string).collect()
     };
     vec![
-        scpk_model::lockfile::BootSpec { name: worker_boot(), roots: lines(COMPILE_WORKER_DEPS), transitive: true },
-        scpk_model::lockfile::BootSpec { name: test_runner_boot(), roots: lines(TEST_RUNNER_DEPS), transitive: true },
+        scpk_runtime::lockfile::BootSpec { name: worker_boot(), roots: lines(COMPILE_WORKER_DEPS), transitive: true },
+        scpk_runtime::lockfile::BootSpec { name: test_runner_boot(), roots: lines(TEST_RUNNER_DEPS), transitive: true },
     ]
 }
 
