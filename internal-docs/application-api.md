@@ -102,7 +102,7 @@ Cargo rejects cycles in the resolved graph.
 - The only workspace dependency allowed for [`scpk-package`](../crates/scpk-package/README.md)
   is `scpk-fs`. The build adapter supplies the ordered runtime and file paths.
 - `scpk-runtime` depends only on `scpk-fs` within the workspace. It owns the
-  lockfile, dependency scopes, system selection and JDK major version parsing.
+  lockfile, dependency scopes, system definitions and defaults, and JDK major version parsing.
   `scpk-model` re-exports those types and functions. The JVM client depends
   only on `scpk-fs` and `scpk-runtime` within the workspace, so it can compile
   in parallel with the workspace loader.
