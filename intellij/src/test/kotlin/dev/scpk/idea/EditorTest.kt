@@ -14,7 +14,10 @@ class EditorTest : HeavyPlatformTestCase() {
         File(System.getProperty("scpk.fixture")).copyRecursively(dir)
         val root = dir.toPath()
         val app = root.resolve("modules/app/scpk.yaml")
-        app.toFile().appendText("extends: [extra, missing]\n")
+        app.toFile().appendText("extends: [extra, missing]\nboms: {}\n")
+        dir.resolve("pins.yaml").apply {
+            writeText(readText().replace("scala: 2.13.18", "scala: 2.13.18\n    org.typelevel::cats-core: 2.12.0"))
+        }
         dir.resolve("config").mkdir()
         dir.resolve("config/scpk.yaml").writeText("presets:\n  extra:\n    release: 17\n")
         val manifest = dir.resolve("scpk-workspace.yaml")
@@ -29,7 +32,10 @@ class EditorTest : HeavyPlatformTestCase() {
             "manifests":["scpk-workspace.yaml","pins.yaml","config/scpk.yaml","modules/app/scpk.yaml","modules/util/scpk.yaml"],
             "moduleGlobs":["modules/*"], "edges":[], "libraries":{}, "sdks":{}, "warnings":[],
             "modules":[{"name":"app","dir":"modules/app"},{"name":"util","dir":"modules/util"}],
-            "variants":[{"module":"app","id":"app@jvm-3"},{"module":"app","id":"app@js-3"}]
+            "variants":[
+                {"module":"app","id":"app@jvm-3","platform":"jvm","scala":"3.9.0","testDirs":[],"hasBoms":false},
+                {"module":"app","id":"app@js-3","platform":"js","scala":"3.9.0","testDirs":[],"hasBoms":false}
+            ]
         }""")
         val workspace = project.service<Workspace>()
         workspace.executable = dir.resolve("never-run").path
@@ -59,6 +65,25 @@ class EditorTest : HeavyPlatformTestCase() {
         assertEquals(listOf("workspace:*"), complete("dependencies:\n  util: "))
         assertTrue("workspace:test" in complete("testDependencies:\n  util: "))
         assertTrue("catalog:scala213" in complete("scala: ["))
+        val dependency = "dependencies:\n  org:lib: "
+        assertFalse("bom" in complete(dependency))
+        fun withImports(vararg platforms: String): Declarations {
+            val variants = model.variants.map { it.copy(hasBoms = it.platform in platforms) }
+            return Declarations(model.copy(variants = variants), root, project)
+        }
+        val jvmOnly = withImports("jvm")
+        assertFalse("bom" in jvmOnly.completions(app, dependency))
+        assertTrue("bom" in withImports("jvm", "js").completions(app, dependency))
+        fun scoped(selector: String) = jvmOnly.completions(app,
+            "variants:\n  $selector:\n    dependencies:\n      org:lib: ")
+        assertTrue("bom" in scoped("jvm-3"))
+        assertTrue("bom" in scoped("jvm-3.9.0"))
+        assertFalse("bom" in scoped("js"))
+        assertFalse("bom" in scoped("3"))
+        fun versions(prefix: String) = context.dependencySuggestions(app,
+            request("dependencies:\n  org.typelevel::cats-core: $prefix")!!, null).map { it.text }
+        assertEquals(listOf("2.13.0"), versions("2.13."))
+        assertEquals(listOf("2.12.0"), versions("2.12."))
         fun link(token: String) = requireNotNull(linkAt(yaml.findElementAt(yaml.text.indexOf(token))!!))
         assertEquals(included, link("extra").target?.containingFile)
         assertNull(link("missing").target)

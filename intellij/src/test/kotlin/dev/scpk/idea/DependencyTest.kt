@@ -6,6 +6,14 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class DependencyTest {
+    @Test fun catalogReferencesRequireTheExactKeywordOrSeparator() {
+        assertEquals("", catalogReferenceName("catalog"))
+        assertEquals("", catalogReferenceName("catalog:"))
+        assertEquals("default", catalogReferenceName("catalog:default"))
+        assertEquals("legacy", catalogReferenceName(" catalog:legacy "))
+        for (text in listOf("catalogue", "catalog-1", "1.0")) assertNull(catalogReferenceName(text))
+    }
+
     private val linux = Projection("lib@jvm-3", "compile", "linux-x86_64")
     private val fixture = """{
         "ok":true, "schemaVersion":1,

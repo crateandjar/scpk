@@ -1127,6 +1127,36 @@ fn dropped_cli_aliases_are_rejected_and_ide_bsp_warns_about_idea() {
 }
 
 #[test]
+fn plugin_reports_effective_bom_imports_by_variant() {
+    if !java_available() {
+        return;
+    }
+    let server = support::managed_hello_repository();
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    fs::write(
+        root.join("scpk-workspace.yaml"),
+        format!(
+            "modules: [app, util]\nrepositories: [{{id: local, url: '{}'}}]\npresets:\n  base:\n    boms: {{com.example:platform: 1}}\n",
+            server.url("/maven")
+        ),
+    )
+    .unwrap();
+    for (name, config) in [("app", "extends: [base]\ndependencies: {com.example:hello: bom}"), ("util", "boms: {}")] {
+        fs::create_dir(root.join(name)).unwrap();
+        fs::write(root.join(name).join("scpk.yaml"), format!("scala: none\n{config}\n")).unwrap();
+    }
+    let mut cmd = scpk_with_cache(root, &root.join("cache"));
+    cmd.env("SCPK_TEST_SKIP_BOOT", "1");
+    let model = run_json_with(cmd, &["ide", "model"]);
+    let variants = model["variants"].as_array().unwrap();
+    assert_eq!(variants.len(), 2);
+    for variant in variants {
+        assert_eq!(variant["hasBoms"], variant["module"] == "app");
+    }
+}
+
+#[test]
 fn plugin_excludes_idea_and_warns_for_shared_content_roots() {
     if !java_available() {
         return;

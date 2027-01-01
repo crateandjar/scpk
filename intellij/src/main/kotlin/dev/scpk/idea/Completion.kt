@@ -54,7 +54,7 @@ internal fun request(before: String): Request? {
 private fun suffixes(targets: List<Target>) = buildMap {
     for (target in targets) {
         val full = target.scala ?: continue
-        val binary = if (full.startsWith("3.")) "3" else full.split('.').take(2).joinToString(".")
+        val binary = target.scalaBinary ?: continue
         val platform = when (target.platform) { "js" -> "sjs1_"; "native" -> "native0.5_"; else -> "" }
         put("_$platform$binary", "::")
         put("_$full", ":::")
@@ -63,7 +63,7 @@ private fun suffixes(targets: List<Target>) = buildMap {
 
 internal fun suggestions(
     request: Request, targets: List<Target>, inventory: Inventory?, index: LocalIndex?,
-    catalog: Map<String, String> = emptyMap()
+    catalog: Map<String, Set<String>> = emptyMap()
 ): List<Suggestion> {
     val result = linkedMapOf<String, Suggestion>()
     val suffixes = suffixes(targets)
@@ -96,7 +96,7 @@ internal fun suggestions(
             module(it, "Lock", 80.0)
         }
     } else {
-        catalog[key]?.let { add(it, "Catalog", 95.0) }
+        catalog[key].orEmpty().forEach { add(it, "Catalog", 95.0) }
         inventory?.byCoordinate?.get(key)?.forEach { pin -> pin.current?.let { add(it, "Workspace", 100.0) } }
     }
     val concrete = if (key == null) emptyList() else {

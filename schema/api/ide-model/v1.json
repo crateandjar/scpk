@@ -388,6 +388,9 @@
     "Target": {
       "type": "object",
       "properties": {
+        "hasBoms": {
+          "type": "boolean"
+        },
         "hasTests": {
           "type": "boolean"
         },
@@ -430,6 +433,7 @@
         "primary",
         "testDirs",
         "hasTests",
+        "hasBoms",
         "mainClass"
       ]
     }

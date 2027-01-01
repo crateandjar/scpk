@@ -123,7 +123,7 @@ internal fun updateHint(value: YAMLScalar): Pair<Boolean, String>? {
         val offer = report.offers[pin.id]?.takeIf { it.current == pin.current } ?: continue
         if (pin.owner == Location(relative, keys) && value.textValue == pin.current)
             return true to "scpk · ${offer.description}. Preview in scpk → Updates."
-        if (value.textValue.startsWith("catalog") && pin.consumers.any { it.file == relative && it.path + coord == keys })
+        if (catalogReferenceName(value.textValue) != null && pin.consumers.any { it.file == relative && it.path + coord == keys })
             return false to "Update at ${pin.owner} · ${offer.description}"
     }
     return null

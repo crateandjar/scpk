@@ -63,6 +63,15 @@ private val dependencies = setOf("dependencies", "testDependencies", "providedDe
 private val systems = listOf("linux-aarch64", "linux-x86_64", "macos-aarch64", "macos-x86_64", "windows-aarch64", "windows-x86_64")
 private val platforms = listOf("jvm", "js", "native")
 
+internal fun catalogReferenceName(value: String): String? {
+    val text = value.trim()
+    return when {
+        text == "catalog" -> ""
+        text.startsWith("catalog:") -> text.substringAfter(':').trim()
+        else -> null
+    }
+}
+
 internal class Declarations(val model: Snapshot, val base: Path, val project: Project) {
     val paths by lazy { model.manifests.map { model.path(base, it) } }
     private val rootManifest by lazy {
@@ -122,6 +131,7 @@ internal class Declarations(val model: Snapshot, val base: Path, val project: Pr
         }
         val text = value.textValue
         if (text.isBlank()) return null
+        val catalogName = catalogReferenceName(text)
         return when {
             parent?.keyText == "include" -> {
                 val map = includedFile(key)?.rootMapping() ?: return null
@@ -136,10 +146,10 @@ internal class Declarations(val model: Snapshot, val base: Path, val project: Pr
                 val module = model.modules.find { it.name == key }
                 YamlLink(value, "workspace module $key", module?.let { yamlFile(project, model.path(base, it.dir).resolve("scpk.yaml")) })
             }
-            (text == "catalog" || text.startsWith("catalog:")) -> {
+            catalogName != null -> {
                 val coordinate = if (key == "version") parent?.keyText ?: return null else key
                 if (coordinate != "scala" && ':' !in coordinate) return null
-                YamlLink(value, "catalog pin for $coordinate", catalog(text.substringAfter(':', ""), coordinate))
+                YamlLink(value, "catalog pin for $coordinate", catalog(catalogName, coordinate))
             }
             else -> null
         }
@@ -166,7 +176,7 @@ internal class Declarations(val model: Snapshot, val base: Path, val project: Pr
             val heading = previous.substringBefore(" #").trim()
             if (!heading.endsWith(':')) break
             ancestors.add(heading.dropLast(1).trim('"', '\''))
-            if (indent == 0 || ancestors.size == 2) break
+            if (indent == 0 || ancestors.size == 3) break
         }
         val parent = ancestors.firstOrNull()
         return when {
@@ -192,22 +202,34 @@ internal class Declarations(val model: Snapshot, val base: Path, val project: Pr
                 ": " !in line -> model.modules.map { it.name }.filter { it != self?.name } + keys("catalog").filter { ':' in it }
                 model.modules.any { it.name == key } -> if (parent == "testDependencies")
                     listOf("workspace:*", "workspace:test") else listOf("workspace:*")
-                else -> catalogValues(key) + if (groups("boms").isNotEmpty() ||
-                    yamlFile(project, file)?.rootMapping()?.getKeyValueByKey("boms") != null ||
-                    project.getServiceIfCreated(Workspace::class.java)?.dependencies?.inventory?.pins.orEmpty().any { pin ->
-                        pin.bom && pin.consumers.any { c -> model.variants.any { it.module == self?.name && it.id == c.variant } }
-                    }) listOf("bom") else emptyList()
+                else -> {
+                    val selector = if (ancestors.getOrNull(2) == "variants") ancestors[1] else null
+                    catalogValues(key) + if (hasBoms(self?.name, selector)) listOf("bom") else emptyList()
+                }
             }
             key == "scala" || parent == "scala" -> catalogValues("scala")
             else -> emptyList()
         }
     }
 
-    internal fun catalogPins() = buildMap {
+    private fun hasBoms(module: String?, selector: String?): Boolean {
+        val targets = model.variants.filter {
+            it.module == module && (selector == null || it.matchesSelector(selector))
+        }
+        // Older snapshots lack hasBoms. Only trust imports consumed by the same variant.
+        val pins = project.getServiceIfCreated(Workspace::class.java)?.dependencies?.inventory?.pins.orEmpty()
+        return targets.isNotEmpty() && targets.all { target ->
+            target.hasBoms ?: pins.any { pin ->
+                pin.consumers.any { it.scope == "boms" && it.variant == target.id }
+            }
+        }
+    }
+
+    internal fun catalogPins(): Map<String, Set<String>> = buildMap<String, MutableSet<String>> {
         fun collect(map: YAMLMapping) {
             for (item in map.keyValues) {
                 val version = (item.value as? YAMLScalar)?.textValue ?: continue
-                if (':' in item.keyText) put(item.keyText, version)
+                if (':' in item.keyText) getOrPut(item.keyText) { linkedSetOf() }.add(version)
             }
         }
         groups("catalog").forEach(::collect)

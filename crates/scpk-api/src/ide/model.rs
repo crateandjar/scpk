@@ -51,6 +51,7 @@ struct Target {
     primary: bool,
     test_dirs: Vec<PathBuf>,
     has_tests: bool,
+    has_boms: bool,
     main_class: Option<String>,
 }
 
@@ -284,6 +285,7 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
             scala: v.scala.as_ref().map(|s| s.full.clone()),
             primary: primaries[v.module.as_str()].id == v.id,
             has_tests: project::has_test_target(ws, v, &mut observed),
+            has_boms: !v.boms.is_empty(),
             test_dirs: v.test_sources.clone(),
             main_class: v.main_class.clone(),
         })
