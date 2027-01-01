@@ -706,11 +706,11 @@ fn replace_tag_and_matrix_keys() {
 }
 
 #[test]
-fn later_phase_keys_say_not_supported_yet() {
+fn versioning_identifies_tracking_issue_and_legacy_pipelines_explain_mise() {
     let ws = format!("{WS}versioning:\n  fixed: []\n");
     let dir = workspace(&[("scpk-workspace.yaml", &ws)]);
     let err = config_error(dir.path(), &["ls"]);
-    assert!(err.contains("`versioning` is not supported yet (planned for Phase 4)"), "{err}");
+    assert!(err.contains("`versioning` is not supported yet (#433)"), "{err}");
 
     let legacy = format!("{WS}pipelines:\n  default: [compile]\n");
     let dir2 = workspace(&[("scpk-workspace.yaml", &legacy)]);
@@ -1133,23 +1133,20 @@ fn every_preset_is_validated_even_if_unused() {
     once(&err, "preset cycle");
     once(&err, "scpk-workspace.yaml: presets.c.scala: `banana` is not a full Scala version");
     once(&err, "scpk-workspace.yaml: presets.c.generators.gen.args: `args` applies only to `tool` generators");
-    once(
-        &err,
-        "scpk-workspace.yaml: presets.c.platforms: the `js` platform is not supported yet (planned for Phase 2)",
-    );
+    once(&err, "scpk-workspace.yaml: presets.c.platforms: the `js` platform is not supported yet (#46)");
     once(&err, "scpk-workspace.yaml: presets.d.name: presets cannot set `name`");
 }
 
 #[test]
-fn later_phase_module_keys_say_not_supported_yet() {
+fn unsupported_settings_identify_tracking_issues() {
     let ws =
         format!("{WS}scpk: '0.1.0'\npolicy:\n  minimumReleaseAgeExclude: [org.foo:bar]\n  securityBypass: 'off'\n");
     let dir = workspace(&[("scpk-workspace.yaml", &ws), ("modules/a/scpk.yaml", "platforms: [jvm, native]\n")]);
     let err = config_error(dir.path(), &["ls"]);
     for expected in [
-        "scpk-workspace.yaml: scpk: `scpk` is not supported yet (planned for Phase 3)",
-        "scpk-workspace.yaml: policy.securityBypass: `policy.securityBypass` is not supported yet (planned for Phase 3)",
-        "modules/a/scpk.yaml: platforms: the `native` platform is not supported yet (planned for Phase 2)",
+        "scpk-workspace.yaml: scpk: `scpk` is not supported yet (#429)",
+        "scpk-workspace.yaml: policy.securityBypass: `policy.securityBypass` is not supported yet (#428)",
+        "modules/a/scpk.yaml: platforms: the `native` platform is not supported yet (#46)",
     ] {
         once(&err, expected);
     }
@@ -1538,7 +1535,7 @@ fn modules_that_fail_to_load_are_not_unknown_to_their_dependents() {
         ("modules/a/scpk.yaml", "dependencies: {b: 'workspace:*'}\n"),
     ]);
     let err = config_error(dir.path(), &["ls"]);
-    once(&err, "modules/b/scpk.yaml: platforms: the `js` platform is not supported yet (planned for Phase 2)");
+    once(&err, "modules/b/scpk.yaml: platforms: the `js` platform is not supported yet (#46)");
     assert!(!err.contains("unknown workspace module"), "{err}");
 
     // The name comes from `name:` when the file has one, even if the file doesn't validate.
@@ -1569,7 +1566,7 @@ fn scpk_version_pin_is_not_supported_yet() {
     let ws = format!("scpk: 0.4.2\n{WS}");
     let dir = workspace(&[("scpk-workspace.yaml", &ws), ("modules/a/scpk.yaml", "{}\n")]);
     let err = config_error(dir.path(), &["ls"]);
-    once(&err, "scpk-workspace.yaml: scpk: `scpk` is not supported yet (planned for Phase 3)");
+    once(&err, "scpk-workspace.yaml: scpk: `scpk` is not supported yet (#429)");
 }
 
 #[test]

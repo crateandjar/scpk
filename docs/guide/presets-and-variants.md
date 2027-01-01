@@ -54,7 +54,7 @@ Other variant forms:
 - **Defaults**: If `scala` is omitted, it falls back to `toolchain.scala`. If `platforms` is omitted, it defaults to `[jvm]`.
 
 ::: warning JVM-Only Today
-The schema accepts `jvm`, `js`, and `native` in `platforms:`, because cross-platform modeling is built into the config layer. However, `js` and `native` are **not implemented yet** (planned for Phase 2) and are rejected at load time.
+Use `platforms: [jvm]` or omit the key. The schema also lists `js` and `native`, but scpk rejects both at load time. Follow [Scala.js and Scala Native support (#46)](https://github.com/crateandjar/scpk/issues/46).
 :::
 
 ## Per-variant overlays (`variants:`)

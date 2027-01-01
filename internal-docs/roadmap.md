@@ -1,30 +1,59 @@
 # scpk roadmap
 
-> **Architecture boundary (`scpk` + `mise`):** `scpk` is **`cargo` for Scala**, explicitly paired with **`mise`** (or `just` / `Makefile`) as the outer toolchain and repo-wide task orchestrator:
-> - **`scpk` owns:** workspace & cross-variant dependency graph, universal `scpk-lock.yaml`, dependency management, compilation via the shared Zinc daemon, forked test execution, declarative per-module code `generators:`, publishing/MiMa, IDE/agent bridges (`mbt.json`, `.idea`, BSP, MCP), and stable `--json` metadata.
-> - **`mise` owns:** tool provisioning (JDKs, `scpk`, `scalafmt`, `scalafix`, polyglot tools) and repo-wide multi-tool workflows (`fmt` → `lint` → `scpk ci`).
+[GitHub milestones](https://github.com/crateandjar/scpk/milestones) and their issues are the source of truth for scope, progress and dependencies. The milestones below can advance independently. For commands available on `main`, see [current status](../docs/status.md).
 
-[Scala ecosystem tooling and sbt migration](https://github.com/crateandjar/scpk/milestone/13) is tracked in [#368](https://github.com/crateandjar/scpk/issues/368). See the [plugin survey and integration plan](scala-tooling.md) for gaps and the [migration guide](../docs/guide/sbt-plugins.md) for commands available today.
+scpk owns the workspace graph, dependency locks, compilation, tests, module generators, packaging and editor interfaces. Use mise, Nix or repository scripts to provision tools and orchestrate workflows. See the [design](design.md) for the architecture and the [worker protocol](worker-protocol.md) for the JVM boundary.
 
-Workspace configuration ownership is tracked in [#195](https://github.com/crateandjar/scpk/issues/195). [Root file delegation](../docs/configuration/workspace.md#include) covers #197. [Named settings](../docs/configuration/workspace.md#settings) and [explicit module and variant selections](../docs/configuration/module.md#use) cover #198.
+## Distribution
 
-For performance comparisons with sbt and Bleep, follow the [JVM benchmark methodology](../benchmarks/README.md) tracked in [#111](https://github.com/crateandjar/scpk/issues/111).
+- [Initial Release](https://github.com/crateandjar/scpk/milestone/7) covers [v0.1.0 (#55)](https://github.com/crateandjar/scpk/issues/55), [macOS signing and notarization (#59)](https://github.com/crateandjar/scpk/issues/59) and [mise/Aqua packaging (#42)](https://github.com/crateandjar/scpk/issues/42) after release. The [community build check (#56)](https://github.com/crateandjar/scpk/issues/56) is complete.
+- [Windows Support](https://github.com/crateandjar/scpk/milestone/8) covers [daemon transport, CI and Windows release artifacts (#40)](https://github.com/crateandjar/scpk/issues/40). Windows is already a lock system.
 
-Each phase must be useful on its own and has an explicit exit criterion. Rough sizes assume
-one to two people.
+## Languages and platforms
 
-## Building scpk with scpk
+- [First-class Java and Kotlin/JVM support](https://github.com/crateandjar/scpk/milestone/10) starts with [Java interoperability, JUnit Platform and a Java starter (#321)](https://github.com/crateandjar/scpk/issues/321). The planned Kotlin/JVM preview will support [mixed Java/Kotlin modules (#331)](https://github.com/crateandjar/scpk/issues/331). Incremental builds, processors and editor support follow. [Framework compatibility (#385)](https://github.com/crateandjar/scpk/issues/385) starts with a Spring Boot service and keeps framework tools outside the daemon.
+- [Scala.js & Scala Native](https://github.com/crateandjar/scpk/milestone/14) tracks [cross-building (#46)](https://github.com/crateandjar/scpk/issues/46). Start with shared variant and lock support, then verify linking, execution and tests separately for JS and Native. Keep JVM as the default platform.
+
+## Build infrastructure
+
+- [Reusable JVM compilation engine](https://github.com/crateandjar/scpk/milestone/11) separates [single-target compilation (#347)](https://github.com/crateandjar/scpk/issues/347) from workspace conventions. Prove incremental compilation with an independent caller while scpk retains graph scheduling.
+- [Build performance & caching](https://github.com/crateandjar/scpk/milestone/15) covers [local compilation caching (#421)](https://github.com/crateandjar/scpk/issues/421), [signed remote entries (#422)](https://github.com/crateandjar/scpk/issues/422), [automatic worktree seeding (#107)](https://github.com/crateandjar/scpk/issues/107) and [warm test latency (#252)](https://github.com/crateandjar/scpk/issues/252). Compare restored classes and incremental analysis with clean builds. The [existing cache commands](../docs/cli/cache.md) already transfer locked dependencies.
+
+## Editors
+
+- [Metadata-first IDE integration](https://github.com/crateandjar/scpk/milestone/12) keeps [Metals, BSP and IntelliJ metadata (#355)](https://github.com/crateandjar/scpk/issues/355) usable on a fresh checkout and during a build. Verify generated sources, reloads, navigation, diagnostics and cancellation in real editor sessions.
+- [IntelliJ IDEA Plugin](https://github.com/crateandjar/scpk/milestone/9) delivers [native import and target actions (#284)](https://github.com/crateandjar/scpk/issues/284) using the shared project model. Release the plugin independently of the CLI. Retain generated XML and BSP for existing users.
+
+## Migration and CI
+
+- [Scala ecosystem tooling and sbt migration](https://github.com/crateandjar/scpk/milestone/13) verifies [external Scala tools and a Typelevel migration (#368)](https://github.com/crateandjar/scpk/issues/368) against the original sbt jobs. See the [integration plan](scala-tooling.md) and [migration guide](../docs/guide/sbt-plugins.md).
+- [CI & dependency automation](https://github.com/crateandjar/scpk/milestone/16) covers [test sharding, retries, GitHub Checks and SARIF (#52)](https://github.com/crateandjar/scpk/issues/52) and [dependency submission, update PRs and Dependabot (#257)](https://github.com/crateandjar/scpk/issues/257). See the [dependency automation plan](dependency-automation.md). CI reporting can ship independently of compilation caching.
+
+## Security and library releases
+
+- [Supply chain security & reproducibility](https://github.com/crateandjar/scpk/milestone/17) covers [dependency audits (#427)](https://github.com/crateandjar/scpk/issues/427), [fixes and exemptions (#428)](https://github.com/crateandjar/scpk/issues/428), [CLI self-bootstrap (#429)](https://github.com/crateandjar/scpk/issues/429) and [publisher verification (#430)](https://github.com/crateandjar/scpk/issues/430). Keep frozen installs independent of advisory lookups. Minimum release age and expiring exclusions already work.
+- [Library publishing & release management](https://github.com/crateandjar/scpk/milestone/5) tracks [changesets, MiMa and TASTy-MiMa, version propagation and publishing (#54)](https://github.com/crateandjar/scpk/issues/54). Prove local Maven consumption before remote publication. Use keyless Sigstore by default and PGP where required. Verify a clean consumer after a signed multi-module release.
+
+## Unscheduled ideas
+
+The [web UI (#29)](https://github.com/crateandjar/scpk/issues/29), published presets and catalogs, Scala Steward integration, SBOM output and a combined strict policy remain ideas without delivery dates.
+
+## Delivery history
+
+The original phases described a sequence from initial experiments to ecosystem support. The [closed milestones](https://github.com/crateandjar/scpk/milestones?state=closed) and [original roadmap](https://github.com/crateandjar/scpk/blob/064034c12527f9a171d6a115bed596afead044a2/internal-docs/roadmap.md) preserve that history. The [daily driver (#43)](https://github.com/crateandjar/scpk/issues/43) and [cache, supply chain and release (#50)](https://github.com/crateandjar/scpk/issues/50) trackers are retired. Remaining work moved to the feature milestones above.
+
+### Building scpk with scpk
 
 - [x] [v0.0.1 · Bootstrap release](https://github.com/crateandjar/scpk/issues/380). We built the Scala compile worker and Java test runner with sbt and embedded both in the CLI. [Published on GitHub](https://github.com/crateandjar/scpk/releases/tag/v0.0.1).
 - [x] [v0.0.2 · First self-hosted release](https://github.com/crateandjar/scpk/issues/381). The pinned v0.0.1 binary built both helpers. The resulting CLI reproduced both JARs byte-for-byte from clean sources. [Published on GitHub](https://github.com/crateandjar/scpk/releases/tag/v0.0.2).
 
-Local builds and CI now use the [checksum-pinned v0.0.2 binary](../worker/README.md#build) to build the helpers. See the [release procedure](releasing.md). The [v0.1.0 milestone](https://github.com/crateandjar/scpk/issues/55) follows these bootstrap releases.
+Local builds and CI now use the [checksum-pinned v0.0.2 binary](../worker/README.md#build) to build the helpers. See the [release procedure](releasing.md). The [v0.1.0 release](https://github.com/crateandjar/scpk/issues/55) follows these bootstrap releases.
 
-## Phase 0 — Spikes (2–4 weeks)
+Workspace configuration ownership was tracked in [#195](https://github.com/crateandjar/scpk/issues/195). [Root file delegation](../docs/configuration/workspace.md#include) covers #197. [Named settings](../docs/configuration/workspace.md#settings) and [explicit module and variant selections](../docs/configuration/module.md#use) cover #198.
 
-Kill the riskiest assumptions with throwaway code before committing to the architecture.
+For performance comparisons with sbt and Bleep, follow the [JVM benchmark methodology](../benchmarks/README.md) tracked in [#111](https://github.com/crateandjar/scpk/issues/111).
 
-**Spikes:**
+### Phase 0 — Experiments
 
 - [x] **Config.** Rust loader for `scpk-workspace.yaml` + `scpk.yaml` with JSON Schema validation, presets, catalogs and variants, following the resolution order in design §4.4. Target: under 20 ms for 500 modules. (Loader done; the 500-module timing target is not measured yet.)
 - [x] **Resolve.** Check which parts of the resolution context (JDK, OS, arch) the native `cs` CLI can apply. Drive native `cs fetch -j` from Rust and turn the report into a draft `scpk-lock.yaml`, computing sha256 values. (Superseded by the interim JVM resolver sidecar and subsequently by in-process pure-Rust `rustier` resolution.)
@@ -32,17 +61,13 @@ Kill the riskiest assumptions with throwaway code before committing to the archi
 - [x] **Worker.** A minimal Scala JVM worker embedding Zinc 2.1, compiling one module over JSON lines on stdio (internal-docs/worker-protocol.md) and streaming diagnostics.
 - [x] **Startup economics, JDK 25 AOT caching & helper verdict caching (`#41`):** Project Leyden AOT caching shipped for `resolver` and `compile-worker` (PR #79: 35–38% faster ARM64 CI shards, ~21% faster local `resolver`, ~46% faster local `compile-worker` init; CI caches AOT archives per OS/arch/JDK release hash; `resolver` AOT was subsequently retired when resolution moved in-process to `rustier` in PR #127, leaving Leyden AOT for `compile-worker`), and pinned helper JARs cache persisted `(path, size, mtime)` SHA-256 verdicts outside `--verify`.
 - [x] **Portable analysis.** Compile in worktree A, clone the outputs copy-on-write into worktree B, and confirm the next compile in B is incremental.
-- [x] **Metals v2.** Hand-write an `.metals/mbt.json` for a two-module project, one Scala 2.13 and one Scala 3.8.4+, and confirm v2.0.0-RC1 gives full navigation in both. (Implemented in `scpk ide metals-v2`; full editor-session check remains in Phase 2.)
-- [ ] **IntelliJ baseline.** Import one real project as native sbt, sbt-BSP and bleep-BSP, and write down concretely what is worse in each. That tells us whether the problem is IntelliJ's BSP client or the server, and how early we need `scpk ide idea` or a plugin.
-- [ ] **Talk to the bleep maintainer** about overlap and code reuse, and check the licence.
-- [x] **Pick a name**: `scpk`. Still to do: trademark check, and claim the crates.io, npm and GitHub org names and the domain.
+- [x] **Metals v2.** Hand-write an `.metals/mbt.json` for a two-module project, one Scala 2.13 and one Scala 3.8.4+, and confirm v2.0.0-RC1 gives full navigation in both. (Implemented in `scpk ide metals-v2`; editor checks continue in #355.)
+- [x] **Pick a name**: `scpk`.
 
-**Exit:** a go/no-go decision on Rust CLI + Zinc worker, and numbers to put in the README.
-
-## Phase 1 — "It builds, and CI is fast" (MVP)
+### Phase 1 — JVM builds and CI
 
 **Config and dependencies**
-- [x] The full v1 schema (design §4) is accepted. Keys for features not built yet are an error, "`<key>` is not supported yet (planned for Phase N)", whenever they would change behaviour; never silently ignored.
+- [x] The full v1 schema (design §4) is accepted. Keys for features not built yet are an error, "the `js` platform is not supported yet (#46)", whenever they would change behaviour; never silently ignored.
 - [x] Workspace + module config: catalogs (default and named), BOMs, overrides, the `workspace:*` protocol, presets with the normative resolution order (§4.4), and four dependency scopes.
 - [x] Exact-only versions in dependencies, catalogs, BOMs, and overrides (manifest semver ranges rejected at load time; `VersionSource` provenance tracked in resolved config, §5.5).
 - [x] Module settings: sbt/Maven source layout plus `sources`/`resources`/`testSources`/`testResources`, `scala: none` (Java-only), `compilerPlugins`, `javacOptions`, `release`, `mainClass`, `jvmOptions`, `env`.
@@ -67,20 +92,17 @@ Kill the riskiest assumptions with throwaway code before committing to the archi
 **Inspection, agents and CI**
 - [x] `scpk graph`, `scpk why`, `scpk config` (and `scpk config explain`).
 - [x] `scpk mcp` with the read-only and build tools (`compile`, `test`, `diagnostics`, `ls`, `graph`, `why`, `config`, `install`, `classpath`). It falls out of `--json` almost for free, and uses the shared daemon when available, falling back to a warm foreground worker.
-- [ ] **`mise` / Aqua registry packaging (`#42`):** ship `scpk` in the `mise`/Aqua registry so `jdx/mise-action` installs JDK + `scpk` + external tools together (replacing a bespoke `setup-scpk` Action).
 
-**Exit:** a real 10–30 module open-source Scala project builds and tests in GitHub Actions faster than its sbt build, with readable annotations.
+### Phase 2 — Daily driver
 
-## Phase 2 — Daily driver
-
-**JVM packaging** ships independently of publishing (#54).
+**JVM packaging** shipped independently of publishing (#54).
 - [x] [Thin JARs and sources](https://github.com/crateandjar/scpk/issues/274) with `scpk package`, per-variant manifests, deterministic archives and JSON artifact reports.
 - [x] [Application distributions](https://github.com/crateandjar/scpk/issues/275) with `--app`, launchers and separate runtime dependencies for the target system.
 - [x] [Fat JARs](https://github.com/crateandjar/scpk/issues/276) with `--assembly`, resource merge rules and conflict diagnostics.
 - [x] [Application archives](https://github.com/crateandjar/scpk/issues/370) with `--app --archive zip` or `--app --archive tar.gz`, reproducible metadata, executable launchers and per-system release filenames.
-- [x] [Packaging phase 5 — Internal library](https://github.com/crateandjar/scpk/issues/373) isolates JVM artifact generation in the internal [`scpk-package` crate](../crates/scpk-package/README.md). The build supplies resolved inputs and manages incremental builds.
-- [x] [Packaging phase 6 — Application and distribution contract](https://github.com/crateandjar/scpk/issues/374) adds a [versioned application file list](../docs/cli/package.md#application-distribution-json-v1) to successful directory builds, based on [Jib and jpackage prototypes](packaging.md).
-- [x] [Packaging phase 7 — Delivery integrations](https://github.com/crateandjar/scpk/issues/375) uses the application contract for [tested Jib CLI, jpackage and nFPM examples](../docs/guide/delivery.md), with provisioning and orchestration in CI.
+- [x] [Internal library](https://github.com/crateandjar/scpk/issues/373) isolates JVM artifact generation in the internal [`scpk-package` crate](../crates/scpk-package/README.md). The build supplies resolved inputs and manages incremental builds.
+- [x] [Application and distribution contract](https://github.com/crateandjar/scpk/issues/374) adds a [versioned application file list](../docs/cli/package.md#application-distribution-json-v1) to successful directory builds, based on [Jib and jpackage prototypes](packaging.md).
+- [x] [Delivery integrations](https://github.com/crateandjar/scpk/issues/375) use the application contract for [tested Jib CLI, jpackage and nFPM examples](../docs/guide/delivery.md), with provisioning and orchestration in CI.
 
 - [x] **M6:** Shared compile daemon with idle timeout and heap cap; `scpk daemon ls|top|stop|logs`. `scpk mcp` and `scpk bsp` use it. (Unix sockets only; Windows transport still to do.)
 - [x] **`scpk cache` (#116)** — machine cache paths and usage, selective dry-run, prune and clean for AOT, embedded helpers and inactive daemon files. Compiler and generator archives share configurable eviction limits. Cleanup leaves the shared Coursier and legacy resolver trees alone.
@@ -90,14 +112,10 @@ Kill the riskiest assumptions with throwaway code before committing to the archi
   - [x] **M8:** `scpk ide metals-v2` writes `.metals/mbt.json` (Metals v2 format as of v2.0.0-RC1), and `scpk ide idea` writes native IntelliJ project files. Sources jars are fetched on demand and are not locked. A non-frozen `scpk install` keeps both up to date when scpk owns them (an importer-owned `mbt.json` and IntelliJ files scpk didn't write are left alone; design §10).
   - [x] **M9:** `scpk bsp` is a narrow BSP 2.1 server, with `.bsp/scpk.json` written by `scpk ide bsp` (originally `scpk bsp --setup`). It covers targets, sources, options, dependency sources and modules, JVM run and test environments, main and test classes, compile/test/run on the shared daemon with diagnostics and cancellation, and `debugSession/start` via `scala-debug-adapter` (design §10.3).
   - [x] **#49 tooling & protocol polish:** `scpk daemon top`, `.idea/compiler.xml` per-module `javacOptions` & bytecode target, Metals v2 `mainClasses`/`testClasses` + opt-in `--write-importer` + `scpk run --print-command` / `scpk test --print-command` + `--jvm-opt`/`--debug`, `scpk ide` rework (`metals-v2`, `bsp`, `idea`), and BSP `debugSession/start` (`scala-main-class`, `scala-test-suites`, `scala-test-suites-selection`, `scala-attach-remote`), verified by automated DAP socket and CLI E2E tests. (`--watch` split to `#93`.)
-  - [ ] Still to do manually in `#49`:
-    - interactive GUI session checks in IntelliJ (BSP import and `.idea/`), Metals v1 over BSP, and Metals v2.
 - **Declarative per-module `generators:` (`#51`):**
   - Any module (pure schema or hybrid, since `src/main/scala` is optional) declares out-of-process `generators:` in `scpk.yaml`; downstream modules simply declare `workspace:*`.
   - [x] Stage 1 supports a generic `run:` command or locked Maven `tool:` (resolved in-process via `rustier` into `scpk-lock.yaml` `boot:` for sha256 restore + JDK 25 Leyden AOT), Rust-owned input hashing over `inputs` globs/config/tool sha256/upstream schemas (`cache: false` and depfile escape hatches), `scpk`-owned `.scpk/gen/` directory with atomic staging/sync, module-scoped by default with opt-in per-variant scoping, and automatic generated source-root registration in `.metals/mbt.json`, `.idea`, and BSP.
-  - Stage 2 (only if needed): typed out-of-process JSON-RPC provider protocol if richer generators (`smithy4s`, `twirl`) need structured config/diagnostics.
 - [x] **M7:** `scpk worktree add|prune` with copy-on-write seeding of outputs and analysis (`#45`).
-- Cross-building to Scala.js and Scala Native: `js` and `native` platforms, linking in the worker.
 - [x] `scpk console [target]` (`#47`): interactive Scala REPL on a variant's compile/runtime classpath (with `--tests` for test classpath). (Formatting and linting are delegated to `mise` + native `scalafmt` / external `scalafix` consuming `scpk` SemanticDB and JSON metadata.)
 - [x] Dependency maintenance (`#44`): `scpk add|remove|update|outdated|dedupe` and `versionScheme` conflict checks (`policy.versionConflicts`).
 - [x] [Offline inventory](../docs/cli/deps.md) (`#243`) and [targeted updates](../docs/cli/update.md#targeted-updates) (`#245`). Stable IDs connect declarations, outdated suggestions and guarded edits. The v1 lock supplies selected artifacts without resolving.
@@ -105,55 +123,11 @@ Kill the riskiest assumptions with throwaway code before committing to the archi
 - [x] `scpk import sbt` (`#48`): imports sbt 1.x/2.x multi-module layouts, cross-Scala variants, dependencies/scopes, `scalacOptions`/`javacOptions`, compiler plugins, repositories, overrides, catalogs, and common sbt plugin mappings, with warnings for unsupported custom settings/tasks.
 - [x] Renovate preset (`renovate/default.json` JSONata manager) plus lock fix-up GitHub Action (`#44`, design §5.8).
 
-**Exit:** a team can use scpk instead of sbt for a working week without opening sbt.
+### Phases 3–5 — Caching, security, publishing and ecosystem work
 
-## Phase 3 — Remote compile cache & supply chain
+The in-process resolver, embedded helpers, universal lock and minimum release age shipped. The remaining work now spans feature milestones, including independent plans for Windows, Kotlin/JVM and the IntelliJ plugin.
 
-- Local content-addressed portable compile cache (Zinc analysis + compiled class outputs), with outputs restored cleanly when inputs + upstream API hashes match.
-- Remote compile cache:
-  - Turborepo-API or Bazel-remote-cache compatible, plus a GitHub Actions cache backend
-  - signed entries
-  - portable Zinc analysis seeding (shared with `scpk worktree`)
-- Test sharding across matrix jobs, balanced by recorded duration; flaky retry reporting.
-- GitHub extras: Checks API reporter for more annotations than the workflow-command cap, SARIF output, [Dependency Submission #246](https://github.com/crateandjar/scpk/issues/246) from a current v1 lock for GitHub dependency review and alerts.
-- [Dependency automation](dependency-automation.md) ([#257](https://github.com/crateandjar/scpk/issues/257)). Use [CLI contracts #254](https://github.com/crateandjar/scpk/issues/254) and [candidate discovery #256](https://github.com/crateandjar/scpk/issues/256) for external clients.
-- [Shared dependency graphs #244](https://github.com/crateandjar/scpk/issues/244) for offline explanations and richer snapshots. Compare encodings across variants, classpaths and systems before choosing a lock format (design §5.4).
-- [x] `minimumReleaseAge` with exact-version, expiring exemptions for update selection and locking (#53). Mirrors can opt into upstream POM dates with [`releaseDatesFrom`](../docs/configuration/user-config.md#release-dates-through-a-mirror).
-- `scpk audit` (OSV querybatch) and `scpk audit --fix` with recorded exemptions.
-- [x] Pure-Rust in-process resolver (`rustier`, `#127`, superseding the interim JVM resolver sidecar in design §5.2.1) and embedded helper JARs (`#97`, embedding `compile-worker` and `test-runner` directly in release binaries; Maven Central helper publishing `#60` closed as not planned).
-- [x] Universal lock (design §5.4, "Systems"): default since M2; built-in native mappings and hand-declared native classifier hints landed (`#63`).
-- Self-bootstrap: the workspace's `scpk:` version pin makes any `scpk` binary re-exec the pinned version.
-
-**Exit:** a no-change `scpk ci` on a 50-module repo finishes with no JVM started and cached compiles hit cleanly across CI runners and worktrees.
-
-## Phase 4 — Release management
-
-- `scpk change`, `scpk change status`, and `scpk change check` with **validation of the declared bump**: MiMa for every Scala and Java module, plus tasty-mima for Scala 3.
-- `scpk version -r`: bumps propagated through `workspace:`, changelogs, append-only ledger.
-- Lanes using Maven-ordering-safe pre-release suffixes, fixed groups and epics.
-- `scpk publish -r`:
-  - rewrites `workspace:` and `catalog:` to concrete versions
-  - signs with PGP / Sigstore (`#54`), skipping unchanged/already-published modules automatically
-  - targets Central Portal, GitHub Packages and Artifactory, with an atomic multi-module publish
-- `info.versionScheme` written to POMs automatically.
-- [First-party update bot #247](https://github.com/crateandjar/scpk/issues/247) in [scpk-actions](https://github.com/gatorcse/scpk-actions). Group by version owner and include the lock in each PR. Integrate explicit security exemptions (#53) and keep optional Scalafix migrations and MiMa risk analysis separate.
-
-**Exit:** a multi-module library publishes to Central from a GitHub Action using only scpk.
-
-## Phase 5 — Ecosystem and polish
-
-- Config dependencies: presets and catalogs published as artifacts and pinned in the boot section of the lock.
-- scala-steward `BuildToolAlg` contribution for scpk.
-- [Native Dependabot version updates #248](https://github.com/crateandjar/scpk/issues/248). Coordinate with upstream early. Hosted availability depends on GitHub enablement.
-- Supply chain:
-  - signature trust policy
-  - a `paranoid` switch that turns on the strict settings together
-  - SBOM output
-- Native IntelliJ ExternalSystem plugin. It syncs from `scpk config --resolved --json` and watches the YAML, so there is no manual refresh.
-- Kotlin support in the worker (maybe).
-- Windows as tier 1 (decide in M2 `#40`).
-
-## Explicitly later or never
+## Outside the current scope
 
 - In-process plugins.
 - sbt-style scoped settings.

@@ -224,10 +224,7 @@ fn classify_projects<'a>(
             let platform = if has_js { "Scala.js" } else { "Scala Native" };
             warnings.push(ImportWarning {
                 scope: proj.id.clone(),
-                message: format!(
-                    "skipped {platform} project `{}` (non-JVM platforms are planned for Phase 2, #46)",
-                    proj.id
-                ),
+                message: format!("skipped {platform} project `{}` (non-JVM targets are unsupported, #46)", proj.id),
                 help: None,
             });
             skipped_projects.insert(proj.id.clone(), format!("{platform} project"));
@@ -408,17 +405,17 @@ fn collect_raw_modules(
         if proj.has_source_generators {
             warnings.push(ImportWarning {
                 scope: name.clone(),
-                message:
-                    "sbt `sourceGenerators` were detected and are not automatically imported (planned `generators:` in Phase 2, #51)"
-                        .into(),
-                help: Some("run code generation via a `mise` task or check generated sources in until `#51` lands".into()),
+                message: "sbt `sourceGenerators` were detected and are not automatically imported".into(),
+                help: Some("declare source generation under `generators:` in `scpk.yaml`".into()),
             });
         }
         if proj.has_resource_generators {
             warnings.push(ImportWarning {
                 scope: name.clone(),
                 message: "sbt `resourceGenerators` were detected and are not automatically imported".into(),
-                help: None,
+                help: Some(
+                    "declare a generator with `outputKind: resources` under `generators:` in `scpk.yaml`".into(),
+                ),
             });
         }
         if proj.has_credentials {

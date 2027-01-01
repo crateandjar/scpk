@@ -47,8 +47,8 @@ See [Migrating sbt plugins](/guide/sbt-plugins) for working examples of semantic
 | `sbt-buildinfo`, `sbt-protoc`, `smithy4s`, `sbt-twirl` | Warned with detected hints (migrate to declarative `generators:`) |
 | `sbt-native-packager` | Use [`scpk package <module> --app --output-dir dist`](/cli/package#runnable-applications) and copy `dist/` into your image. Configure Docker and native installers separately. |
 | `sbt-assembly` | Use [`scpk package <module> --assembly`](/cli/package#fat-jars). Translate main class and merge settings with `--main`, `--merge` and `--exclude`. Shading needs a separate step. |
-| `ScalaJSPlugin`, `ScalaNativePlugin`, `scalajs-bundler` | Skips non-JVM targets with warning (`platforms: [js, native]` planned in Phase 2, `#46`) |
-| `sbt-ci-release`, `sbt-pgp`, `sbt-sonatype`, `sbt-dynver`, `sbt-mima` | Preserves `publish:` & `versionScheme:`; warns (`scpk publish` / `change` planned in Phase 4, `#54`) |
+| `ScalaJSPlugin`, `ScalaNativePlugin`, `scalajs-bundler` | Skips non-JVM targets with a warning. Track [Scala.js and Scala Native support (#46)](https://github.com/crateandjar/scpk/issues/46). |
+| `sbt-ci-release`, `sbt-pgp`, `sbt-sonatype`, `sbt-dynver`, `sbt-mima` | Preserves `publish:` and `versionScheme:`. Keep release jobs in sbt until [library publishing and compatibility checks (#54)](https://github.com/crateandjar/scpk/issues/54) are available. |
 | `sbt-updates`, `sbt-dependency-check` | Use [`scpk outdated`](/cli/outdated) and [`scpk update`](/cli/update) for versions. Keep vulnerability scanning separately until `scpk audit` lands. |
 | Unrecognized AutoPlugins | Warned by plugin FQCN and affected modules |
 

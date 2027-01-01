@@ -2,7 +2,7 @@
 
 > Status: **exploration / RFC**. Written 2026-11-24. The CLI is named `scpk` (Scala package).
 >
-> **Scope update (2026-12-01):** Post-M1, `scpk` sharpens its positioning to **"`cargo` for Scala," paired with `mise` as the outer toolchain manager and repo-wide task runner**. Rather than rebuilding general `tasks:`/`scpk pipeline` orchestration, JDK provisioning, or `scalafmt`/`scalafix` runners inside `scpk`, those repo-wide workflows belong in `mise`, while `scpk`'s scope covers the Scala workspace graph, universal lockfile, shared Zinc compilation daemon (with JDK 25 Leyden AOT), forked tests, IDE/agent bridges, and `--json` metadata (implemented), plus declarative per-module `generators:` (planned for Phase 2) and publishing/MiMa (planned for Phase 4). The rest of this document preserves the original 2026-11-24 RFC; sections and examples describing `tasks:` / `pipelines:` / `scpk pipeline` (including `tasks.generate` and `generatedSources`), `boot.jdk` provisioning, or built-in `scalafmt`/`scalafix` runners are superseded by [internal-docs/roadmap.md](roadmap.md) (where `scpk ci` remains the Scala CI entry point, `mise` owns tool/JDK provisioning, and planned Phase 2 `generators:` replaces `tasks.generate` and `generatedSources`).
+> **Current scope.** See the [feature roadmap](roadmap.md) and [GitHub milestones](https://github.com/crateandjar/scpk/milestones) for delivery status. This RFC retains historical sketches. The shipped CLI uses `scpk ci` for frozen builds and per-module `generators:` for generated files. External tools such as mise handle task orchestration, JDK provisioning, formatting and linting. These decisions supersede the examples of `tasks:`, `pipelines:`, `generatedSources`, `boot.jdk` and built-in formatting below. [Library publishing and compatibility checks](https://github.com/crateandjar/scpk/issues/54) remain planned.
 >
 > Research inputs: pnpm 11/12 and aube docs, coursier 2.1.27 source and docs, bleep
 > 1.0.0-M16, Metals v2.0.0-RC1, sbt 2.1, Mill 1.x, Zinc 2.1, JDK 25 Leyden JEPs, plus local
@@ -23,9 +23,9 @@
 | Dependencies | **In-process pure-Rust resolution via [`rustier`](https://github.com/crateandjar/rustier)** (Coursier-compatible semantics) with universal locking across standard OS/arch systems (§5.4). Replaced the earlier `cs` CLI (`#37`) and JVM `worker/resolver` sidecar (§5.2.1). |
 | Lockfile | **Yes**, our own (`scpk-lock.yaml`), because nothing in the Scala ecosystem has one. Restoring from the lock needs no resolver, only intransitive downloads with sha256 verification, so the Rust CLI does it itself from Phase 1, writing a coursier-compatible cache layout. |
 | Semver ranges | **Exact versions only** in manifests, catalogs, and BOMs (ranges are rejected at load time). `scpk config` preserves a `source` provenance chain (`inline`, `catalog`) with each step's `declared` string; bounded compatible upgrades belong in future `scpk outdated`/`update` commands. |
-| Agents | **`scpk mcp`** is a first-class front-end from Phase 1. It is a thin layer over `--json` and the event stream, owns a foreground worker in Phase 1 and uses the shared daemon from Phase 2, and is token-frugal by default (§9.3). |
+| Agents | **`scpk mcp`** exposes structured build data and uses the shared daemon when available, with a foreground worker fallback. |
 | Reporting | Everything is an **event stream** (NDJSON). Reporters (tty, GitHub, JUnit, JSON, SARIF, MCP) are consumers. The plugin API is mostly “subscribe to events / contribute facts”. |
-| IDE | Write **`.metals/mbt.json`** for Metals v2's fast path (Scala 2.12, 2.13 and 3; full speed needs Scala 3.3.8+ or 3.8.4+). Serve a **narrow, well-implemented BSP**. For IntelliJ, add `scpk ide idea` (generated `.idea` XML) early and a native ExternalSystem plugin in Phase 5, so we're not stuck with IntelliJ's weaker BSP experience (§10). |
+| IDE | Write **`.metals/mbt.json`** for Metals v2's fast path (Scala 2.12, 2.13 and 3; full speed needs Scala 3.3.8+ or 3.8.4+). Serve a **narrow, well-implemented BSP**. IntelliJ supports generated `.idea` XML via `scpk ide idea`. Track the [native plugin (#284)](https://github.com/crateandjar/scpk/issues/284) separately. |
 | Worktrees | Shared daemon + shared coursier cache + **copy-on-write seeding** of build outputs and portable Zinc analysis from a sibling worktree or the remote cache: `scpk worktree add` gives a warm incremental build. |
 
 ---
@@ -45,7 +45,7 @@ Concretely:
 **Non-goals:**
 
 - sbt's arbitrary task/setting graph with scopes (axes) and in-process plugins.
-- Being a general polyglot build system (Bazel/Pants). JVM languages first: Scala 2.13/3 and Java, Kotlin maybe later.
+- Being a general polyglot build system (Bazel/Pants). JVM languages first: Scala 2.13/3 and Java, with [Kotlin/JVM planned (#321)](https://github.com/crateandjar/scpk/issues/321).
 - Our own dependency resolution algorithm.
 - A plugin ecosystem that runs inside the build process.
 
@@ -246,7 +246,7 @@ The reverse (a one-module workspace back to a single file) is not implemented.
 ```yaml
 # scpk-workspace.yaml
 $schema: https://raw.githubusercontent.com/crateandjar/scpk/main/schema/workspace.json
-scpk: 0.4.2                       # Phase 3: pinned tool version; older/newer binaries re-exec this one
+scpk: 0.4.2                       # planned CLI self-bootstrap (#429)
 
 modules:
   - modules/*
@@ -356,7 +356,7 @@ boms:                            # added to the workspace's; same coordinate →
 
 javacOptions: [-parameters]
 ide: { primary: jvm-3 }          # the variant `scpk ide idea` makes the IntelliJ module (default: the first); §10.2
-generatedSources: [src_managed]  # Phase 3: dirs under ${outDir} that tasks write; compiled with the sources
+generatedSources: [src_managed]  # superseded proposal: dirs under ${outDir} that tasks write; compiled with the sources
 
 variants:                        # per-variant overrides, keyed by variant selector, only when needed
   '2.13':                        # matches every variant on Scala 2.13 (also: 'js', 'jvm-3', …)
@@ -396,7 +396,7 @@ Notes:
         org.typelevel::cats-core: catalog:scala213   # looks up org.typelevel::cats-core in catalogs.scala213
   ```
 - **Source layout** is sbt/Maven's by default: `src/main/scala`, `src/main/java`, `src/main/resources`, `src/test/scala`, `src/test/java`, `src/test/resources`. Version- and platform-specific directories (`src/main/scala-2`, `scala-3`, `scala-2.13`, `scala-jvm`, `scala-js`, `scala-native`, and their `src/test/…` twins) are added automatically for the variants they match. `sources`, `resources`, `testSources` and `testResources` (lists of directories relative to the module) replace the defaults. They may point anywhere inside the workspace (a shared `../shared` directory is a common sbt layout); absolute paths and paths that leave the workspace root are errors.
-- **`${outDir}`** is `.scpk/out/<variant-id>/`. `generatedSources` lists directories relative to it; tasks write them and they join the compile sources. Because tasks arrive in Phase 3, so does `generatedSources`; until then both are "not supported yet". In the sketches above, `tasks`, `pipelines`, `pipelineBase`, `generatedSources`, `policy` and `versioning` are later-phase keys.
+- The original `generatedSources` and task examples above are superseded. Use [module generators](../docs/configuration/module.md) for generated files and mise for repository tasks.
 - **`scala: none`** marks a Java-only module: no suffix, no scala-library, variant id `<name>@jvm`.
 - **`compilerPlugins`** maps a coordinate to a spec, like dependencies. `:::` coordinates are resolved full-cross (`_<full Scala version>`). Every plugin jar is passed as `-Xplugin:<jar>`, Scala 3 plugins included.
 - **Java and run settings:** `javacOptions`; `release`, the Java release target (default: the project JDK's major, §6.3); `mainClass`; `jvmOptions` and `env` for forked `run` and `test` JVMs.
@@ -470,7 +470,7 @@ TOML is the main alternative (Cargo, Mill YAML aside) and is arguably safer: the
 
 Unknown keys are **errors** with did-you-mean suggestions, matching pnpm 12's `ERR_PNPM_UNRECOGNIZED_WORKSPACE_SETTINGS`.
 
-**The v1 schema is defined up front** and accepted from Phase 1. A key for a feature that isn't implemented yet is an error — "`<key>` is not supported yet (planned for Phase N)" — whenever it would change behaviour (`platforms: [jvm]` is fine in Phase 1; `platforms: [jvm, js]` is not). It is never silently ignored.
+The schema can describe reserved settings. Validation rejects unsupported behavior and points to the tracking issue. For example, `platforms: [jvm]` works today, while `platforms: [jvm, js]` fails with a reference to [#46](https://github.com/crateandjar/scpk/issues/46).
 
 ---
 
@@ -780,7 +780,7 @@ A variant is **stale** when its recomputed `inputsHash` differs from the lock's.
 - `scpk install --verify` — also re-hash cached files against the lock and re-download any that don't match.
 - A corrupt or merge-conflicted lock is re-locked from scratch (with a warning); with `--frozen` (and so in CI) it is an error suggesting to resolve the conflict, or to re-create the lock locally with a non-frozen `scpk install` and commit it.
 - `scpk compile|package|test|run` — locally, a stale lock is installed first (aube-style install-before-run) and scpk prints what changed. With `CI=true` or `--frozen`, a stale lock is an error.
-- `scpk ci` — `scpk install --frozen`, then `compile` and `test` over the whole workspace (or the `-F` selection), on a foreground worker; from Phase 3, `scpk install --frozen` then `scpk pipeline`.
+- `scpk ci` — `scpk install --frozen`, then `compile` and `test` over the whole workspace (or the `-F` selection), with the selected worker.
 - `scpk eject -F <module> <coordinate>[@<version>]` replaces a direct catalog reference with an exact module-local pin. A shared catalog stays unchanged.
 - `scpk update [selector]` — update exact versions in manifests/catalogs (defaulting to binary-compatible bumps per `versionScheme`) and re-lock.
 - `scpk outdated` — list newer versions.
@@ -1083,6 +1083,8 @@ The first compile in the new worktree is then an *incremental* compile of the di
 
 ## 8. Tasks, pipelines, filtering
 
+> The task and pipeline proposals below are historical. Use [`scpk ci`](../docs/cli/ci.md) and external workflows. Track [local caching of classes and Zinc analysis (#421)](https://github.com/crateandjar/scpk/issues/421) and [signed remote transfer (#422)](https://github.com/crateandjar/scpk/issues/422) separately.
+
 We copy pnpm 12's semantics almost verbatim, so the docs can say "same as pnpm".
 
 **Tasks**
@@ -1111,7 +1113,7 @@ We copy pnpm 12's semantics almost verbatim, so the docs can say "same as pnpm".
 - `!` excludes
 - Variant-aware: `core@jvm-3`, `core@jvm-*`; a bare `core` selects every variant.
 
-**`scpk pipeline`** (the CI entry point from Phase 3; `scpk ci` = `scpk install --frozen`, then `scpk pipeline`):
+**`scpk pipeline`** (superseded proposal, retained for context)
 1. Install: auto-install locally, an error on a stale lock in CI (§5.4).
 2. Affected modules plus dependents, since `pipelineBase`. A module also counts as changed when one of its catalog entries changes.
 3. Restore from cache.
@@ -1183,7 +1185,7 @@ Agents are a primary user, so the MCP server is a first-class front-end next to 
 
 - **Token-frugal by default.** A green compile returns about one line (bleep reports 25 tokens, versus 31k for `mvn test`). Failures return structured diagnostics, capped and ranked like the GitHub reporter, with a `more` cursor to page through the rest.
 - **Long operations stream progress.** They return a run ID that can be polled or cancelled, so an agent is never blocked waiting on a 3-minute test run.
-- **Uses the shared daemon.** The MCP server is a Rust process. From Phase 2 it reuses the warm `scpkd`, so it starts nothing heavy and serves every worktree an agent opens. In Phase 1, before the daemon exists, `scpk mcp` owns a foreground worker for its lifetime.
+- **Uses the shared daemon.** The Rust MCP server reuses the daemon when available and can keep a foreground worker warm for its lifetime.
 - **Edits go through the same code paths as the CLI.** `add_dependency` edits the YAML (preserving comments) and updates the lock, exactly like `scpk add`.
 - **Tools are scoped to the workspace root it was started in.** It never touches paths outside that root.
 
@@ -1279,10 +1281,10 @@ So the downgrade is mostly **server quality plus IntelliJ's weaker BSP sync UX**
 
 **Plan: offer three IntelliJ paths, cheapest first.**
 
-1. **A good BSP server (Phase 2)**, needed anyway for Metals v1 and other editors.
+1. **A BSP server**, needed anyway for Metals v1 and other editors.
    - Implement `jvmRunEnvironment`, `jvmTestEnvironment`, `dependencySources` and `javacOptions`/`scalacOptions` carefully, since those are what drive the native runners.
    - Its compile shares the daemon's warm Zinc, so there is no double compile.
-2. **`scpk ide idea` (Phase 2)**, which generates `.idea/` module, library and SDK XML directly from the resolved config, like Mill's GenIdea.
+2. **`scpk ide idea`**, which generates `.idea/` module, library and SDK XML directly from the resolved config, like Mill's GenIdea.
    - Gets IntelliJ's native JPS build and runners today, with no plugin.
    - Costs: re-run on config changes (the CLI can do that automatically after `install`); IDE and CLI compile separately into different output dirs; generated sources must be produced first.
    - Mill's docs call GenIdea "probably the preferred way" for polyglot or unusual projects.
@@ -1312,10 +1314,7 @@ So the downgrade is mostly **server quality plus IntelliJ's weaker BSP sync UX**
      - Files are written `0644` (a replaced file keeps its mode), and only when their content changes.
      - After `scpk ide idea` has run once (or always, with `ide: {idea: true}`), the same automatic refreshes as for Metals regenerate the files, with cached sources jars only.
    - **Live refresh check (IntelliJ IDEA 2026.3.2 on macOS).** In a fresh standalone Scala 3.9.0 project, adding `org.typelevel::cats-core: 2.13.0` and running `scpk install` with separate project library files left both new libraries missing from External Libraries, even after Reload All from Disk. With inline libraries, IDEA scanned the Cats Core and Kernel roots, completed `import cats.Funct` to `import cats.Functor`, and resolved the declaration to the expected JAR. The [multi-module check](../benchmarks/idea-libraries.md) covers transitive dependencies, module isolation, indexing and memory.
-3. **A native IntelliJ ExternalSystem plugin (Phase 5).** This is what Gradle, Maven and sbt (via sbt-structure) do, and the real "native" experience: IntelliJ owns the project model and sync, with a choice of JPS or scpk builds.
-   - **Much cheaper for us than for sbt.** sbt's importer has to run sbt plus a plugin to extract the structure. Ours just runs `scpk config --resolved --json` (the same model `mbt.json` comes from) and watches the YAML files, so sync is instant and automatic.
-   - **This is a concrete differentiator.** bleep's IntelliJ plugin is only a BSP launcher and wrapper, not a native importer.
-   - The cost is maintaining a Kotlin plugin against IntelliJ API churn. Start it once the config model has stabilised.
+3. **[Native IntelliJ ExternalSystem plugin (#284)](https://github.com/crateandjar/scpk/issues/284).** IntelliJ will manage import and reload using the [versioned project model (#287)](https://github.com/crateandjar/scpk/issues/287). Keep CLI and plugin releases independent.
 
 ### 10.3 BSP scope
 
@@ -1478,7 +1477,7 @@ No longer needed — we chose exact versions only in manifests (§5.5), keeping 
 
 1. **The name.** Use `scpk` for the executable and Cargo package and `scpk-*` for the workspace crates. Before publishing, recheck package availability and trademarks. Schema links point to the files in the GitHub repository.
 2. **bleep overlap.** Decide deliberately whether to compete, collaborate or fork (§2). At the very least, read bleep's compile-server and portable-analysis code before writing ours.
-3. **JDK management** is part of "fast CI". Pin the project JDK in the lock (`boot.jdk`), so `actions/setup-java` isn't needed. Phase 1 uses the JDK found on the machine (no `cs java-home`); a Rust fetcher reading coursier's JVM index replaces that in Phase 3.
+3. **JDK management.** Provision the JDK externally. scpk checks the active version against `toolchain.jdk`.
 4. **Test running** is its own subsystem:
    - sbt `test-interface` for munit, ScalaTest, weaver and ZIO Test, in forked JVMs;
    - structured per-test events;
@@ -1496,7 +1495,7 @@ No longer needed — we chose exact versions only in manifests (§5.5), keeping 
 8. **Scala.js and Scala Native linking.** These are long-running, memory-hungry tasks that belong in the worker too, with incremental linker state cached like Zinc analysis.
 9. **Dependency update automation.** This is the first thing people automate. See §5.8 for the Renovate preset, lock fix-up Action and proposed first-party update bot.
 10. **Windows.** Unix sockets exist on Windows 10+, `fcntl` locking does not (coursier uses `LockFileEx` via the JDK there), and copy-on-write clones are only possible on ReFS. Decide early whether Windows is tier 1.
-11. **Tool version pinning and self-bootstrap (Phase 3).** `scpk: 0.4.2` in the workspace file means any `scpk` binary re-execs the pinned version (bleep does this; so do pnpm's `packageManager` field and Corepack). Distribute via mise, Homebrew, `curl | sh`, a GitHub Action, and `cs install`.
+11. **Tool version pinning and self-bootstrap.** [#429](https://github.com/crateandjar/scpk/issues/429) tracks verified re-execution of the pinned CLI. The workspace `scpk:` key currently fails validation.
 12. **Telemetry.** None by default. Write local timing data to the event log instead. `scpk report --since 7d` gives people the performance insight without phoning home.
 13. **Hermeticity limits.** Macros, annotation processors and `sourceGenerators` can read the filesystem and network. The cache key can't see that, so provide `inputs`/`env` declarations and an `--no-cache` escape hatch, and say so plainly in the docs.
 
@@ -1506,7 +1505,7 @@ No longer needed — we chose exact versions only in manifests (§5.5), keeping 
 
 | Risk | Mitigation |
 |---|---|
-| Scope: this is pnpm + sbt + changesets + turbo. | Strict phasing (see [roadmap](roadmap.md)): each phase must be useful on its own. Phase 1 alone (lockfile, catalogs, fast compile, GitHub annotations) is already better than the status quo. |
+| Scope grows across package management, builds and publishing. | Each [feature milestone](roadmap.md) has a specific outcome. Keep general orchestration in external tools. |
 | bleep closes the gap first. | Differentiate on the package-manager half (lock, catalogs, provenance, releases); consider collaborating. |
 | Writing to the coursier cache from Rust corrupts it. | The cache interoperability suite runs `cs` and Rust concurrently on one cache (locks, `.part` files). |
 | Daemons accumulate memory (bleep's experience). | Idle timeout, heap governor, `scpk daemon top`, and one daemon per worker JDK rather than per workspace. |
