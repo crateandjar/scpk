@@ -87,6 +87,112 @@
         "command"
       ]
     },
+    "Finding": {
+      "type": "object",
+      "properties": {
+        "classpath": {
+          "type": "string"
+        },
+        "force": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "paths": {
+          "description": "Competing root paths, including the losing request. Match by parent and index.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Step"
+            }
+          }
+        },
+        "policy": {
+          "$ref": "#/$defs/VersionConflictPolicy"
+        },
+        "request": {
+          "$ref": "#/$defs/Step"
+        },
+        "scheme": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schemeSource": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "system": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "variant": {
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        }
+      },
+      "required": [
+        "variant",
+        "classpath",
+        "system",
+        "request",
+        "scheme",
+        "schemeSource",
+        "verdict",
+        "policy",
+        "severity",
+        "force",
+        "paths",
+        "truncated"
+      ]
+    },
+    "Owner": {
+      "type": "object",
+      "properties": {
+        "coord": {
+          "type": "string"
+        },
+        "current": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scope": {
+          "type": "string"
+        },
+        "variant": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "coord",
+        "current",
+        "file",
+        "path",
+        "variant",
+        "scope"
+      ]
+    },
     "RunError": {
       "description": "A non-task failure, shared by standalone command errors and build summaries.",
       "type": "object",
@@ -101,6 +207,15 @@
             }
           ]
         },
+        "findings": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Finding"
+          }
+        },
         "kind": {
           "$ref": "#/$defs/ErrorKind"
         },
@@ -111,6 +226,104 @@
       "required": [
         "kind",
         "message"
+      ]
+    },
+    "Step": {
+      "type": "object",
+      "properties": {
+        "declared": {
+          "type": "string"
+        },
+        "index": {
+          "description": "Index within the parent, or within the root list for a direct request.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "managedVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "management": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "module": {
+          "type": "string"
+        },
+        "node": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Owner"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parent": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "requested": {
+          "type": "string"
+        },
+        "selected": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "module",
+        "declared",
+        "requested",
+        "selected",
+        "parent",
+        "index",
+        "node",
+        "management",
+        "managedVersion",
+        "owner"
+      ]
+    },
+    "Verdict": {
+      "type": "string",
+      "enum": [
+        "compatible",
+        "incompatible",
+        "unknown"
+      ]
+    },
+    "VersionConflictPolicy": {
+      "description": "How `scpk` handles evictions that violate an artifact's `info.versionScheme`.",
+      "oneOf": [
+        {
+          "description": "Fail the lock or update when an eviction violates `info.versionScheme` (default).",
+          "type": "string",
+          "const": "error"
+        },
+        {
+          "description": "Emit a warning and continue locking.",
+          "type": "string",
+          "const": "warn"
+        },
+        {
+          "description": "Ignore `info.versionScheme` eviction conflicts.",
+          "type": "string",
+          "const": "off"
+        }
       ]
     }
   }

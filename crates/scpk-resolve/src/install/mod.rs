@@ -24,6 +24,7 @@ use scpk_model::platform::Platform;
 use scpk_model::system::Host;
 use scpk_model::workspace::Workspace;
 
+pub mod conflicts;
 pub(crate) mod fetch;
 mod guard;
 mod lock;
@@ -113,6 +114,8 @@ pub struct Installed {
 pub struct InstallSummary {
     /// Variants that were (re-)resolved.
     pub relocked: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<conflicts::Finding>,
     /// Boot entries that were (re-)resolved.
     pub boot_relocked: Vec<String>,
     /// Variants dropped from the lock because they no longer exist.
@@ -152,6 +155,8 @@ pub enum InstallError {
     Repo(#[from] repo::RepoError),
     #[error("{0}")]
     Resolve(String),
+    #[error("{message}")]
+    Conflicts { message: String, findings: Vec<conflicts::Finding> },
     /// The system set, the host system or a JDK's system doesn't allow the command (design §5.4).
     #[error("{0}")]
     Systems(String),
@@ -511,6 +516,10 @@ fn with_moved_set(e: InstallError, to: &[String], from: &[String]) -> InstallErr
             from.join(", "),
             from.join(", ")
         )),
+        InstallError::Conflicts { message, findings } => InstallError::Conflicts {
+            message: with_moved_set(InstallError::Resolve(message), to, from).to_string(),
+            findings,
+        },
         InstallError::WithNotice { error, notice } => {
             InstallError::WithNotice { error: Box::new(with_moved_set(*error, to, from)), notice }
         }
@@ -532,6 +541,7 @@ struct InstallEnv<'a> {
 }
 
 struct InstallMessages {
+    findings: Vec<conflicts::Finding>,
     notes: Vec<String>,
     warnings: Vec<String>,
 }
@@ -862,6 +872,7 @@ fn resolve_and_build_lock(
             &labels,
             env.ctx,
             capture,
+            None,
             scpk_model::release_age::ReleaseAge::parse(&env.ws.config.policy)
                 .map_err(|d| InstallError::Workspace(d.into()))?,
         )
@@ -869,7 +880,22 @@ fn resolve_and_build_lock(
     .map_err(|e| with_notice(e, env.repos, true))?;
 
     record_artifacts(&mut lock, all.iter().flat_map(|req| results[*req].resolution.artifacts()), env.repos)?;
-    check_version_conflicts(env.ws, &requests, &plugin_requests, &results, &mut msgs.warnings)?;
+    for (id, kind, req) in
+        requests.iter().map(|((id, k), r)| (id, Some(*k), r)).chain(plugin_requests.iter().map(|(id, r)| (id, None, r)))
+    {
+        for (system, fetch) in &results[req].evidence {
+            msgs.findings.extend(conflicts::findings(env.ws, env.graph, id, kind, system, fetch.resolution()));
+        }
+    }
+    conflicts::sort(&mut msgs.findings);
+    check_version_conflicts(env.ws, &requests, &plugin_requests, &results, &mut msgs.warnings).map_err(|error| {
+        match error {
+            InstallError::Resolve(message) => {
+                InstallError::Conflicts { message, findings: std::mem::take(&mut msgs.findings) }
+            }
+            e => e,
+        }
+    })?;
     // Systems a mapped module got no native jar on (design §5.4): unmapped ones are a note, a
     // built-in mapping's missing jar a warning, a user-written mapping's an error (before the
     // lock is written).
@@ -1104,7 +1130,7 @@ fn install_moving(
 
     let (repos, machine) = repositories(ws)?;
     let cache = cache::cache_dir();
-    let mut msgs = InstallMessages { notes: Vec::new(), warnings: machine.warnings.clone() };
+    let mut msgs = InstallMessages { findings: vec![], notes: Vec::new(), warnings: machine.warnings.clone() };
     let previous_stamp = opts.frozen.then(|| lock_stamp(ws)).flatten();
     let previous = read_previous(&ws.root, opts.frozen, &mut msgs.warnings)?;
     let ChosenSystems { ctx, note: systems_note, moved } =
@@ -1151,6 +1177,7 @@ fn install_moving(
 
     let up_to_date = plan.hashes.len() - plan.stale.len();
     let summary = InstallSummary {
+        findings: msgs.findings,
         relocked: plan.stale,
         boot_relocked: plan.missing_boot.into_keys().collect(),
         removed: plan.removed,

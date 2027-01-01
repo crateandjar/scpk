@@ -81,9 +81,39 @@ class YamlUsages : QueryExecutorBase<PsiReference, ReferencesSearch.SearchParame
     }
 }
 
+private class ShowConflict(private val module: String) : com.intellij.codeInsight.intention.IntentionAction {
+    override fun getText() = "Inspect $module in scpk Compatibility"
+    override fun getFamilyName() = "scpk dependency compatibility"
+    override fun startInWriteAction() = false
+    override fun isAvailable(project: com.intellij.openapi.project.Project, editor: com.intellij.openapi.editor.Editor?,
+                             file: PsiFile?) = !project.isDisposed
+    override fun invoke(project: com.intellij.openapi.project.Project, editor: com.intellij.openapi.editor.Editor?,
+                        file: PsiFile?) = showCompatibility(project, module)
+}
+
+private fun conflictHint(value: YAMLScalar): Finding? {
+    val session = value.project.getServiceIfCreated(Workspace::class.java)?.dependencies ?: return null
+    val conflicts = session.conflicts
+    if (conflicts.isEmpty()) return null
+    val root = session.conflictRoot ?: return null
+    val file = value.containingFile.virtualFile?.takeIf { it.isInLocalFileSystem }?.toNioPath() ?: return null
+    if (!file.startsWith(root)) return null
+    val chain = generateSequence(value.parent) { it.parent }.filterIsInstance<YAMLKeyValue>().toList()
+    if (chain.firstOrNull()?.value != value) return null
+    val keys = chain.map { it.keyText }.asReversed().let { if (it.lastOrNull() == "version") it.dropLast(1) else it }
+    val location = Location(root.relativize(file).joinToString("/"), keys)
+    return conflicts.firstOrNull { f ->
+        f.verdict == "incompatible" && f.owners.any { it.location == location && it.current == value.textValue }
+    }
+}
+
 class YamlDiagnostics : Annotator, DumbAware {
     override fun annotate(element: PsiElement, holder: AnnotationHolder) {
         if (element !is YAMLKeyValue && element !is YAMLScalar) return
+        if (element is YAMLScalar) conflictHint(element)?.let { f ->
+            holder.newAnnotation(HighlightSeverity.WEAK_WARNING, "scpk · ${f.risk} · ${f.group} · ${f.context}")
+                .range(element).withFix(ShowConflict(f.request.module)).create()
+        }
         if (element is YAMLScalar) updateHint(element)?.let { (owner, message) ->
             val level = if (owner) HighlightSeverity.WEAK_WARNING else HighlightSeverity.INFORMATION
             holder.newAnnotation(level, message).range(element).create()

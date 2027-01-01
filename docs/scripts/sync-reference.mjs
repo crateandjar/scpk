@@ -255,6 +255,8 @@ const CLI_PAGES = [
   { file: 'cli/remove.md', marker: 'CLI:remove', calls: [['remove']] },
   { file: 'cli/eject.md', marker: 'CLI:eject', calls: [['eject']] },
   { file: 'cli/update.md', marker: 'CLI:update', calls: [['update']] },
+  { file: 'cli/conflicts.md', marker: 'CLI:conflicts', calls: [['conflicts']] },
+  { file: 'cli/repair.md', marker: 'CLI:repair', calls: [['repair']] },
   { file: 'cli/deps.md', marker: 'CLI:deps', calls: [['deps']] },
   { file: 'cli/candidates.md', marker: 'CLI:candidates', calls: [['candidates']] },
   { file: 'cli/outdated.md', marker: 'CLI:outdated', calls: [['outdated']] },

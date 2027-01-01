@@ -5,6 +5,7 @@
 
 mod dates;
 mod engine;
+pub(crate) use engine::{Capture, parse_version_scheme, scheme};
 pub(crate) mod maven;
 pub use maven::{MavenParts, parts as maven_parts};
 mod merge;
@@ -469,6 +470,24 @@ pub struct ResolverContext<'a> {
     pub cache: &'a Path,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Budget<'a> {
+    pub deadline: std::time::Instant,
+    pub cancel: Option<&'a std::sync::atomic::AtomicBool>,
+}
+
+impl Budget<'_> {
+    pub fn check(self) -> Result<(), ResolverError> {
+        if self.cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
+            return Err(ResolverError::Failed("repair preview cancelled".into()));
+        }
+        if std::time::Instant::now() >= self.deadline {
+            return Err(ResolverError::Failed("repair preview timed out".into()));
+        }
+        Ok(())
+    }
+}
+
 impl<'a> ResolverContext<'a> {
     pub fn new(machine: &'a Machine, repos: &'a [Repo], cache: &'a Path) -> Self {
         Self { machine, repos, cache }
@@ -493,7 +512,7 @@ impl<'a> ResolverContext<'a> {
         systems: &[String],
         jdk: &str,
     ) -> Result<Vec<Result<ResolveOutcome, String>>, ResolverError> {
-        let results = self.resolve_batch(requests, systems, jdk, false, None)?;
+        let results = self.resolve_batch(requests, systems, jdk, Capture::Skip, None, None)?;
         Ok(results.into_iter().map(|r| r.map(|c| (c.resolution, c.evictions))).collect())
     }
 
@@ -506,7 +525,7 @@ impl<'a> ResolverContext<'a> {
         systems: &[String],
         jdk: &str,
     ) -> Result<Vec<Result<CapturedResolution, String>>, ResolverError> {
-        self.resolve_batch(requests, systems, jdk, true, None)
+        self.resolve_batch(requests, systems, jdk, Capture::Fetch, None, None)
     }
 
     pub(crate) fn resolve_batch(
@@ -514,19 +533,23 @@ impl<'a> ResolverContext<'a> {
         requests: &[&ResolveRequest],
         systems: &[String],
         jdk: &str,
-        capture: bool,
+        capture: Capture,
+        budget: Option<Budget<'_>>,
         age: Option<scpk_model::release_age::ReleaseAge>,
     ) -> Result<Vec<Result<CapturedResolution, String>>, ResolverError> {
         let shared = Resolver::shared();
-        let results = shared.runtime.block_on(engine::resolve_raw(
-            &self.spec(false),
-            &shared.throttle,
-            requests,
-            systems,
-            jdk,
-            if capture { engine::Capture::Fetch } else { engine::Capture::Skip },
-            age,
-        ))?;
+        let spec = self.spec(false);
+        let resolve = engine::resolve_raw(&spec, &shared.throttle, requests, systems, jdk, capture, age);
+        let results = shared.runtime.block_on(async {
+            let Some(budget) = budget else { return resolve.await };
+            tokio::pin!(resolve);
+            loop {
+                budget.check()?;
+                if let Ok(result) = tokio::time::timeout(Duration::from_millis(50), &mut resolve).await {
+                    return result;
+                }
+            }
+        })?;
         Ok(results
             .into_iter()
             .map(|r| r.map_err(|e| e.describe()).and_then(engine::RequestResult::into_resolution))

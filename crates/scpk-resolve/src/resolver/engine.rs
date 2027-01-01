@@ -37,8 +37,9 @@ pub(crate) struct CacheSpec<'a> {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Capture {
+pub(crate) enum Capture {
     Skip,
+    Conflicts,
     Fetch,
 }
 
@@ -346,9 +347,18 @@ fn build_resolve(resolver: &Resolver, req: &RequestSpec, system: &str) -> Result
     Ok(resolver.resolve(deps).with_resolution_params(params).add_boms(boms))
 }
 
-fn parse_version_scheme(s: &str) -> Option<VersionCompatibility> {
+pub(crate) fn parse_version_scheme(s: &str) -> Option<VersionCompatibility> {
     let normalized = s.trim().to_ascii_lowercase();
     VersionCompatibility::parse(&normalized).ok().flatten()
+}
+
+pub(crate) fn scheme(selected: Option<&str>, requested: Option<&str>) -> (Option<String>, &'static str) {
+    for (value, source) in [(selected, "selected"), (requested, "requested")] {
+        if let Some(s) = value.map(str::trim).filter(|s| !s.is_empty()) {
+            return (Some(s.to_ascii_lowercase()), source);
+        }
+    }
+    (None, "unknown")
 }
 
 fn evictions_of(res: &Resolution) -> Vec<EvictionInfo> {
@@ -370,12 +380,7 @@ fn evictions_of(res: &Resolution) -> Vec<EvictionInfo> {
         if !uniq.insert((module.clone(), from_opt.clone(), requested.clone(), selected_str.clone())) {
             continue;
         }
-        let version_scheme = selected
-            .version_scheme
-            .as_ref()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| edge.requested_version_scheme.as_ref().filter(|s| !s.trim().is_empty()))
-            .map(|s| s.trim().to_ascii_lowercase());
+        let (version_scheme, _) = scheme(selected.version_scheme.as_deref(), edge.requested_version_scheme.as_deref());
         let forced = matches!(selected.source, SelectionSource::ConfiguredForce);
         let compatible = version_scheme
             .as_deref()
@@ -733,14 +738,32 @@ async fn resolve_system(
         }
     }
 
+    let evictions = evictions_of(result.resolution());
     let evidence = match capture {
+        Capture::Conflicts if evictions.is_empty() => None,
         Capture::Skip => None,
-        Capture::Fetch => Some(
+        Capture::Fetch | Capture::Conflicts => Some(
             LockedFetch::capture(&result)
                 .map_err(|err| ErrorBody::plain("graph_capture", format!("{} on {system}: {err}", req.label)))?,
         ),
     };
-    Ok(SystemResult { entries, evictions: evictions_of(result.resolution()), evidence })
+    Ok(SystemResult { entries, evictions, evidence })
+}
+
+// Dropping a Tokio JoinHandle detaches its task. Propagate preview cancellation
+// through both levels of concurrent resolution instead.
+async fn joined<T: Send + 'static>(
+    future: impl Future<Output = T> + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    struct Abort(tokio::task::AbortHandle);
+    impl Drop for Abort {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let task = tokio::spawn(future);
+    let _guard = Abort(task.abort_handle());
+    task.await
 }
 
 async fn resolve_request(
@@ -761,7 +784,7 @@ async fn resolve_request(
         let req = Arc::clone(&req);
         let sys_name = s.clone();
         async move {
-            match tokio::spawn(async move {
+            match joined(async move {
                 let outcome = resolve_system(&resolver, &req, &s, offline, capture).await;
                 (s, outcome)
             })
@@ -837,7 +860,7 @@ pub(super) async fn resolve_raw(
     let handles = req_specs.into_iter().map(|r| {
         let resolver = resolver.clone();
         async move {
-            tokio::spawn(resolve_request(resolver, r, spec.offline, capture))
+            joined(resolve_request(resolver, r, spec.offline, capture))
                 .await
                 .map_err(|e| ErrorBody::plain("internal", format!("resolver request task failed: {e}")))?
         }

@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "dev.scpk"
-version = "0.1.0-preview.3"
+version = "0.1.0-preview.4"
 repositories {
     mavenCentral()
     intellijPlatform { defaultRepositories() }
@@ -48,6 +48,8 @@ tasks.processResources {
 
 tasks.test {
     inputs.file("../target/debug/scpk")
+    inputs.file("../schema/examples/repair.json")
+    systemProperty("scpk.repair", file("../schema/examples/repair.json").absolutePath)
     inputs.dir("../crates/scpk/tests/fixtures/idea")
     environment.remove("CI")
     systemProperty("scpk.bin", file("../target/debug/scpk").absolutePath)

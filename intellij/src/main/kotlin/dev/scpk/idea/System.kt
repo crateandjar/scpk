@@ -99,6 +99,7 @@ class Workspace(private val project: Project) : Disposable {
         private set
     @Volatile internal var active: CapturingProcessHandler? = null
     @Volatile private var pending = false
+    @Volatile internal var failedAttempt: kotlin.Pair<Path, List<Finding>>? = null
     @Volatile internal var resolved: Snapshot? = null
     @Volatile var lastBuild: String? = null
     @Volatile var cancelled = false
@@ -130,6 +131,7 @@ class Workspace(private val project: Project) : Disposable {
                 val root = reload.inputs?.base ?: paths.singleOrNull() ?: return
                 if (!root.isAbsolute || root !in paths) return
                 reload.inputs = null
+                failedAttempt = null
                 model = null
                 dependencies.reset()
                 if (busy && error == null) cancel()
@@ -177,6 +179,7 @@ class Workspace(private val project: Project) : Disposable {
         busy = true
         cancelled = false
         resolved = null
+        failedAttempt = null
         error = null
         update()
         val completed = java.util.concurrent.CompletableFuture<Void>()
@@ -194,6 +197,10 @@ class Workspace(private val project: Project) : Disposable {
                 else -> message
             }
             if (snapshot != null && model === snapshot && !superseded()) dependencies.load()
+            else {
+                if (superseded()) failedAttempt = null
+                dependencies.reset()
+            }
             if (pending) {
                 pending = false
                 reload.schedule(base)
@@ -283,7 +290,10 @@ class Resolver : ExternalSystemProjectResolver<ExternalSystemExecutionSettings> 
             processes[id] = handler
             val output = handler.runProcess()
             if (processes.remove(id) == null || workspace.superseded()) throw ProcessCanceledException()
-            check(output.exitCode == 0) { failure(output.stdout, output.stderr) }
+            if (output.exitCode != 0) {
+                workspace.failedAttempt = base to failedFindings(output.stdout)
+                error(failure(output.stdout, output.stderr))
+            }
             val model = Snapshot.parse(output.stdout)
             require(Path.of(model.root).toRealPath() == base.toRealPath()) { "Open the scpk root at ${model.root}" }
             val sdk = com.intellij.openapi.application.ReadAction.computeBlocking<String?, RuntimeException> {

@@ -14,6 +14,8 @@ mod inventory;
 mod outdated;
 mod ownership;
 mod remove;
+mod repair;
+pub use repair::{ConflictReport, RepairReport, conflicts, repair};
 mod scheme;
 mod transaction;
 mod update;
@@ -327,9 +329,7 @@ fn default_module<'a>(ws: &'a Workspace, cwd: &Path) -> Result<&'a Module, DepsE
     )))
 }
 
-pub(super) fn catalog_key(name: &str) -> String {
-    if name == "default" { "catalog".into() } else { format!("catalogs.{name}") }
-}
+use scpk_model::workspace::owner::catalog_key;
 
 impl DepsError {
     fn with_rollback(

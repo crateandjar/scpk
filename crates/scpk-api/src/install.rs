@@ -71,6 +71,17 @@ impl From<InstallError> for crate::CommandError {
             InstallError::Usage(message) => Self::usage(message),
             InstallError::ProjectJdk { file, message } => Self::new(message).in_file(file),
             InstallError::Install(e) if install_error_is_lockfile(&e) => Self::new(e.to_string()).in_file(LOCK_FILE),
+            InstallError::Install(e) => {
+                let mut error = Self::new(e.to_string());
+                let mut cause = *e;
+                while let EngineError::WithNotice { error, .. } = cause {
+                    cause = *error;
+                }
+                if let EngineError::Conflicts { findings, .. } = cause {
+                    error.findings = Some(findings.into());
+                }
+                error
+            }
             other => Self::new(other.to_string()),
         }
     }

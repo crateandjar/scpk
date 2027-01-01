@@ -39,6 +39,8 @@ pub struct Model {
     libraries: BTreeMap<String, Library>,
     sdks: BTreeMap<String, Sdk>,
     warnings: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    findings: Vec<scpk_resolve::install::conflicts::Finding>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -338,8 +340,10 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
         libraries,
         sdks,
         warnings,
+        findings: vec![],
     };
     result.snapshot = sha256_hex(&serde_json::to_vec(&result).map_err(|e| CommandError::new(e.to_string()))?);
+    result.findings = installed.summary.findings;
     if let Some(root) = requested_root {
         if ws.root != root {
             return Err(CommandError::new("workspace root changed during import, retry linking"));

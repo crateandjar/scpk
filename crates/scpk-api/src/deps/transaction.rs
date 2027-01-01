@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 use scpk_fs::journal::Writer;
 use scpk_model::graph::Graph;
 use scpk_model::workspace::{self, Workspace};
-use scpk_resolve::install::{InstallGuard, InstallSummary, Installed};
+use scpk_resolve::install::{InstallError, InstallGuard, InstallSummary, Installed};
 
 use super::update::UpdateChange;
 use super::{DepsError, check_cancelled, ownership};
@@ -31,6 +31,7 @@ pub(super) fn finish_install(_guard: &InstallGuard, ws: &Workspace, installed: I
 pub(super) struct EditPlan {
     start: PathBuf,
     files: BTreeMap<PathBuf, Manifest>,
+    expected_lock: Option<Option<String>>,
 }
 
 struct Manifest {
@@ -48,7 +49,7 @@ impl EditPlan {
         let ws = workspace::load_recording(start, |path, text| {
             files.insert(path.to_owned(), Manifest { original: text.to_owned(), proposed: None });
         })?;
-        Ok((ws, Self { start: start.to_owned(), files }))
+        Ok((ws, Self { start: start.to_owned(), files, expected_lock: None }))
     }
 
     pub(super) fn text(&self, path: &Path) -> Result<&str, DepsError> {
@@ -62,13 +63,28 @@ impl EditPlan {
         Ok(())
     }
 
-    fn validate(&self, ws: &Workspace) -> Result<(), DepsError> {
+    pub(super) fn guard_repair(&mut self, lock: Option<String>) -> String {
+        self.expected_lock = Some(lock);
+        let inputs = self.files.iter().map(|(p, f)| (p, &f.original)).collect::<Vec<_>>();
+        scpk_fs::fs_util::sha256_hex(
+            &serde_json::to_vec(&(inputs, &self.expected_lock)).expect("manifest paths serialize"),
+        )
+    }
+
+    pub(super) fn validate(&self, ws: &Workspace) -> Result<(), DepsError> {
         let conflict = |path: &Path| {
             DepsError::Command(format!(
                 "dependency edit conflict: {} changed while planning; retry the command",
                 path.display()
             ))
         };
+        if let Some(expected) = &self.expected_lock {
+            let current =
+                scpk_model::lockfile::Lockfile::read(&ws.root).map_err(InstallError::from)?.map(|l| l.to_yaml());
+            if expected != &current {
+                return Err(conflict(&ws.root.join(scpk_model::lockfile::LOCK_FILE)));
+            }
+        }
         ws.validate_includes()?;
         for (path, file) in &self.files {
             let current = fs::read(path).map_err(|e| {

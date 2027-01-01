@@ -1,0 +1,531 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RepairReport",
+  "type": "object",
+  "properties": {
+    "affectedVariants": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/UpdateChange"
+      }
+    },
+    "classpaths": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ClasspathChange"
+      }
+    },
+    "confirmation": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "install": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/InstallSummary"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "introduced": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      }
+    },
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "persistent": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      }
+    },
+    "policyPassed": {
+      "type": "boolean"
+    },
+    "removed": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      }
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "format": "uint32",
+      "const": 1,
+      "minimum": 0
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "ok",
+    "schemaVersion",
+    "changes",
+    "removed",
+    "persistent",
+    "introduced",
+    "classpaths",
+    "affectedVariants",
+    "policyPassed",
+    "confirmation",
+    "install",
+    "warnings"
+  ],
+  "$defs": {
+    "ClasspathChange": {
+      "type": "object",
+      "properties": {
+        "after": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "before": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "classpath": {
+          "type": "string"
+        },
+        "system": {
+          "type": "string"
+        },
+        "variant": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "variant",
+        "classpath",
+        "system",
+        "before",
+        "after"
+      ]
+    },
+    "FetchReport": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "downloaded": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "present": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "repaired": {
+          "description": "Cached files that failed `--verify` and were downloaded again.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "verified": {
+          "description": "Cached files re-hashed with `--verify`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "present",
+        "downloaded",
+        "bytes",
+        "verified",
+        "repaired"
+      ]
+    },
+    "Finding": {
+      "type": "object",
+      "properties": {
+        "classpath": {
+          "type": "string"
+        },
+        "force": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "paths": {
+          "description": "Competing root paths, including the losing request. Match by parent and index.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Step"
+            }
+          }
+        },
+        "policy": {
+          "$ref": "#/$defs/VersionConflictPolicy"
+        },
+        "request": {
+          "$ref": "#/$defs/Step"
+        },
+        "scheme": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schemeSource": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "system": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "variant": {
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        }
+      },
+      "required": [
+        "variant",
+        "classpath",
+        "system",
+        "request",
+        "scheme",
+        "schemeSource",
+        "verdict",
+        "policy",
+        "severity",
+        "force",
+        "paths",
+        "truncated"
+      ]
+    },
+    "InstallSummary": {
+      "type": "object",
+      "properties": {
+        "bootRelocked": {
+          "description": "Boot entries that were (re-)resolved.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fetch": {
+          "$ref": "#/$defs/FetchReport"
+        },
+        "fetchMs": {
+          "type": "integer",
+          "format": "uint128",
+          "minimum": 0
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Finding"
+          }
+        },
+        "lockfileWritten": {
+          "type": "boolean"
+        },
+        "notes": {
+          "description": "Information for `scpk install`'s summary, such as a host system outside the lock's\nsystem set (design §5.4). Commands that install first don't print these.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notices": {
+          "description": "Settings of other tools (Maven `settings.xml`, …) that touch the repositories this run\ncontacted and that scpk ignored (design §5.9).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "relocked": {
+          "description": "Variants that were (re-)resolved.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "removed": {
+          "description": "Variants dropped from the lock because they no longer exist.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "resolveMs": {
+          "type": "integer",
+          "format": "uint128",
+          "minimum": 0
+        },
+        "upToDate": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "relocked",
+        "bootRelocked",
+        "removed",
+        "upToDate",
+        "lockfileWritten",
+        "fetch",
+        "warnings",
+        "resolveMs",
+        "fetchMs"
+      ]
+    },
+    "Owner": {
+      "type": "object",
+      "properties": {
+        "coord": {
+          "type": "string"
+        },
+        "current": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scope": {
+          "type": "string"
+        },
+        "variant": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "coord",
+        "current",
+        "file",
+        "path",
+        "variant",
+        "scope"
+      ]
+    },
+    "Step": {
+      "type": "object",
+      "properties": {
+        "declared": {
+          "type": "string"
+        },
+        "index": {
+          "description": "Index within the parent, or within the root list for a direct request.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "managedVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "management": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "module": {
+          "type": "string"
+        },
+        "node": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Owner"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parent": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "requested": {
+          "type": "string"
+        },
+        "selected": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "module",
+        "declared",
+        "requested",
+        "selected",
+        "parent",
+        "index",
+        "node",
+        "management",
+        "managedVersion",
+        "owner"
+      ]
+    },
+    "UpdateChange": {
+      "type": "object",
+      "properties": {
+        "bundles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "coord": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "schemeSource": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "versionScheme": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VersionScheme"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "file",
+        "path",
+        "variants",
+        "source",
+        "coord",
+        "from",
+        "to",
+        "versionScheme",
+        "schemeSource"
+      ]
+    },
+    "Verdict": {
+      "type": "string",
+      "enum": [
+        "compatible",
+        "incompatible",
+        "unknown"
+      ]
+    },
+    "VersionConflictPolicy": {
+      "description": "How `scpk` handles evictions that violate an artifact's `info.versionScheme`.",
+      "oneOf": [
+        {
+          "description": "Fail the lock or update when an eviction violates `info.versionScheme` (default).",
+          "type": "string",
+          "const": "error"
+        },
+        {
+          "description": "Emit a warning and continue locking.",
+          "type": "string",
+          "const": "warn"
+        },
+        {
+          "description": "Ignore `info.versionScheme` eviction conflicts.",
+          "type": "string",
+          "const": "off"
+        }
+      ]
+    },
+    "VersionScheme": {
+      "type": "string",
+      "enum": [
+        "early-semver",
+        "semver-spec",
+        "pvp",
+        "strict",
+        "always"
+      ]
+    }
+  }
+}

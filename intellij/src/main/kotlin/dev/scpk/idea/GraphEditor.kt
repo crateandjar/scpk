@@ -121,6 +121,10 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
     private val jump = button("Declaration") { selectedLocation()?.let { navigate(project, it) } }
     private val affected = button("Affected tests…") { testAffected() }
     private val compare = button("Compare…") { comparePaths() }
+    private val diagnose = button("Compatibility") {
+        val module = inventory?.artifacts?.get(tree.current?.key)?.module ?: return@button
+        showCompatibility(project, module, projection())
+    }
     private val why = button("Why offline?") {
         val p = projection() ?: return@button
         val module = inventory?.artifacts?.get(tree.current?.key)?.module ?: return@button
@@ -137,7 +141,7 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
         val header = JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
             add(row(variant, mode, scope, system))
-            add(row(search, reverse, jump, affected, compare, why))
+            add(row(search, reverse, jump, affected, compare, why, diagnose))
             add(status)
         }
         view.add(header, BorderLayout.NORTH)
@@ -197,6 +201,7 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
         compare.isEnabled = p != null
         reverse.isEnabled = kind < 2
         affected.isVisible = kind == 0
+        diagnose.isVisible = kind in 1..2
         why.isVisible = kind in 1..2
         val workspaceGraph = graph
         if (workspaceGraph == null || id == null) tree.display(emptyList()) { emptyList() }
@@ -266,6 +271,7 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
         jump.text = if (artifact == null) "Declaration" else "Possible workspace requests…"
         jump.isEnabled = if (artifact == null) item?.let(::declaration) != null else requests.isNotEmpty()
         affected.isEnabled = item?.id != null && workspace.error == null && !workspace.busy && !session.applying
+        diagnose.isEnabled = artifact != null && !workspace.busy
         why.isEnabled = artifact != null && projection()?.let { it.scope == "test-runtime" && data.graph(it) != null } == true && !session.working
         details.text = buildString {
             if (item == null) { append("No matches in this view."); return@buildString }

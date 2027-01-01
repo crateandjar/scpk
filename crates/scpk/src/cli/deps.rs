@@ -174,12 +174,10 @@ pub(super) fn eject(
     Ok(())
 }
 
-pub(super) fn update(
+fn targeted_pins(
     start: &Path,
-    filter: Vec<String>,
-    json: bool,
-    args: super::args::UpdateArgs,
-) -> Result<(), Failure> {
+    args: super::args::PinArgs,
+) -> Result<Option<Vec<scpk_api::deps::TargetedPin>>, Failure> {
     let pins = match (args.id, args.from, args.to, args.batch) {
         (None, None, None, None) => None,
         (Some(id), Some(from), Some(to), None) => Some(vec![scpk_api::deps::TargetedPin { id, from, to }]),
@@ -194,6 +192,64 @@ pub(super) fn update(
         }
         _ => return Err(Failure::usage("use --id, --from and --to together, or --batch FILE alone".into())),
     };
+    Ok(pins)
+}
+
+pub(super) fn conflicts(start: &Path, filters: &[String], json: bool) -> Result<(), Failure> {
+    let report = scpk_api::deps::conflicts(start, filters)?;
+    if json {
+        render::print_json(&report)?;
+    } else {
+        println!("Lock evidence: {} · {} evictions", report.status, report.findings.len());
+        for f in report.findings {
+            println!(
+                "{} {} {}: {} {} → {} ({:?}, {})",
+                f.variant,
+                f.classpath,
+                f.system,
+                f.request.module,
+                f.request.requested,
+                f.request.selected,
+                f.verdict,
+                f.severity
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn repair(start: &Path, args: super::args::PinArgs, token: Option<&str>, json: bool) -> Result<(), Failure> {
+    let pins = targeted_pins(start, args)?
+        .ok_or_else(|| Failure::usage("repair requires --id, --from and --to or --batch FILE".into()))?;
+    let report = scpk_api::deps::repair(start, &pins, token, None)?;
+    if json {
+        render::print_json(&report)?;
+    } else {
+        println!(
+            "{} removed, {} persistent, {} introduced, {} changed classpaths",
+            report.removed.len(),
+            report.persistent.len(),
+            report.introduced.len(),
+            report.classpaths.len()
+        );
+        if let Some(summary) = report.install {
+            render::print_install_summary(&summary)?;
+        } else if let Some(token) = report.confirmation {
+            println!("Review the JSON details before repeating with --apply {token}");
+        } else {
+            println!("Repair not verified. No changes applied.");
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn update(
+    start: &Path,
+    filter: Vec<String>,
+    json: bool,
+    args: super::args::UpdateArgs,
+) -> Result<(), Failure> {
+    let pins = targeted_pins(start, args.pins)?;
     let opts = scpk_api::deps::UpdateOptions {
         dependencies: args.dependencies,
         pins,

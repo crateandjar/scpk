@@ -118,6 +118,7 @@ For performance comparisons with sbt and Bleep, follow the [JVM benchmark method
 - [x] **M7:** `scpk worktree add|prune` with copy-on-write seeding of outputs and analysis (`#45`).
 - [x] `scpk console [target]` (`#47`): interactive Scala REPL on a variant's compile/runtime classpath (with `--tests` for test classpath). (Formatting and linting are delegated to `mise` + native `scalafmt` / external `scalafix` consuming `scpk` SemanticDB and JSON metadata.)
 - [x] Dependency maintenance (`#44`): `scpk add|remove|update|outdated|dedupe` and `versionScheme` conflict checks (`policy.versionConflicts`).
+- [x] [Compatibility evidence](../docs/cli/conflicts.md) and [guarded repair previews](../docs/cli/repair.md) (#300–304) connect failed imports and v2 lock graphs to the IntelliJ Compatibility tab.
 - [x] [Offline inventory](../docs/cli/deps.md) (`#243`) and [targeted updates](../docs/cli/update.md#targeted-updates) (`#245`). Stable IDs connect declarations, outdated suggestions and guarded edits. The v1 lock supplies selected artifacts without resolving.
 - [x] MCP write tools (`#44`): `add_dependency`, `remove_dependency`, `update`, `outdated`.
 - [x] `scpk import sbt` (`#48`): imports sbt 1.x/2.x multi-module layouts, cross-Scala variants, dependencies/scopes, `scalacOptions`/`javacOptions`, compiler plugins, repositories, overrides, catalogs, and common sbt plugin mappings, with warnings for unsupported custom settings/tasks.

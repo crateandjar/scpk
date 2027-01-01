@@ -1,0 +1,134 @@
+{
+  "affectedVariants": [
+    "app@jvm"
+  ],
+  "changes": [
+    {
+      "coord": "org.fix:parent",
+      "file": "scpk.yaml",
+      "from": "1.0.0",
+      "id": "dep1-1b8bf22ad18d2b0ed4fd1dacb35d044568055acd2142d9abeaca5c42c045850e",
+      "path": [
+        "catalog"
+      ],
+      "schemeSource": "pin",
+      "source": "catalog",
+      "to": "2.0.0",
+      "variants": [
+        "app@jvm"
+      ],
+      "versionScheme": null
+    }
+  ],
+  "classpaths": [
+    {
+      "after": [
+        "org.fix:leaf:2.0.0",
+        "org.fix:parent:2.0.0"
+      ],
+      "before": [
+        "org.fix:leaf:2.0.0",
+        "org.fix:parent:1.0.0"
+      ],
+      "classpath": "test-compile",
+      "system": "linux-aarch64",
+      "variant": "app@jvm"
+    }
+  ],
+  "confirmation": "example-only",
+  "install": null,
+  "introduced": [],
+  "ok": true,
+  "persistent": [],
+  "policyPassed": true,
+  "removed": [
+    {
+      "classpath": "test-compile",
+      "force": null,
+      "paths": [
+        [
+          {
+            "declared": "2.0.0",
+            "index": 0,
+            "managedVersion": null,
+            "management": null,
+            "module": "org.fix:leaf",
+            "node": 0,
+            "owner": {
+              "coord": "org.fix:leaf",
+              "current": "2.0.0",
+              "file": "scpk.yaml",
+              "id": "dep1-dc5d88fda739814ea0aa073b268ee90799a86b5b075cde918ff9e1fe93eade77",
+              "path": [
+                "dependencies"
+              ],
+              "scope": "dependencies",
+              "variant": "app@jvm"
+            },
+            "parent": null,
+            "requested": "2.0.0",
+            "selected": "2.0.0"
+          }
+        ],
+        [
+          {
+            "declared": "1.0.0",
+            "index": 1,
+            "managedVersion": null,
+            "management": null,
+            "module": "org.fix:parent",
+            "node": 1,
+            "owner": {
+              "coord": "org.fix:parent",
+              "current": "1.0.0",
+              "file": "scpk.yaml",
+              "id": "dep1-1b8bf22ad18d2b0ed4fd1dacb35d044568055acd2142d9abeaca5c42c045850e",
+              "path": [
+                "catalog"
+              ],
+              "scope": "testDependencies",
+              "variant": "app@jvm"
+            },
+            "parent": null,
+            "requested": "1.0.0",
+            "selected": "1.0.0"
+          },
+          {
+            "declared": "1.0.0",
+            "index": 0,
+            "managedVersion": null,
+            "management": null,
+            "module": "org.fix:leaf",
+            "node": 0,
+            "owner": null,
+            "parent": 1,
+            "requested": "1.0.0",
+            "selected": "2.0.0"
+          }
+        ]
+      ],
+      "policy": "error",
+      "request": {
+        "declared": "1.0.0",
+        "index": 0,
+        "managedVersion": null,
+        "management": null,
+        "module": "org.fix:leaf",
+        "node": 0,
+        "owner": null,
+        "parent": 1,
+        "requested": "1.0.0",
+        "selected": "2.0.0"
+      },
+      "scheme": "early-semver",
+      "schemeSource": "selected",
+      "severity": "error",
+      "system": "linux-aarch64",
+      "truncated": false,
+      "variant": "app@jvm",
+      "verdict": "incompatible"
+    }
+  ],
+  "schemaVersion": 1,
+  "warnings": []
+}

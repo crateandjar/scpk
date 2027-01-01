@@ -195,26 +195,39 @@ fn targeted_pins(
 }
 
 /// Apply explicit pins and compatible updates, preserving ownership of shared declarations.
+pub(super) fn plan_pins(
+    ws: &Workspace,
+    plan: &mut EditPlan,
+    pins: &[TargetedPin],
+    opts: &UpdateOptions,
+    selected: &std::collections::BTreeSet<String>,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<UpdateChange>, DepsError> {
+    let groups = collect_dep_groups(ws, selected, &[]);
+    let targets = targeted_pins(&groups, pins, opts, selected, warnings)?;
+    let mut changes = Vec::new();
+    for (index, version) in targets {
+        let group = &groups[index];
+        if version != group.current {
+            apply_version_update(ws, group, &version, Scheme::PIN, plan, &mut changes)?;
+        }
+    }
+    Ok(changes)
+}
+
 pub fn update(start: &Path, opts: &UpdateOptions) -> Result<UpdateReport, DepsError> {
     let (ws, mut plan) = EditPlan::load(start)?;
     let graph = Graph::build(&ws)?;
     let cwd = start.canonicalize().map_err(|e| DepsError::Usage(format!("cannot access {}: {e}", start.display())))?;
     let selected = filter::select(&ws, &graph, &opts.filter, &cwd)?;
 
-    let groups = collect_dep_groups(&ws, &selected, &[]);
     let named = !opts.dependencies.is_empty();
     let mut warnings = ws.warnings.clone();
     if let Some(pins) = &opts.pins {
-        let targets = targeted_pins(&groups, pins, opts, &selected, &mut warnings)?;
-        let mut changes = Vec::new();
-        for (index, version) in targets {
-            let group = &groups[index];
-            if version != group.current {
-                apply_version_update(&ws, group, &version, Scheme::PIN, &mut plan, &mut changes)?;
-            }
-        }
+        let changes = plan_pins(&ws, &mut plan, pins, opts, &selected, &mut warnings)?;
         return finish_update(&ws, plan, opts, changes, warnings);
     }
+    let groups = collect_dep_groups(&ws, &selected, &[]);
     let requests = requests(&groups, &opts.dependencies, &ws, &selected, &mut warnings)?;
     let mut automatic = Vec::new();
     let mut proposals = vec![None; groups.len()];

@@ -84,6 +84,23 @@ internal class DependencySession(private val project: Project, private val works
     var selectInBrowser: ((String) -> Unit)? = null
     @Volatile var inventory: Inventory? = null
         private set
+    @Volatile private var offline: List<Finding>? = null
+    var affected = emptyList<String>()
+        private set
+    val conflictRoot get() = workspace.failedAttempt?.first ?: workspace.reload.inputs?.base
+    val conflicts: List<Finding> get() = when {
+        workspace.busy -> emptyList()
+        workspace.error != null -> workspace.failedAttempt?.second.orEmpty()
+        else -> offline ?: workspace.model?.findings.orEmpty()
+    }
+    val evidenceLabel get() = when {
+        workspace.busy -> "Syncing…"
+        workspace.error != null -> if (conflicts.isEmpty()) "Sync failed · no conflict evidence" else
+            "Failed sync · ${conflicts.size} evictions" + if (workspace.model != null) " · previous model is stale" else ""
+        offline != null -> "Offline v2 lock · ${conflicts.size} evictions"
+        conflicts.isNotEmpty() -> "Last sync · re-resolved variants only · ${conflicts.size} evictions"
+        else -> inventory?.evidence ?: "Link a project to inspect dependency conflicts."
+    }
     @Volatile var report: Report? = null
         private set
     @Volatile var applying = false
@@ -133,6 +150,7 @@ internal class DependencySession(private val project: Project, private val works
         generation++
         handlers.forEach { it.destroyProcess() }
         report = null
+        offline = null
         inventory = null
         revision = null
         message = ""
@@ -150,15 +168,23 @@ internal class DependencySession(private val project: Project, private val works
         if (model.variants.none { it.id == selected }) selected = model.variants.firstOrNull()?.id
         query("Reading locked dependencies…", { root ->
             val json = invoke(root, listOf("deps"))
-            Inventory.parse(json) to fingerprint(root, model, json)
-        }) { (data, stamp) ->
+            val data = Inventory.parse(json)
+            val locked = if (data.hasGraphs) runCatching {
+                val result = contract(invoke(root, listOf("conflicts", "--offline")))
+                check(result["status"].asString == "current") { "Lock evidence changed. Reload the workspace." }
+                findings(result)
+            } else null
+            Triple(data, fingerprint(root, model, json), locked)
+        }) { (data, stamp, locked) ->
+            offline = locked?.getOrNull()
+            highlight()
             inventory = data
             revision = stamp
             if (previous == stamp && cached != null) {
                 report = cached
                 highlight()
             }
-            message = data.warnings.joinToString("\n") { safeMessage(it) }
+            message = (data.warnings + listOfNotNull(locked?.exceptionOrNull()?.message)).joinToString("\n") { safeMessage(it) }
         }
     }
 
@@ -198,9 +224,9 @@ internal class DependencySession(private val project: Project, private val works
         } finally { handlers.remove(handler) }
     }
 
-    private fun <T> query(label: String, work: (Path) -> T, done: (T) -> Unit) {
-        val root = workspace.reload.inputs?.base ?: return
-        if (!ready() || working) return
+    private fun <T> query(label: String, work: (Path) -> T, repair: Boolean = false, done: (T) -> Unit) {
+        val root = (if (repair) conflictRoot else workspace.reload.inputs?.base) ?: return
+        if (working || if (repair) !canRepair() else !ready()) return
         val token = generation
         working = true
         message = label
@@ -236,11 +262,19 @@ internal class DependencySession(private val project: Project, private val works
 
     fun candidates(pin: Pin, done: (List<String>) -> Unit) {
         val id = pin.id ?: return
+        versions(id, pin.current, false, done)
+    }
+
+    fun repairCandidates(pin: ConflictOwner, done: (List<String>) -> Unit) {
+        versions(pin.id, pin.current, true, done)
+    }
+
+    private fun versions(id: String, current: String?, repair: Boolean, done: (List<String>) -> Unit) {
         query("Checking compatible versions…", { root ->
             val result = contract(invoke(root, listOf("candidates", id, "--limit", "30")))
-            check(result["id"].asString == id && result["current"].asString == pin.current) { "Pin changed. Reload first." }
+            check(result["id"].asString == id && result["current"].asString == current) { "Pin changed. Reload first." }
             result["candidates"].asJsonArray.map { it.asJsonObject["version"].asString }
-        }, done)
+        }, repair, done)
     }
 
     fun why(p: Projection, module: String, done: (String) -> Unit) {
@@ -250,7 +284,66 @@ internal class DependencySession(private val project: Project, private val works
                 val path = item.asJsonObject
                 "${path["declaredBy"]?.asString ?: p.variant} → " + path["chain"].asJsonArray.joinToString(" → ") { it.asString }
             }.ifBlank { "No offline path available." }
-        }, done)
+        }, done = done)
+    }
+
+    private fun canRepair() = !disposed && !project.isDisposed && !workspace.busy && !workspace.frozen &&
+        TrustedProjects.isProjectTrusted(project) && conflicts.isNotEmpty()
+
+    private fun savedForRepair(root: Path) = FileDocumentManager.getInstance().unsavedDocuments.none { doc ->
+        val file = FileDocumentManager.getInstance().getFile(doc)
+        file != null && file.isInLocalFileSystem && file.toNioPath().startsWith(root) &&
+            file.extension in setOf("yaml", "yml")
+    }
+
+    fun repair(chosen: Finding, change: Change) {
+        val base = conflictRoot ?: return
+        if (!canRepair() || applying || working) return
+        val token = generation
+        val executable = workspace.executable
+        val args = listOf("repair", "--id", change.id, "--from", change.from, "--to", change.to)
+        fun validate() {
+            check(token == generation && base == conflictRoot && canRepair() && executable == workspace.executable &&
+                savedForRepair(base) && chosen in conflicts) { "Save build inputs and refresh before simulating a repair." }
+        }
+        updateResult = ""
+        affected = emptyList()
+        query("Simulating both resolutions…", { root ->
+            validate()
+            repairPreview(invoke(root, args), chosen, change)
+        }, repair = true) { preview ->
+            validate()
+            val confirmation = preview.token
+            if (!confirmText(project, "Repair simulation", preview.details, confirmation?.let { "Recheck and apply" }) ||
+                confirmation == null) return@query
+            validate()
+            check(!working && !applying)
+            applying = true
+            workspace.update()
+            query("Revalidating repair…", { root ->
+                try {
+                    validate()
+                    val result = contract(invoke(root, args + listOf("--apply", confirmation), write = true))
+                    check(result["install"]?.isJsonObject == true)
+                    affected = preview.variants
+                    updateResult = "Repair applied. Run affected tests after reload."
+                } catch (e: Exception) {
+                    updateResult = safeMessage(e.message ?: "Repair failed")
+                    throw e
+                } finally {
+                    val files = listOf(root.resolve("scpk-lock.yaml").toFile()) +
+                        conflicts.flatMap { it.owners }.filter { it.id == change.id }.map { root.resolve(it.file).toFile() }
+                    try { LocalFileSystem.getInstance().refreshIoFiles(files, false, false, null) }
+                    finally {
+                        app.invokeLater {
+                            applying = false
+                            if (!disposed && !project.isDisposed && generation == token && TrustedProjects.isProjectTrusted(project))
+                                workspace.sync(root)
+                        }
+                    }
+                }
+            }, repair = true) {}
+        }
     }
 
     fun update(changes: List<Change>, confirm: (Preview) -> Boolean) {

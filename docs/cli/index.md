@@ -38,6 +38,8 @@ Commands:
   remove      Remove dependencies from module manifests and update the lockfile
   eject       Replace direct catalog references with exact module-local pins
   update      Update exact dependency versions within `versionScheme` compatibility bounds and re-lock
+  conflicts   Explain dependency evictions from the current v2 lock without resolving
+  repair      Simulate guarded dependency pins or apply a revalidated repair
   deps        List dependency declarations and any current locked selections offline
   candidates  List compatible releases for every consumer of one editable dependency
   outdated    Check configured dependencies for newer compatible and latest versions
@@ -86,6 +88,8 @@ Options:
 | [`scpk remove`](/cli/remove) | Remove dependencies from module manifests and update the lockfile |
 | [`scpk eject`](/cli/eject) | Replace direct catalog references with exact module-local pins |
 | [`scpk update`](/cli/update) | Update exact dependency versions within `versionScheme` compatibility bounds and re-lock |
+| [`scpk conflicts`](/cli/conflicts) | Explain dependency evictions from the current v2 lock without resolving |
+| [`scpk repair`](/cli/repair) | Simulate guarded dependency pins or apply a revalidated repair |
 | [`scpk deps`](/cli/deps) | List dependency declarations and any current locked selections offline |
 | [`scpk candidates`](/cli/candidates) | List compatible releases for every consumer of one editable dependency |
 | [`scpk outdated`](/cli/outdated) | Check configured dependencies for newer compatible and latest versions |
@@ -109,10 +113,12 @@ Use the release tag matching your scpk executable. In the [development schema di
 | --- | --- |
 | [IntelliJ import snapshot](/cli/ide) | `ide-model/v1.json` |
 | [Dependency inventory](/cli/deps), including `--locked` | `deps/v1.json` |
+| [Offline eviction evidence](/cli/conflicts) | `conflicts/v1.json` |
+| [Repair simulation or result](/cli/repair) | `repair/v1.json` |
 | [Owner candidates](/cli/candidates) | `candidates/v1.json` |
 | [Available upgrades](/cli/outdated) | `outdated/v1.json` |
 | [Update preview or result](/cli/update) | `update/v1.json` |
-| Input to `update --batch` | `update-batch/v1.json` |
+| Input to `update --batch` or `repair --batch` | `update-batch/v1.json` |
 | Standalone error after argument parsing | `error/v1.json` |
 
 Select a response schema using the command, `ok` and `schemaVersion`. Ignore additional output fields. Reject unknown versions and unfamiliar values of closed enums such as resolution status, version scheme and error kind. Consumer scope and scheme source strings may expand. Leave unfamiliar scopes unclassified and skip automatic edits when compatibility evidence is missing or unfamiliar. Build summaries and MCP responses have separate formats.

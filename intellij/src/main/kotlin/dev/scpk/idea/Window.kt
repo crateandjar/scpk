@@ -65,6 +65,8 @@ internal class Browser(private val project: Project, private val base: Path) :
     private val runtime = output()
     private val dependencies = output()
     private val updates = Updates(project)
+    private val compatibility = Compatibility(project)
+    private val diagnose = button("Diagnose conflicts") { tabs.selectedComponent = compatibility }
     private val explore = button("Open graph") { current?.let { openGraph(project, it.id) } }
     private val session = workspace.dependencies
     private val refreshDeps = button("Read lock") { session.load() }
@@ -100,7 +102,7 @@ internal class Browser(private val project: Project, private val base: Path) :
         }
         add(JPanel(BorderLayout()).apply {
             add(row(link, unlink, configure), BorderLayout.NORTH)
-            add(row(frozen, follow, diagnostic))
+            add(row(frozen, follow, diagnostic, diagnose))
             add(status, BorderLayout.SOUTH)
         }, BorderLayout.NORTH)
         val split = JBSplitter(true, 0.5f)
@@ -135,6 +137,9 @@ internal class Browser(private val project: Project, private val base: Path) :
             add(JBScrollPane(runtime))
         })
         tabs.addTab("Updates", updates)
+        tabs.addTab("Compatibility", compatibility)
+        session.listeners.add(compatibility.listener)
+        workspace.subscribers.add(compatibility.listener)
         session.selectInBrowser = ::selectVariant
         session.listeners.add(updates.listener)
         session.listeners.add(updateControls)
@@ -199,6 +204,7 @@ internal class Browser(private val project: Project, private val base: Path) :
         link.text = if (workspace.busy) "Cancel" else if (linked) "Reload" else "Link project"
         unlink.isEnabled = !session.applying && !workspace.busy && (linked || base.resolve(".scpk/intellij-linked").toFile().exists())
         frozen.isEnabled = !session.applying && !workspace.busy
+        diagnose.isVisible = workspace.error != null && session.conflicts.isNotEmpty()
         diagnostic.isVisible = errorLocation() != null
         status.text = if (workspace.busy) "Syncing…" else workspace.error?.let {
             if (workspace.model == null) "Link failed · check the CLI and manifest" else "Sync failed · last model retained"
@@ -395,7 +401,14 @@ internal class Browser(private val project: Project, private val base: Path) :
         }
     }
 
+    fun focusConflict(module: String, projection: Projection?) {
+        tabs.selectedComponent = compatibility
+        compatibility.focus(module, projection)
+    }
+
     override fun dispose() {
+        workspace.subscribers.remove(compatibility.listener)
+        session.listeners.remove(compatibility.listener)
         closed = true
         workspace.subscribers.remove(listener)
         workspace.subscribers.remove(updates.listener)
