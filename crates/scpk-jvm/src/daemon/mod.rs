@@ -86,10 +86,12 @@ fn configured_dir() -> Result<PathBuf, WorkerError> {
     })
 }
 
-/// The daemon directory (created private to this user): `SCPK_DAEMON_DIR` or
-/// `<scpk-cache>/daemons`, or `/tmp/scpk-<uid>` when socket paths there would be too long
-/// (`SCPK_DAEMON_FALLBACK_DIR` overrides that, for tests).
-pub fn dir() -> Result<PathBuf, WorkerError> {
+/// Effective path, including socket-length fallback, without touching the filesystem.
+pub fn cache_dir() -> Result<PathBuf, WorkerError> {
+    resolve_dir().map(|(dir, _)| dir)
+}
+
+fn resolve_dir() -> Result<(PathBuf, bool), WorkerError> {
     let configured = configured_dir()?;
     let probe = configured.join(format!("{}.sock", "0".repeat(KEY_LEN)));
     let fallback = probe.as_os_str().len() > MAX_SOCKET_PATH;
@@ -101,6 +103,14 @@ pub fn dir() -> Result<PathBuf, WorkerError> {
     } else {
         configured
     };
+    Ok((dir, fallback))
+}
+
+/// The daemon directory (created private to this user): `SCPK_DAEMON_DIR` or
+/// `<scpk-cache>/daemons`, or `/tmp/scpk-<uid>` when socket paths there would be too long
+/// (`SCPK_DAEMON_FALLBACK_DIR` overrides that, for tests).
+pub fn dir() -> Result<PathBuf, WorkerError> {
+    let (dir, fallback) = resolve_dir()?;
     // A shared fallback like `/tmp/scpk-<uid>` could be planted as a symlink by another user;
     // a configured or cache directory may be a deliberate one.
     ensure_private_dir(&dir, !fallback)?;
@@ -110,25 +120,45 @@ pub fn dir() -> Result<PathBuf, WorkerError> {
 /// The daemon directory path if it already exists on disk (read-only lookup without creating it
 /// or modifying permissions, while still enforcing ownership and fallback symlink checks).
 pub fn existing_dir() -> Option<PathBuf> {
-    let configured = configured_dir().ok()?;
-    let probe = configured.join(format!("{}.sock", "0".repeat(KEY_LEN)));
-    let fallback = probe.as_os_str().len() > MAX_SOCKET_PATH;
-    let dir = if fallback {
-        let dir = fallback_dir();
-        std::path::absolute(&dir).ok()?
-    } else {
-        configured
-    };
+    let (dir, _fallback) = resolve_dir().ok()?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let meta = if !fallback { fs::metadata(&dir) } else { fs::symlink_metadata(&dir) }.ok()?;
+        let meta = if !_fallback { fs::metadata(&dir) } else { fs::symlink_metadata(&dir) }.ok()?;
         (meta.is_dir() && meta.uid() == uid()).then_some(dir)
     }
     #[cfg(not(unix))]
     {
         dir.is_dir().then_some(dir)
     }
+}
+
+/// Remove only recognized regular files belonging to inactive daemon keys.
+/// Lifetime locks stay on disk: a new daemon may already have opened one.
+pub fn prune(dir: &Path, age: Option<Duration>, dry_run: bool) -> std::io::Result<crate::cache::Cleanup> {
+    use crate::cache::{Cleanup, entries, hex_key};
+    let mut report = Cleanup::default();
+    for file in entries(dir)? {
+        let Some((key, ext)) = file.path.file_name().and_then(|s| s.to_str()).and_then(|s| s.split_once('.')) else {
+            continue;
+        };
+        if !hex_key(key, KEY_LEN) || !matches!(ext, "log" | "log.1" | "json" | "failed") {
+            continue;
+        }
+        if let Some(age) = age
+            && !file.old(age)
+        {
+            continue;
+        }
+        let lock = Paths::new(dir, key).lock;
+        // A temporary key lock excludes racing starts even if only orphan logs remain.
+        let Some(_guard) = crate::cache::publication_lock_with(&lock, dry_run, try_flock)? else {
+            report.skipped += 1;
+            continue;
+        };
+        report.remove(&file, dry_run)?;
+    }
+    Ok(report)
 }
 
 /// Non-expired `*.failed` daemon start markers (`(key, reason)`), if any exist.
@@ -173,7 +203,9 @@ fn fallback_dir() -> PathBuf {
 
 #[cfg(not(unix))]
 fn fallback_dir() -> PathBuf {
-    std::env::temp_dir().join("scpk-daemons")
+    std::env::var_os("SCPK_DAEMON_FALLBACK_DIR")
+        .filter(|d| !d.is_empty())
+        .map_or_else(|| std::env::temp_dir().join("scpk-daemons"), PathBuf::from)
 }
 
 /// Creates `dir` with mode 0700 (tightening an existing one) and refuses one owned by
@@ -305,17 +337,29 @@ pub(super) fn key(classpath: &[PathBuf], jvm_options: &[String]) -> Result<Strin
     Ok(fs_util::hex(&h.finalize())[..KEY_LEN].to_string())
 }
 
+fn try_flock(file: &File) -> std::io::Result<bool> {
+    match file.try_lock() {
+        Ok(()) => Ok(true),
+        Err(fs::TryLockError::WouldBlock) => Ok(false),
+        Err(fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
 /// Takes `path`'s exclusive lock without waiting; `None` if another process holds it.
 #[cfg(unix)]
 pub(super) fn try_lock(path: &Path, create: bool) -> std::io::Result<Option<File>> {
-    use std::os::fd::AsRawFd;
-    let file = fs::OpenOptions::new().read(true).write(true).create(create).truncate(false).open(path)?;
-    // SAFETY: valid fd for the lifetime of `file`.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-        return Ok(Some(file));
-    }
-    let e = std::io::Error::last_os_error();
-    if e.kind() == std::io::ErrorKind::WouldBlock { Ok(None) } else { Err(e) }
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true).write(true).create(create).truncate(false);
+    use std::os::unix::fs::OpenOptionsExt;
+    opts.custom_flags(libc::O_NOFOLLOW);
+    lock_opened(opts.open(path)?, path)
+}
+
+#[cfg(unix)]
+fn lock_opened(file: File, path: &Path) -> std::io::Result<Option<File>> {
+    // Cleanup can unlink its own temporary lock after we open it but before
+    // we lock it. Never start on an orphaned inode. The caller retries.
+    Ok((try_flock(&file)? && fs_util::is_current(&file, path)).then_some(file))
 }
 
 /// Whether a daemon (running or starting) holds the lock at `path`.
@@ -458,6 +502,42 @@ pub(super) fn peer_is_us(_: &std::os::unix::net::UnixStream) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn daemon_start_and_orphan_cleanup_exclude_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let orphan = super::Paths::new(dir.path(), "aaaaaaaaaaaaaaaa");
+        std::fs::write(&orphan.log, b"log").unwrap();
+        let cleanup = crate::cache::publication_lock_with(&orphan.lock, false, super::try_flock).unwrap().unwrap();
+        assert!(super::try_lock(&orphan.lock, true).unwrap().is_none());
+        let waiter = std::fs::File::options().read(true).write(true).open(&orphan.lock).unwrap();
+        drop(cleanup);
+        assert!(!orphan.lock.exists());
+        assert!(super::lock_opened(waiter, &orphan.lock).unwrap().is_none());
+        let _daemon = super::try_lock(&orphan.lock, true).unwrap().unwrap();
+        assert_eq!(super::prune(dir.path(), None, false).unwrap().skipped, 1);
+        assert!(orphan.log.exists());
+    }
+
+    #[test]
+    fn cleanup_preserves_existing_daemon_locks_without_creating_new_ones() {
+        use std::fs;
+        let dir = tempfile::tempdir().unwrap();
+        let orphan = super::Paths::new(dir.path(), "aaaaaaaaaaaaaaaa");
+        let stopped = super::Paths::new(dir.path(), "bbbbbbbbbbbbbbbb");
+        fs::write(&orphan.log, b"log").unwrap();
+        fs::write(&stopped.lock, b"").unwrap();
+        fs::write(&stopped.failed, b"failure").unwrap();
+        for dry_run in [true, false] {
+            let report = super::prune(dir.path(), None, dry_run).unwrap();
+            assert_eq!(report.files, 2);
+            assert_eq!(orphan.log.exists(), dry_run);
+            assert_eq!(stopped.failed.exists(), dry_run);
+            assert!(!orphan.lock.exists());
+            assert!(stopped.lock.exists());
+        }
+    }
+
     #[test]
     fn daemon_jvm_options_include_default_and_overridden_stack_size() {
         assert_eq!(

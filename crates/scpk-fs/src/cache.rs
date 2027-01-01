@@ -20,6 +20,61 @@ pub(crate) fn scpk_cache_dir_from(override_dir: Option<&OsStr>, platform_cache: 
     platform_cache.map(|c| c.join("scpk"))
 }
 
+/// Absolute v1 root for inspection and file selection, including relative COURSIER_CACHE.
+pub fn artifact_dir() -> std::io::Result<PathBuf> {
+    std::path::absolute(cache_dir())
+}
+
+/// The retired JVM resolver predates the scpk rename. Respect isolation when the
+/// caller overrides the cache root instead of probing the real user cache.
+pub fn legacy_resolver_dir() -> Option<PathBuf> {
+    if env::var_os(SCPK_CACHE_DIR_ENV).is_some_and(|v| !v.is_empty()) {
+        scpk_cache_dir().map(|dir| dir.join("resolver"))
+    } else {
+        dirs::cache_dir().map(|dir| dir.join("scpm").join("resolver"))
+    }
+}
+
+/// Manual cleanup has stricter boundaries than eviction after writing an
+/// archive to a configured directory. Missing roots are a no-op.
+pub fn check_cleanup_root(path: &Path, artifacts: &Path, legacy: &Path) -> std::io::Result<()> {
+    use std::io;
+    // A trailing separator makes lstat follow the final link on Unix.
+    let path = path.components().as_path();
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+        Ok(meta) if !meta.is_dir() => return Err(io::Error::other("expected a directory, refusing links")),
+        _ => {}
+    }
+    // Either the workspace output directory itself or an ancestor pointing
+    // into it can be a symlink. Check both spellings.
+    let check_workspace = |path: &Path| {
+        if path.components().any(|part| part.as_os_str().eq_ignore_ascii_case(".scpk")) {
+            return Err(io::Error::other("inside a workspace .scpk directory"));
+        }
+        Ok(())
+    };
+    check_workspace(path)?;
+    let resolved = path.canonicalize()?;
+    check_workspace(&resolved)?;
+    check_outside_read_only(&resolved, artifacts, Some(legacy))
+}
+
+/// Both automatic and manual eviction must preserve read-only caches,
+/// even if a cache override reaches one through an alias.
+pub fn check_outside_read_only(resolved: &Path, artifacts: &Path, legacy: Option<&Path>) -> std::io::Result<()> {
+    for (root, name) in [(Some(artifacts), "shared Coursier cache"), (legacy, "legacy resolver cache")] {
+        if let Some(root) = root
+            && root.try_exists()?
+            && resolved.starts_with(root.canonicalize()?)
+        {
+            return Err(std::io::Error::other(format!("inside the {name}")));
+        }
+    }
+    Ok(())
+}
+
 /// The coursier cache directory: `COURSIER_CACHE`, the legacy `~/.coursier/cache/v1` if it
 /// exists, then the platform default.
 pub fn cache_dir() -> PathBuf {

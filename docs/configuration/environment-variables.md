@@ -16,6 +16,9 @@
 | `SCPK_DAEMON_IDLE_SECS` | Idle timeout in seconds before a shared daemon shuts down (default `3600`) |
 | `SCPK_NO_AOT` | Set to any non-empty value other than `"0"` to disable JDK 25+ Leyden AOT caching |
 | `SCPK_AOT_DIR` | Override directory for Project Leyden `.aot` cache files (default `<cache>/scpk/aot`) |
+| `SCPK_AOT_MAX_SIZE` | Total [AOT archive budget](/cli/cache) in bytes or binary units, e.g. `256m` (default) |
+| `SCPK_AOT_MAX_PER_HELPER` | Maximum archives per helper (default `8`) |
+| `SCPK_AOT_MAX_AGE` | Evict unused archives after an interval such as `30d` or `12h` (default off) |
 | `SCPK_WORKER_JAR` | Development override for the `compile-worker` JAR (skips SHA-256 pin check; prints a notice) |
 | `SCPK_TEST_RUNNER_JAR` | Development override for the `test-runner` JAR (skips SHA-256 pin check; prints a notice) |
 | `SCPK_NO_TESTKIT_NOTICE` | Set to any non-empty value other than `"0"` to silence the `workspace:test` migration notice during installs and builds |

@@ -1443,6 +1443,12 @@ fn shared_daemon_serves_compiles_and_routes_diagnostics() {
     let out = with_daemon(&["--json", "compile", "javalib"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let first = status();
+    // A real daemon holds the same key lock checked by cache maintenance.
+    let cleanup = with_daemon(&["cache", "clean", "--daemons", "--json"]);
+    assert!(cleanup.status.success(), "{}", String::from_utf8_lossy(&cleanup.stderr));
+    let report: Value = serde_json::from_slice(&cleanup.stdout).unwrap();
+    assert_eq!(report["caches"]["daemons"]["files"], 0);
+    assert!(report["caches"]["daemons"]["skipped"].as_u64().unwrap() > 0);
     assert_eq!(first.as_array().unwrap().len(), 1, "{first:#}");
     let pid = first[0]["pid"].clone();
     let requests = first[0]["requests"].as_u64().unwrap();
@@ -2293,9 +2299,21 @@ fn compile_worker_leyden_aot_trains_reuses_and_recovers_from_corrupt_cache() {
             .collect()
     };
 
-    // Run 1: compile trains compile-worker-<key>.aot and keeps stdout/stderr clean.
+    // Run 1: publication enforces the configured cap but keeps the new archive.
+    // Even an explicit cache override through a symlink into .scpk keeps its bounds.
+    let configured = aot_dir.path().join(".scpk").join("aot");
+    fs::create_dir_all(&configured).unwrap();
+    #[cfg(unix)]
+    let configured = {
+        let link = aot_dir.path().join("alias");
+        std::os::unix::fs::symlink(configured, &link).unwrap();
+        link
+    };
+    let legacy = configured.join("resolver-0123456789abcdef.aot");
+    fs::write(&legacy, b"old").unwrap();
     let out = cold_scpk(ws.path())
-        .env("SCPK_AOT_DIR", aot_dir.path())
+        .env("SCPK_AOT_DIR", &configured)
+        .env("SCPK_AOT_MAX_SIZE", "1")
         .env_remove("SCPK_NO_AOT")
         .args(["--json", "compile", "javalib"])
         .output()
@@ -2306,7 +2324,7 @@ fn compile_worker_leyden_aot_trains_reuses_and_recovers_from_corrupt_cache() {
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["ok"], true, "{doc:#}");
 
-    let files = aot_files(aot_dir.path());
+    let files = aot_files(&configured);
     assert_eq!(files.len(), 1, "expected one compile-worker .aot cache: {files:?}");
     let aot_file = files[0].clone();
     assert!(aot_file.file_name().unwrap().to_string_lossy().starts_with("compile-worker-"));
@@ -2319,7 +2337,7 @@ fn compile_worker_leyden_aot_trains_reuses_and_recovers_from_corrupt_cache() {
     )
     .unwrap();
     let out = cold_scpk(ws.path())
-        .env("SCPK_AOT_DIR", aot_dir.path())
+        .env("SCPK_AOT_DIR", &configured)
         .env_remove("SCPK_NO_AOT")
         .args(["--json", "compile", "javalib"])
         .output()
@@ -2331,14 +2349,14 @@ fn compile_worker_leyden_aot_trains_reuses_and_recovers_from_corrupt_cache() {
 
     // test-runner must never create an AOT cache.
     let out = cold_scpk(ws.path())
-        .env("SCPK_AOT_DIR", aot_dir.path())
+        .env("SCPK_AOT_DIR", &configured)
         .env_remove("SCPK_NO_AOT")
         .args(["--json", "test", "app"])
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(
-        !aot_files(aot_dir.path()).iter().any(|p| p.file_name().unwrap().to_string_lossy().starts_with("test-runner-")),
+        !aot_files(&configured).iter().any(|p| p.file_name().unwrap().to_string_lossy().starts_with("test-runner-")),
         "test-runner must never use AOT"
     );
 }

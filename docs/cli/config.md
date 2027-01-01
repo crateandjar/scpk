@@ -2,6 +2,8 @@
 
 Print the resolved configuration of selected variants (after preset and variant overlay merging), or run `scpk config explain` to inspect machine-local credentials, mirrors, proxies, and ignored foreign tool configs.
 
+`scpk config explain` also reports the effective [AOT cache limits](/cli/cache) in `aotLimits` under `--json`.
+
 With [root includes](/configuration/workspace#include), `scpk config explain` lists each delegated file and its keys. The JSON `include` map is omitted when all settings are inline.
 
 For variants that [use named settings](/configuration/module#use), `scpk config --json` and the MCP `config` tool include `settingSources`. Each selected key maps to a list of `file` and `key` pairs from the module or variant selection through any intermediate groups to the original definition. Variants without selections omit this field.
@@ -29,7 +31,7 @@ Usage: scpk config [OPTIONS] [TARGETS]...
        scpk config <COMMAND>
 
 Commands:
-  explain  Show delegated workspace files and keys, the source of each repository's credentials, mirror and proxy, and which settings of other tools are ignored
+  explain  Show delegated workspace files and keys, the source of each repository's credentials, mirror and proxy, ignored settings from other tools, and AOT cache limits
   help     Print this message or the help of the given subcommand(s)
 
 Arguments:
@@ -46,7 +48,7 @@ Options:
 ### `scpk config explain --help`
 
 ```text
-Show delegated workspace files and keys, the source of each repository's credentials, mirror and proxy, and which settings of other tools are ignored
+Show delegated workspace files and keys, the source of each repository's credentials, mirror and proxy, ignored settings from other tools, and AOT cache limits
 
 Usage: scpk config explain [OPTIONS]
 

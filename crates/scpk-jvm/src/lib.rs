@@ -2,6 +2,7 @@
 //! worker client, and shared compile daemon for `scpk`.
 
 pub mod aot;
+pub mod cache;
 pub mod classfile;
 pub mod daemon;
 pub mod error;
