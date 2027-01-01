@@ -145,9 +145,37 @@
         }
       ]
     },
+    "Declaration": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "file",
+        "keys"
+      ]
+    },
     "Edge": {
       "type": "object",
       "properties": {
+        "declaration": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Declaration"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "from": {
           "type": "string"
         },
@@ -360,6 +388,9 @@
     "Target": {
       "type": "object",
       "properties": {
+        "hasBoms": {
+          "type": "boolean"
+        },
         "hasTests": {
           "type": "boolean"
         },
@@ -402,6 +433,7 @@
         "primary",
         "testDirs",
         "hasTests",
+        "hasBoms",
         "mainClass"
       ]
     }

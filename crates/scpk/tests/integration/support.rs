@@ -187,6 +187,29 @@ pub fn base64(input: &[u8]) -> String {
     out
 }
 
+pub fn managed_hello_repository() -> Server {
+    let mut files = hello_repo_files(b"hello jar");
+    let pom = String::from_utf8(files["/maven/com/example/hello/1.0/hello-1.0.pom"].clone()).unwrap();
+    files.insert(
+        "/maven/com/example/hello/2.0/hello-2.0.pom".into(),
+        pom.replace("<version>1.0", "<version>2.0").into_bytes(),
+    );
+    files.insert("/maven/com/example/hello/2.0/hello-2.0.jar".into(), b"hello 2".to_vec());
+    files.insert(
+        "/maven/com/example/platform/1/platform-1.pom".into(),
+        br#"
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.example</groupId><artifactId>platform</artifactId><version>1</version><packaging>pom</packaging>
+  <dependencyManagement><dependencies><dependency>
+    <groupId>com.example</groupId><artifactId>hello</artifactId><version>1.0</version>
+  </dependency></dependencies></dependencyManagement>
+</project>"#
+            .to_vec(),
+    );
+    Server::maven(files, None)
+}
+
 /// A one-artifact Maven repository: `com.example:hello:1.0` (POM and jar) under `/maven/`.
 pub fn hello_repo_files(jar: &[u8]) -> HashMap<String, Vec<u8>> {
     let pom = br#"<?xml version="1.0" encoding="UTF-8"?>

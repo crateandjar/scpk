@@ -84,6 +84,10 @@ class YamlUsages : QueryExecutorBase<PsiReference, ReferencesSearch.SearchParame
 class YamlDiagnostics : Annotator, DumbAware {
     override fun annotate(element: PsiElement, holder: AnnotationHolder) {
         if (element !is YAMLKeyValue && element !is YAMLScalar) return
+        if (element is YAMLScalar) updateHint(element)?.let { (owner, message) ->
+            val level = if (owner) HighlightSeverity.WEAK_WARNING else HighlightSeverity.INFORMATION
+            holder.newAnnotation(level, message).range(element).create()
+        }
         val link = linkAt(element) ?: return
         if (link.target == null) {
             holder.newAnnotation(HighlightSeverity.WARNING, "Unknown scpk ${link.kind}").range(link.anchor).create()
@@ -100,4 +104,27 @@ class YamlDocumentation : AbstractDocumentationProvider(), DumbAware {
         return "<b>scpk ${StringUtil.escapeXmlEntities(link.kind)}</b><br>" +
             "<code>${StringUtil.escapeXmlEntities(key)}</code><br>${StringUtil.escapeXmlEntities(path)}"
     }
+}
+
+internal fun updateHint(value: YAMLScalar): Pair<Boolean, String>? {
+    val ws = value.project.getServiceIfCreated(Workspace::class.java) ?: return null
+    val report = ws.dependencies.report ?: return null
+    if (ws.busy || ws.error != null) return null
+    val data = ws.dependencies.inventory ?: return null
+    val file = value.containingFile.virtualFile ?: return null
+    val base = ws.reload.inputs?.base ?: return null
+    if (!file.isInLocalFileSystem || !file.toNioPath().startsWith(base)) return null
+    val relative = base.relativize(file.toNioPath()).joinToString("/")
+    val chain = generateSequence(value.parent) { it.parent }.filterIsInstance<YAMLKeyValue>().toList()
+    if (chain.firstOrNull()?.value != value) return null
+    val keys = chain.map { it.keyText }.asReversed().let { if (it.lastOrNull() == "version") it.dropLast(1) else it }
+    val coord = keys.lastOrNull() ?: return null
+    for (pin in data.byCoordinate[coord].orEmpty()) {
+        val offer = report.offers[pin.id]?.takeIf { it.current == pin.current } ?: continue
+        if (pin.owner == Location(relative, keys) && value.textValue == pin.current)
+            return true to "scpk · ${offer.description}. Preview in scpk → Updates."
+        if (catalogReferenceName(value.textValue) != null && pin.consumers.any { it.file == relative && it.path + coord == keys })
+            return false to "Update at ${pin.owner} · ${offer.description}"
+    }
+    return null
 }

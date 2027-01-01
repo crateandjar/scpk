@@ -4,7 +4,7 @@ Choose the scpk plugin preview, generated project files or [BSP](/ide/bsp). Use 
 
 ## Plugin preview
 
-Build the plugin and CLI from the same checkout using the [plugin build instructions](https://github.com/crateandjar/scpk/blob/main/intellij/README.md). The preview has been tested with IDEA 2026.3.2 and Scala plugin 2026.3.845.
+Build the plugin and CLI from the same checkout using the [plugin build instructions](https://github.com/crateandjar/scpk/blob/main/intellij/README.md). The preview has been tested with IDEA 2026.3.2 and Scala plugins 2026.3.34 and 2026.3.845.
 
 1. Choose **Settings → Plugins → ⚙ → Install Plugin from Disk** and select the ZIP from `intellij/build/distributions/`.
 2. Open a trusted workspace root. For the first import, use a fresh checkout or unlink an existing BSP project.
@@ -15,6 +15,23 @@ IDEA indexes each module's [primary variant](#cross-built-modules-ide-primary). 
 Use Go to Declaration on `workspace:*` and catalog values in linked YAML files. Changes to known manifests, includes and the lock participate in IDEA's reload tracking. Saved catalog changes and module additions trigger another sync. Use **Reload** to retry manually. **Frozen lock** prevents sync from updating the lock.
 
 Linking writes `.scpk/intellij-linked` after successful IDEA import. While the marker is present, terminal installs skip IDEA XML refresh and `scpk ide idea` refuses to generate files, even with `--force`. Existing XML files remain on disk. Choose **Unlink** before switching back to XML generation. If the plugin is unavailable, disable it and run `scpk ide unlink` in that checkout.
+
+### Explore dependencies
+
+Select a variant and choose **Dependencies → Open graph**, or invoke **scpk Dependency Graph** from the source editor. Expand the tree with the arrow keys, search by name or choose **Used by** to follow reverse paths. Press Enter to open the declaration. **Affected tests** lists testable variants in the reverse dependency closure before you start a run.
+
+Choose **Artifacts** for the selected variant, classpath and system. The [offline inventory](/cli/deps) keeps separate occurrences of a dependency because their children can differ. A missing publication can represent an ambiguous or POM-only node. **Why offline?** explains supported test runtime paths. Use **Ordered classpath** and **Compare** to see differences in order and membership.
+
+A current v1 lock provides lists only. To record graph edges, run `scpk install --lock-graphs` and reload. A missing or stale lock provides declarations only. **Read lock** refreshes this view offline. Normal project sync can still restore dependencies.
+
+### Complete and update versions
+
+In a linked manifest, invoke completion on a dependency key or its version. Suggestions come from the workspace, catalogs, locked artifacts and, if available, IDEA's existing local Maven index. Completion never starts a repository search. A local suggestion can be unavailable for another consumer or system.
+
+1. Choose **Updates → Check now** to query configured repositories. **Daily** repeats the check every 24 hours while the project stays open. Open a version owner to see the inspection in YAML.
+2. Select a pin. **Versions** requests compatible alternatives from scpk. The latest version can fall outside the compatibility policy. For a managed dependency, inspect the consuming variants' BOM imports.
+3. Save your build files. Select one or more owners and choose **Preview** to review exact versions and all consumers. Turn off **Frozen lock** to enable updates.
+4. Choose **Apply and install** to revalidate the preview and run one [guarded update](/cli/update#targeted-updates). scpk owns installation and rollback. If your workspace changed, reload and preview again.
 
 ## Native `.idea/` generation (`scpk ide idea`)
 

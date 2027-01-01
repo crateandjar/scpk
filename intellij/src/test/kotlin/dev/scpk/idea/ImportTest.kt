@@ -137,6 +137,54 @@ class ImportTest : HeavyPlatformTestCase() {
         assertTrue(config.beforeRunTasks.isEmpty())
         runs.removeConfiguration(saved)
         val panel = Browser(project, dir.toPath())
+        val session = workspace.dependencies
+        waitWithEventsDispatching("Read dependencies", { !session.working }, 30)
+        val inventory = requireNotNull(session.inventory) { session.message }
+        val cats = inventory.byCoordinate.getValue("org.typelevel::cats-core").single()
+        assertEquals("2.12.0", cats.current)
+        assertTrue(inventory.byCoordinate.getValue("org.scalameta::munit").single().consumers.size >= 3)
+        session.select(alt.id, true)
+        val editor = GraphProvider().createEditor(project, session.graphFile)
+        assertTrue(editor.component.isVisible)
+        val tree = editor.preferredFocusedComponent as PathsTree
+        assertTrue(tree.current?.id == alt.id)
+        session.select("util@jvm-3", true)
+        assertEquals("util@jvm-3", tree.current?.id)
+        val plan = listOf(Change(requireNotNull(cats.id), "2.12.0", "2.13.0"))
+        var inspected = false
+        session.update(plan) { preview ->
+            inspected = preview.description.contains("util@jvm-2.13")
+            false
+        }
+        waitWithEventsDispatching("Preview shared pin", { !session.working }, 30)
+        assertTrue(session.message, inspected)
+        assertEquals(valid, manifest.readText())
+        // An external edit during the confirmation dialog must invalidate the reviewed batch.
+        val beforeStaleUpdate = requireNotNull(workspace.model)
+        session.update(plan) {
+            manifest.appendText("# changed outside IDEA\n")
+            true
+        }
+        waitWithEventsDispatching("Reject stale update", { !session.working && !session.applying }, 30)
+        assertTrue(session.message, session.message.contains("changed"))
+        assertEquals(valid + "# changed outside IDEA\n", manifest.readText())
+        manifest.writeText(valid)
+        synchronizeTempDirVfs(dir.toPath())
+        // Cleanup schedules a debounced reload. Both busy flags can be false before it starts.
+        waitWithEventsDispatching("Ready after stale update", {
+            !workspace.busy && workspace.error == null && workspace.model != null && workspace.model !== beforeStaleUpdate &&
+                !session.working && !session.applying && session.inventory != null && session.inventory !== inventory
+        }, 60)
+        val previousModel = workspace.model
+        session.update(plan) { true }
+        waitWithEventsDispatching("Apply and reload", {
+            !session.working && !workspace.busy && workspace.model !== previousModel && session.inventory != null
+        }, 60)
+        assertEquals("2.13.0", session.inventory!!.byId.getValue(cats.id).current)
+        assertEquals("util@jvm-3", session.selected)
+        assertEquals("util@jvm-3", tree.current?.id)
+        assertTrue(manifest.readText().contains("2.13.0"))
+        Disposer.dispose(editor)
         Disposer.dispose(panel)
         com.intellij.testFramework.IndexingTestUtil.waitUntilIndexesAreReady(project)
         val facade = com.intellij.psi.JavaPsiFacade.getInstance(project)

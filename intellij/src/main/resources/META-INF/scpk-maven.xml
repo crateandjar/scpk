@@ -1,0 +1,5 @@
+<idea-plugin>
+  <extensions defaultExtensionNs="com.intellij">
+    <projectService serviceInterface="dev.scpk.idea.LocalIndex" serviceImplementation="dev.scpk.idea.MavenIndex"/>
+  </extensions>
+</idea-plugin>

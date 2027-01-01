@@ -302,7 +302,7 @@ pub enum VersionSource {
     Catalog { name: String, declared: String },
 }
 
-/// The winning declaration of one external root in a variant. A catalog reference
+/// The winning declaration of one dependency in a variant. A catalog reference
 /// still belongs to this declaration, but its version belongs to the catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyDeclaration {
@@ -393,6 +393,9 @@ impl Dependency {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceDependency {
+    /// Effective source for IDE navigation, independent of lock and dependency identity.
+    #[serde(skip)]
+    pub declaration: Option<DependencyDeclaration>,
     pub scope: Scope,
     pub module: String,
     /// When `true` (`workspace:test` in `testDependencies`), also depends on the target module's

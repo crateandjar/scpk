@@ -71,6 +71,7 @@ internal class Reload(private val project: Project, private val owner: Workspace
     }
 
     override fun after(events: List<VFileEvent>) {
+        if (owner.dependencies.applying) return
         val watch = inputs ?: return
         var lockEvent = false
         val reload = events.any { event ->

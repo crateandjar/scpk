@@ -600,6 +600,7 @@ fn build_variant(
                                     )
                                 }
                                 _ => workspace_dependencies.push(WorkspaceDependency {
+                                    declaration: effective.declaration(scope.key(), key).ok(),
                                     scope,
                                     module: key.clone(),
                                     test: target_test,

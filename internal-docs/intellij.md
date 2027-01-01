@@ -2,7 +2,7 @@
 
 Follow [milestone 9](https://github.com/crateandjar/scpk/milestone/9) and [tracker #284](https://github.com/crateandjar/scpk/issues/284) for implementation status and dependencies. The [first preview checklist](https://github.com/crateandjar/scpk/issues/295) covers stages 0–2.
 
-**Local preview.** The [plugin](../intellij/README.md) builds from this repository. It includes a native project importer, variant selection, settings, command configurations, a dependency list, daemon sampling and basic YAML assistance. The sections below describe the broader design. Graph visualization, compatibility repairs, Maven index integration, update inspections and Marketplace releases remain future work.
+**Local preview.** The [plugin](../intellij/README.md) builds from this repository. It includes a native project importer, variant selection, settings, command configurations, workspace and artifact trees, classpath comparisons, guarded updates, daemon sampling and YAML assistance with optional local Maven completion. The sections below describe the broader design. Compatibility repairs and Marketplace releases remain future work.
 
 **Goal.** A developer should be able to open a checkout, find the target behind a source file, change a dependency and run the affected tests without leaving IDEA.
 

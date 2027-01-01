@@ -8,7 +8,7 @@ use std::process::Command as StdCommand;
 use assert_cmd::Command;
 use serde_json::Value;
 
-use crate::support::{self, HELLO_JAR_PATH, Server, hello_repo_files};
+use crate::support::{self, HELLO_JAR_PATH, Server, hello_repo_files, managed_hello_repository};
 use crate::test_cache;
 
 fn cs_available() -> bool {
@@ -1538,29 +1538,6 @@ fn foreign_mirror_settings_do_not_redirect_resolver() {
     );
     let err = stderr_of(hostile_scpk().arg("install"));
     assert!(err.contains("note: ") && err.contains("scpk config explain"), "{err}");
-}
-
-fn managed_hello_repository() -> Server {
-    let mut files = hello_repo_files(b"hello jar");
-    let pom = String::from_utf8(files["/maven/com/example/hello/1.0/hello-1.0.pom"].clone()).unwrap();
-    files.insert(
-        "/maven/com/example/hello/2.0/hello-2.0.pom".into(),
-        pom.replace("<version>1.0", "<version>2.0").into_bytes(),
-    );
-    files.insert("/maven/com/example/hello/2.0/hello-2.0.jar".into(), b"hello 2".to_vec());
-    files.insert(
-        "/maven/com/example/platform/1/platform-1.pom".into(),
-        br#"
-<project xmlns="http://maven.apache.org/POM/4.0.0">
-  <modelVersion>4.0.0</modelVersion>
-  <groupId>com.example</groupId><artifactId>platform</artifactId><version>1</version><packaging>pom</packaging>
-  <dependencyManagement><dependencies><dependency>
-    <groupId>com.example</groupId><artifactId>hello</artifactId><version>1.0</version>
-  </dependency></dependencies></dependencyManagement>
-</project>"#
-            .to_vec(),
-    );
-    Server::maven(files, None)
 }
 
 #[test]
