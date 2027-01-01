@@ -52,7 +52,12 @@ pub fn dirs() -> Result<Roots, CommandError> {
 }
 
 pub fn limits() -> Result<Limits, CommandError> {
-    Limits::from_env().map_err(|msg| CommandError { kind: ErrorKind::Config, ..CommandError::new(msg) })
+    limits_with_overrides(None, None)
+}
+
+pub fn limits_with_overrides(max_bytes: Option<u64>, max_age_seconds: Option<u64>) -> Result<Limits, CommandError> {
+    Limits::from_env(max_bytes, max_age_seconds)
+        .map_err(|msg| CommandError { kind: ErrorKind::Config, ..CommandError::new(msg) })
 }
 
 #[derive(Serialize)]
@@ -115,13 +120,13 @@ pub struct Request {
 pub fn maintain(roots: &Roots, request: &Request) -> Result<BTreeMap<Category, Cleanup>, CommandError> {
     use Category::*;
     // Validate the whole selection before the first removal, including aliases
-    // into a Coursier cache shared with other package managers.
+    // into either read-only cache.
     for category in &request.categories {
         if !Category::MANAGED.contains(category) {
             return Err(CommandError::usage(format!("{} is read-only", category.name())));
         }
         let path = &roots[category];
-        cache::check_cleanup_root(path, &roots[&Artifacts])
+        cache::check_cleanup_root(path, &roots[&Artifacts], &roots[&LegacyResolver])
             .map_err(|e| CommandError::new(format!("{}: {e}", path.display())))?;
         if *category == Daemons && path.exists() && daemon::existing_dir().as_ref() != Some(path) {
             return Err(CommandError::new(format!("{}: unsafe daemon directory", path.display())));

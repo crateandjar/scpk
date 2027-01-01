@@ -151,28 +151,10 @@ pub fn prune(dir: &Path, age: Option<Duration>, dry_run: bool) -> std::io::Resul
             continue;
         }
         let lock = Paths::new(dir, key).lock;
-        let _guard = match lock.symlink_metadata() {
-            Ok(meta) if !meta.is_file() => {
-                report.skipped += 1;
-                continue;
-            }
-            Ok(_) => {
-                let Some(handle) = try_lock(&lock, false)? else {
-                    report.skipped += 1;
-                    continue;
-                };
-                Some(handle)
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                // A daemon creates its lifetime lock before publishing metadata or
-                // rotating logs. Don't manufacture a permanent lock for orphan files.
-                if !file.current()? || lock.try_exists()? {
-                    report.skipped += 1;
-                    continue;
-                }
-                None
-            }
-            Err(e) => return Err(e),
+        // A temporary key lock excludes racing starts even if only orphan logs remain.
+        let Some(_guard) = crate::cache::publication_lock_with(&lock, dry_run, try_flock)? else {
+            report.skipped += 1;
+            continue;
         };
         report.remove(&file, dry_run)?;
     }
@@ -355,21 +337,29 @@ pub(super) fn key(classpath: &[PathBuf], jvm_options: &[String]) -> Result<Strin
     Ok(fs_util::hex(&h.finalize())[..KEY_LEN].to_string())
 }
 
+fn try_flock(file: &File) -> std::io::Result<bool> {
+    match file.try_lock() {
+        Ok(()) => Ok(true),
+        Err(fs::TryLockError::WouldBlock) => Ok(false),
+        Err(fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
 /// Takes `path`'s exclusive lock without waiting; `None` if another process holds it.
+#[cfg(unix)]
 pub(super) fn try_lock(path: &Path, create: bool) -> std::io::Result<Option<File>> {
     let mut opts = fs::OpenOptions::new();
     opts.read(true).write(true).create(create).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW);
-    }
-    let file = opts.open(path)?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(fs::TryLockError::WouldBlock) => Ok(None),
-        Err(fs::TryLockError::Error(e)) => Err(e),
-    }
+    use std::os::unix::fs::OpenOptionsExt;
+    opts.custom_flags(libc::O_NOFOLLOW);
+    lock_opened(opts.open(path)?, path)
+}
+
+#[cfg(unix)]
+fn lock_opened(file: File, path: &Path) -> std::io::Result<Option<File>> {
+    // Cleanup can unlink its own temporary lock after we open it but before
+    // we lock it. Never start on an orphaned inode. The caller retries.
+    Ok((try_flock(&file)? && fs_util::is_current(&file, path)).then_some(file))
 }
 
 /// Whether a daemon (running or starting) holds the lock at `path`.
@@ -512,6 +502,23 @@ pub(super) fn peer_is_us(_: &std::os::unix::net::UnixStream) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn daemon_start_and_orphan_cleanup_exclude_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let orphan = super::Paths::new(dir.path(), "aaaaaaaaaaaaaaaa");
+        std::fs::write(&orphan.log, b"log").unwrap();
+        let cleanup = crate::cache::publication_lock_with(&orphan.lock, false, super::try_flock).unwrap().unwrap();
+        assert!(super::try_lock(&orphan.lock, true).unwrap().is_none());
+        let waiter = std::fs::File::options().read(true).write(true).open(&orphan.lock).unwrap();
+        drop(cleanup);
+        assert!(!orphan.lock.exists());
+        assert!(super::lock_opened(waiter, &orphan.lock).unwrap().is_none());
+        let _daemon = super::try_lock(&orphan.lock, true).unwrap().unwrap();
+        assert_eq!(super::prune(dir.path(), None, false).unwrap().skipped, 1);
+        assert!(orphan.log.exists());
+    }
+
     #[test]
     fn cleanup_preserves_existing_daemon_locks_without_creating_new_ones() {
         use std::fs;

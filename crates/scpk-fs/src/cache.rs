@@ -37,26 +37,40 @@ pub fn legacy_resolver_dir() -> Option<PathBuf> {
 
 /// Manual cleanup has stricter boundaries than eviction after writing an
 /// archive to a configured directory. Missing roots are a no-op.
-pub fn check_cleanup_root(path: &Path, artifacts: &Path) -> std::io::Result<()> {
+pub fn check_cleanup_root(path: &Path, artifacts: &Path, legacy: &Path) -> std::io::Result<()> {
     use std::io;
+    // A trailing separator makes lstat follow the final link on Unix.
+    let path = path.components().as_path();
     match path.symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
         Ok(meta) if !meta.is_dir() => return Err(io::Error::other("expected a directory, refusing links")),
         _ => {}
     }
+    // Either the workspace output directory itself or an ancestor pointing
+    // into it can be a symlink. Check both spellings.
+    let check_workspace = |path: &Path| {
+        if path.components().any(|part| part.as_os_str().eq_ignore_ascii_case(".scpk")) {
+            return Err(io::Error::other("inside a workspace .scpk directory"));
+        }
+        Ok(())
+    };
+    check_workspace(path)?;
     let resolved = path.canonicalize()?;
-    if resolved.components().any(|part| part.as_os_str() == ".scpk") {
-        return Err(io::Error::other("inside a workspace .scpk directory"));
-    }
-    check_outside_artifacts(&resolved, artifacts)
+    check_workspace(&resolved)?;
+    check_outside_read_only(&resolved, artifacts, Some(legacy))
 }
 
-/// Both automatic and manual cleanup must preserve the shared artifact cache,
-/// even if a cache override reaches it through an alias.
-pub fn check_outside_artifacts(resolved: &Path, artifacts: &Path) -> std::io::Result<()> {
-    if artifacts.try_exists()? && resolved.starts_with(artifacts.canonicalize()?) {
-        return Err(std::io::Error::other("inside the shared Coursier cache"));
+/// Both automatic and manual eviction must preserve read-only caches,
+/// even if a cache override reaches one through an alias.
+pub fn check_outside_read_only(resolved: &Path, artifacts: &Path, legacy: Option<&Path>) -> std::io::Result<()> {
+    for (root, name) in [(Some(artifacts), "shared Coursier cache"), (legacy, "legacy resolver cache")] {
+        if let Some(root) = root
+            && root.try_exists()?
+            && resolved.starts_with(root.canonicalize()?)
+        {
+            return Err(std::io::Error::other(format!("inside the {name}")));
+        }
     }
     Ok(())
 }

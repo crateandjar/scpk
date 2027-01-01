@@ -29,16 +29,24 @@ impl std::fmt::Display for Limits {
 }
 
 impl Limits {
-    pub fn from_env() -> Result<Self, String> {
+    pub fn from_env(max_bytes: Option<u64>, max_age_seconds: Option<u64>) -> Result<Self, String> {
         fn read<T>(name: &str, parse: impl FnOnce(&str) -> Option<T>, hint: &str) -> Result<Option<T>, String> {
             let Some(value) = std::env::var_os(name).filter(|s| !s.is_empty()) else { return Ok(None) };
             value.to_str().and_then(parse).map(Some).ok_or_else(|| format!("{name} must be {hint}"))
         }
         Ok(Self {
-            max_bytes: read("SCPK_AOT_MAX_SIZE", parse_size, "bytes or a size like 256m")?.unwrap_or(DEFAULT_MAX_BYTES),
+            max_bytes: match max_bytes {
+                Some(bytes) => bytes,
+                None => {
+                    read("SCPK_AOT_MAX_SIZE", parse_size, "bytes or a size like 256m")?.unwrap_or(DEFAULT_MAX_BYTES)
+                }
+            },
             max_per_helper: read("SCPK_AOT_MAX_PER_HELPER", |s| s.parse().ok(), "a non-negative integer")?
                 .unwrap_or(DEFAULT_MAX_PER_HELPER),
-            max_age_seconds: read("SCPK_AOT_MAX_AGE", parse_age, "an age like 30d, 12h, 10m or 60s")?,
+            max_age_seconds: match max_age_seconds {
+                Some(seconds) => Some(seconds),
+                None => read("SCPK_AOT_MAX_AGE", parse_age, "an age like 30d, 12h, 10m or 60s")?,
+            },
         })
     }
 }
@@ -108,11 +116,15 @@ fn evict(archive: &Archive, dry_run: bool, report: &mut Cleanup) -> io::Result<b
 /// trigger unexpected automatic deletion or break an otherwise valid build.
 pub(super) fn after_publish(path: &Path) {
     if let Some(dir) = path.parent()
-        && let Ok(limits) = Limits::from_env()
+        && let Ok(limits) = Limits::from_env(None, None)
         // The configured training directory can be a symlink or project-local.
         // Retain its original spelling for the keep path and in-process locks.
         && let Ok(resolved) = dir.canonicalize()
-        && scpk_fs::cache::check_outside_artifacts(&resolved, &scpk_fs::cache::cache_dir()).is_ok()
+        && scpk_fs::cache::check_outside_read_only(
+            &resolved,
+            &scpk_fs::cache::cache_dir(),
+            scpk_fs::cache::legacy_resolver_dir().as_deref(),
+        ).is_ok()
     {
         let _ = prune(dir, Some(path), limits, false, false);
     }

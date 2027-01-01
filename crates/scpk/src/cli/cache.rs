@@ -47,7 +47,10 @@ pub(super) struct Selection {
 
 pub(super) fn run(action: Action, json: bool) -> Result<(), Failure> {
     let roots = cache::dirs().map_err(Failure::Report)?;
-    if json && let Some((category, _)) = roots.iter().find(|(_, path)| path.to_str().is_none()) {
+    if json
+        && matches!(action, Action::Dir | Action::Info)
+        && let Some((category, _)) = roots.iter().find(|(_, path)| path.to_str().is_none())
+    {
         return Err(Failure::command(format!("{} cache path is not valid UTF-8", category.name())));
     }
     let mut out = io::stdout().lock();
@@ -116,15 +119,20 @@ pub(super) fn run(action: Action, json: bool) -> Result<(), Failure> {
         })
         .transpose()?;
     let apply_limits = !clean && categories.contains(&Category::Aot);
-    let mut limits = if apply_limits { cache::limits().map_err(Failure::Report)? } else { cache::Limits::default() };
-    if let Some(size) = max_size {
-        if !categories.contains(&Category::Aot) {
-            return Err(Failure::usage("--max-size only applies to AOT archives, include --aot".into()));
-        }
-        limits.max_bytes = cache::parse_size(&size)
-            .ok_or_else(|| Failure::usage("--max-size expects bytes or a size like 256m".into()))?;
+    if max_size.is_some() && !apply_limits {
+        return Err(Failure::usage("--max-size only applies to AOT archives, include --aot".into()));
     }
-    limits.max_age_seconds = older_than.or(limits.max_age_seconds);
+    let limits = if apply_limits {
+        let max_bytes = max_size
+            .map(|size| {
+                cache::parse_size(&size)
+                    .ok_or_else(|| Failure::usage("--max-size expects bytes or a size like 256m".into()))
+            })
+            .transpose()?;
+        cache::limits_with_overrides(max_bytes, older_than).map_err(Failure::Report)?
+    } else {
+        cache::Limits::default()
+    };
     let request = Request { categories, clean, dry_run, older_than, limits };
     let report = cache::maintain(&roots, &request).map_err(Failure::Report)?;
     if json {

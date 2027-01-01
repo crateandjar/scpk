@@ -356,6 +356,15 @@ fn touch_verdict(path: &Path) {
 /// Group JARs and their verdicts and partial downloads under the materializer's
 /// lock. Pruning always retains this binary's embedded versions.
 pub fn prune(dir: &Path, age: Option<std::time::Duration>, dry_run: bool) -> std::io::Result<crate::cache::Cleanup> {
+    prune_with(dir, age, dry_run, |sha| Helper::ALL.into_iter().filter_map(embedded_helper).any(|e| e.sha256 == sha))
+}
+
+fn prune_with(
+    dir: &Path,
+    age: Option<std::time::Duration>,
+    dry_run: bool,
+    is_embedded: impl Fn(&str) -> bool,
+) -> std::io::Result<crate::cache::Cleanup> {
     use crate::cache::{Cleanup, Entry, entries, exclusive, hex_key, publication_lock};
     let mut groups = std::collections::BTreeMap::<String, Vec<Entry>>::new();
     for file in entries(dir)? {
@@ -369,14 +378,19 @@ pub fn prune(dir: &Path, age: Option<std::time::Duration>, dry_run: bool) -> std
         }
     }
     let mut report = Cleanup::default();
-    for (sha, files) in groups {
-        if let Some(age) = age
-            && (Helper::ALL.into_iter().filter_map(embedded_helper).any(|e| e.sha256 == sha)
-                || files.iter().any(|f| !f.old(age)))
-        {
-            continue;
-        }
+    for (sha, mut files) in groups {
         let jar = dir.join(format!("{sha}.jar"));
+        let keep_jar = age.is_some() && is_embedded(&sha);
+        if let Some(age) = age {
+            if keep_jar {
+                // An interrupted materialization can leave a partial file even
+                // beside a recently used embedded JAR.
+                files.retain(|f| f.path != jar && f.old(age));
+            }
+            if files.is_empty() || files.iter().any(|f| !f.old(age)) {
+                continue;
+            }
+        }
         let local = embedded_dest_lock(&jar);
         let _guard = scpk_fs::lock(&local);
         let lock_path = fs_util::lock_path(&jar);
@@ -384,7 +398,7 @@ pub fn prune(dir: &Path, age: Option<std::time::Duration>, dry_run: bool) -> std
             report.skipped += files.len();
             continue;
         };
-        let _reader = if files.iter().any(|f| f.path == jar) {
+        let reader = if Entry::read(jar.clone())?.is_some() {
             let Some(reader) = exclusive(&jar)? else {
                 report.skipped += files.len();
                 continue;
@@ -393,10 +407,20 @@ pub fn prune(dir: &Path, age: Option<std::time::Duration>, dry_run: bool) -> std
         } else {
             None
         };
-        // A reader may have refreshed (or created) the verdict since the scan.
-        if let Some(age) = age
-            && Entry::read(fs_util::verdict_path(&jar))?.is_some_and(|verdict| !verdict.old(age))
+        let verdict = fs_util::verdict_path(&jar);
+        if keep_jar {
+            // Only orphaned or malformed verdicts can be discarded for a retained JAR.
+            if reader.is_some()
+                && let Some(file) = files.iter().find(|f| f.path == verdict)
+                && file.current()?
+                && fs_util::is_valid_verdict_file(&verdict)
+            {
+                files.retain(|f| f.path != verdict);
+            }
+        } else if let Some(age) = age
+            && Entry::read(verdict)?.is_some_and(|verdict| !verdict.old(age))
         {
+            // A reader may have refreshed (or created) the verdict since the scan.
             continue;
         }
         for file in files {
@@ -410,6 +434,32 @@ pub fn prune(dir: &Path, age: Option<std::time::Duration>, dry_run: bool) -> std
 mod tests {
     use super::*;
     use sha2::Digest as _;
+
+    #[test]
+    fn prune_embedded_helpers_removes_only_stale_leftovers() {
+        use std::time::{Duration, SystemTime};
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = b"embedded";
+        let sha = fs_util::sha256_hex(bytes);
+        let (jar, _) =
+            materialize_embedded_parts(dir.path(), &sha, bytes.len() as u64, "test", bytes, false, |_| Ok(())).unwrap();
+        let verdict = fs_util::verdict_path(&jar);
+        let part = fs_util::part_path(&jar);
+        let stale = SystemTime::now() - Duration::from_hours(48);
+        let prune = |dry| prune_with(dir.path(), Some(Duration::from_hours(24)), dry, |key| key == sha).unwrap();
+        fs::File::create(&part).unwrap().set_modified(stale).unwrap();
+        assert_eq!(prune(true).files, 1);
+        assert!(part.exists());
+        let reader = crate::cache::reader(&jar).unwrap();
+        assert_eq!(prune(false).files, 0);
+        drop(reader);
+        fs::File::options().write(true).open(&verdict).unwrap().set_modified(stale).unwrap();
+        assert_eq!(prune(false).files, 1);
+        assert!(jar.exists() && verdict.exists() && !part.exists());
+        fs::remove_file(&jar).unwrap();
+        assert_eq!(prune(false).files, 1);
+        assert!(!verdict.exists());
+    }
 
     #[test]
     fn pin_contention_retries_under_publication_lock() {

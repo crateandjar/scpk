@@ -82,6 +82,7 @@ fn prune_honors_limits_recency_and_dry_run() {
     let expired = seed(&dir, "resolver-0000000000000003.aot", 31);
     let tool = seed(&dir, "tool-0000000000000004.aot", 1);
     let unrelated = seed(&dir, "mine.aot", 40);
+    let lookalike = seed(&dir, "tool-ABCDEF0123456789.aot", 40);
     let configured = || {
         let mut cmd = cache(root);
         cmd.env("SCPK_AOT_MAX_SIZE", "1m").env("SCPK_AOT_MAX_PER_HELPER", "1").env("SCPK_AOT_MAX_AGE", "30d");
@@ -94,7 +95,7 @@ fn prune_honors_limits_recency_and_dry_run() {
     let preview = json(configured().args(["prune", "--aot", "--dry-run"]));
     assert_eq!(preview["dryRun"], true);
     assert_eq!(preview["caches"]["aot"]["bytes"], 8);
-    assert_eq!(fs::read_dir(&dir).unwrap().count(), 6);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 7);
     let actual = json(configured().args(["prune", "--aot"]));
     assert_eq!(actual["caches"], preview["caches"]);
     assert!(!old.exists() && !expired.exists());
@@ -102,7 +103,7 @@ fn prune_honors_limits_recency_and_dry_run() {
     json(configured().args(["prune", "--aot", "--max-size", "4"]));
     assert!(!tool.exists() && touched.exists());
     json(cache(root).args(["clean", "--aot"]));
-    assert!(!touched.exists() && !lock.exists() && unrelated.exists());
+    assert!(!touched.exists() && !lock.exists() && unrelated.exists() && lookalike.exists());
 }
 
 #[test]
@@ -181,6 +182,10 @@ fn invalid_selection_and_limits_fail_before_deletion() {
     let local = seed(&workspace, "tool-aaaaaaaaaaaaaaaa.aot", 90);
     cache(root).env("SCPK_AOT_DIR", workspace).args(["clean", "--aot"]).assert().code(1);
     assert!(local.exists());
+    let legacy = root.join("private").join("resolver").join("home");
+    let archive = seed(&legacy, "resolver-aaaaaaaaaaaaaaaa.aot", 90);
+    cache(root).env("SCPK_AOT_DIR", legacy).args(["clean", "--aot"]).assert().code(1);
+    assert!(archive.exists());
 }
 
 #[cfg(unix)]
@@ -199,4 +204,73 @@ fn refuse_symlink_roots_and_ignore_symlink_entries_and_locks() {
     assert!(real.exists() && link.is_symlink() && outside.exists());
     symlink(&dir, root.join("alias")).unwrap();
     cache(root).env("SCPK_AOT_DIR", "alias").args(["clean", "--aot"]).assert().code(1);
+    cache(root).env("SCPK_AOT_DIR", "alias/").args(["clean", "--aot"]).assert().code(1);
+    symlink(&dir, root.join(".scpk")).unwrap();
+    let local = seed(&dir.join("aot"), "tool-aaaaaaaaaaaaaaaa.aot", 90);
+    cache(root).env("SCPK_AOT_DIR", root.join(".scpk").join("aot")).args(["clean", "--aot"]).assert().code(1);
+    assert!(local.exists());
+    let workspace = root.join("workspace").join(".scpk");
+    let output = seed(&workspace.join("aot"), "tool-aaaaaaaaaaaaaaaa.aot", 90);
+    symlink(&workspace, root.join("output")).unwrap();
+    cache(root).env("SCPK_AOT_DIR", root.join("output").join("aot")).args(["clean", "--aot"]).assert().code(1);
+    assert!(output.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn daemon_refuses_to_start_while_worker_jar_is_being_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    let jar = seed(tmp.path(), "worker.jar", 0);
+    let cleaner = File::open(&jar).unwrap();
+    cleaner.lock().unwrap();
+    let dir = tmp.path().join("d");
+    Command::cargo_bin("scpk")
+        .unwrap()
+        .current_dir(tmp.path())
+        .env("SCPK_DAEMON_DIR", &dir)
+        .env("SCPK_DAEMON_FALLBACK_DIR", &dir)
+        .args(["daemon", "serve", "--key", "aaaaaaaaaaaaaaaa", "--cp"])
+        .arg(&jar)
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("worker.jar"));
+    assert!(!dir.join("aaaaaaaaaaaaaaaa.log").exists());
+}
+
+#[test]
+fn prune_flags_replace_only_the_corresponding_environment_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let configured = || {
+        let mut cmd = cache(tmp.path());
+        cmd.env("SCPK_AOT_MAX_SIZE", "bad").env("SCPK_AOT_MAX_AGE", "bad").args(["prune", "--aot"]);
+        cmd
+    };
+    configured().args(["--max-size", "2m"]).assert().code(2);
+    configured().args(["--older-than", "1h"]).assert().code(2);
+    let result = json(configured().args(["--max-size", "2m", "--older-than", "1h"]));
+    assert_eq!(result["aotLimits"]["maxBytes"], 2 << 20);
+    assert_eq!(result["aotLimits"]["maxAgeSeconds"], 3600);
+}
+
+#[cfg(unix)]
+#[test]
+fn json_requires_utf8_only_for_commands_that_print_paths() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let configured = || {
+        let mut cmd = cache(tmp.path());
+        cmd.env("SCPK_AOT_DIR", OsStr::from_bytes(b"archives-\xff"));
+        cmd
+    };
+    for action in ["dir", "info"] {
+        let output = configured().args([action, "--json"]).assert().code(1);
+        let error: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+        assert!(error.to_string().contains("not valid UTF-8"));
+    }
+    for action in ["prune", "clean"] {
+        let result = json(configured().args([action, "--helpers"]));
+        assert_eq!(result["caches"]["helpers"]["files"], 0);
+    }
 }

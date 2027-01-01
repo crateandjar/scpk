@@ -84,7 +84,7 @@ pub(crate) fn entries(dir: &Path) -> io::Result<Vec<Entry>> {
 }
 
 pub(crate) fn hex_key(key: &str, len: usize) -> bool {
-    key.len() == len && key.bytes().all(|c| c.is_ascii_hexdigit())
+    key.len() == len && key.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Take the same fcntl lock as publication. A preview must never create a missing
@@ -106,7 +106,7 @@ pub(crate) fn publication_lock(path: &Path, dry_run: bool) -> io::Result<Option<
     publication_lock_with(path, dry_run, fs_util::try_lock)
 }
 
-fn publication_lock_with(
+pub(crate) fn publication_lock_with(
     path: &Path,
     dry_run: bool,
     try_lock: impl FnOnce(&File) -> io::Result<bool>,
