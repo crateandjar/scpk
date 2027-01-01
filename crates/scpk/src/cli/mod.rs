@@ -243,7 +243,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
             },
             use_daemon,
         ),
-        Command::Cache { action } => cache::run(action, cli.json),
+        Command::Cache { action } => cache::run(&start, &cli.filter, cli.json, action),
         Command::Daemon { action } => build::daemon(cli.json, action),
         Command::Bsp => build::bsp(start, use_daemon),
         Command::Mcp => build::mcp(start, use_daemon),

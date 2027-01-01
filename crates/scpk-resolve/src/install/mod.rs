@@ -28,6 +28,7 @@ pub(crate) mod fetch;
 mod guard;
 mod lock;
 mod plan;
+pub mod snapshot;
 
 pub use fetch::{ArtifactPaths, classpath_files, fetch_items};
 pub use guard::{InstallGuard, rollback_lockfile};

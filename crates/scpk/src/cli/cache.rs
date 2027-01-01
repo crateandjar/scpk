@@ -1,9 +1,10 @@
-//! Command-line options and rendering for machine-global caches.
+//! Command-line options and rendering for machine caches and locked dependencies.
 
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
-use scpk_api::cache::{self, Category, Request};
+use scpk_api::cache::{self, Category, Operation, Request};
 use serde_json::json;
 
 use super::{Failure, render};
@@ -14,6 +15,24 @@ pub(super) enum Action {
     Dir,
     /// Show file counts, byte totals and AOT retention limits.
     Info,
+    /// Show the fingerprint and totals for locked dependencies without fetching files.
+    Plan(Target),
+    /// Export verified workspace dependencies to a dedicated directory.
+    Export {
+        #[command(flatten)]
+        target: Target,
+        /// Empty directory or a previous scpk export.
+        #[arg(long, value_name = "DIR")]
+        to: PathBuf,
+    },
+    /// Seed the Coursier cache from an export, verifying each file against the lock.
+    Restore {
+        #[command(flatten)]
+        target: Target,
+        /// Export directory. A missing directory counts as a cold start.
+        #[arg(long, value_name = "DIR")]
+        from: PathBuf,
+    },
     /// Enforce AOT limits and remove stale files (all managed categories by default).
     Prune {
         #[command(flatten)]
@@ -27,6 +46,13 @@ pub(super) enum Action {
     },
     /// Remove unused files in explicitly selected categories, regardless of age.
     Clean(Selection),
+}
+
+#[derive(Debug, Args)]
+pub(super) struct Target {
+    /// Select one target system (default: host).
+    #[arg(long)]
+    system: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -45,7 +71,36 @@ pub(super) struct Selection {
     dry_run: bool,
 }
 
-pub(super) fn run(action: Action, json: bool) -> Result<(), Failure> {
+pub(super) fn run(start: &Path, filter: &[String], json: bool, action: Action) -> Result<(), Failure> {
+    let (target, operation, verb) = match action {
+        Action::Plan(target) => {
+            super::reject_filter(filter, "cache plan")?;
+            (target, Operation::Plan, "selected")
+        }
+        Action::Export { target, to } => {
+            super::reject_filter(filter, "cache export")?;
+            (target, Operation::Export(start.join(to)), "exported")
+        }
+        Action::Restore { target, from } => {
+            super::reject_filter(filter, "cache restore")?;
+            (target, Operation::Restore(start.join(from)), "restored")
+        }
+        other => return machine(other, json),
+    };
+    let report = cache::dependencies(start, target.system.as_deref(), operation)?;
+    if json {
+        return Ok(render::print_json(&report)?);
+    }
+    let mut out = io::stdout().lock();
+    writeln!(out, "{}  {verb} {} files ({} bytes)", report.system, report.files, report.bytes)?;
+    if report.present + report.missing + report.invalid > 0 {
+        writeln!(out, "{} already cached, {} missing, {} invalid", report.present, report.missing, report.invalid)?;
+    }
+    writeln!(out, "Fingerprint  {}", report.fingerprint)?;
+    Ok(out.flush()?)
+}
+
+fn machine(action: Action, json: bool) -> Result<(), Failure> {
     let roots = cache::dirs().map_err(Failure::Report)?;
     if json
         && matches!(action, Action::Dir | Action::Info)
@@ -65,7 +120,7 @@ pub(super) fn run(action: Action, json: bool) -> Result<(), Failure> {
     }
 
     let (selection, clean, older_than, max_size) = match action {
-        Action::Dir => unreachable!(),
+        Action::Dir | Action::Plan(_) | Action::Export { .. } | Action::Restore { .. } => unreachable!(),
         Action::Info => {
             let usage = cache::info(&roots).map_err(Failure::Report)?;
             let limits = cache::limits();

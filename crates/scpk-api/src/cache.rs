@@ -1,11 +1,12 @@
-//! Workspace-independent cache discovery, accounting and selective cleanup.
+//! Machine cache management and workspace dependency transfers.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use scpk_build::toolchain;
 use scpk_fs::cache;
 use scpk_jvm::{aot, daemon, helpers};
 use serde::Serialize;
@@ -146,4 +147,22 @@ pub fn maintain(roots: &Roots, request: &Request) -> Result<BTreeMap<Category, C
         report.insert(category, result.map_err(|e| CommandError::new(format!("{}: {e}", path.display())))?);
     }
     Ok(report)
+}
+
+pub use scpk_resolve::install::snapshot::{Operation, Report};
+
+/// Validate and project a single frozen workspace snapshot, without network
+/// access or materializing the executable's separate helper runtime.
+pub fn dependencies(start: &Path, system: Option<&str>, operation: Operation) -> Result<Report, crate::InstallError> {
+    if let Some(system) = system {
+        crate::check_system_name(system)?;
+    }
+    let ws = scpk_model::workspace::load(start)?;
+    let graph = scpk_model::graph::Graph::build(&ws)?;
+    crate::check_project_jdk(&ws, true)?;
+    let installed = toolchain::ensure_without_restore(&ws, &graph, true, system)?;
+    if let Some(runtime) = toolchain::install_options().runtime {
+        installed.lock.check_runtime(runtime).map_err(scpk_resolve::install::InstallError::Resolve)?;
+    }
+    Ok(scpk_resolve::install::snapshot::run(&ws, &installed.lock, operation)?)
 }

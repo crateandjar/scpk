@@ -192,6 +192,11 @@ fn legacy_helper_entries_are_ignored_when_frozen_and_pruned_on_write() {
     shared.1.sha256 = "0".repeat(64);
     conflicting.write(dir).unwrap();
     let before = fs::read(&path).unwrap();
+    scpk(dir, &cache)
+        .args(["cache", "plan"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("embedded helper lock"));
     scpk(dir, &cache).arg("install").assert().failure().stderr(predicates::str::contains("embedded helper lock"));
     assert_eq!(fs::read(&path).unwrap(), before);
 }
@@ -1974,3 +1979,5 @@ fn fallback_copy_verdict_is_cached_and_repaired_on_change_or_verify() {
     );
     assert_eq!(requests, (main.count(HELLO_JAR_PATH), acme.count(HELLO_JAR_PATH)));
 }
+
+mod snapshot;
