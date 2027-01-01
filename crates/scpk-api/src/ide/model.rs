@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use scpk_build::sources::{SourcesOptions, is_jar, sources_jars, sources_module};
 use scpk_build::toolchain::{Toolchain, compiler_options};
 use scpk_fs::fs_util::{sha256_hex, without_verbatim_prefix};
-use scpk_ide::ide::idea;
+use scpk_ide::ide::idea::{self, LINK_MARKER_CONTENTS};
 use scpk_model::lockfile::{ClasspathEntry, ClasspathKind};
 use scpk_model::out_layout::VariantOut;
 use scpk_model::workspace::{self, Scope};
@@ -98,8 +98,6 @@ struct Sdk {
     bridge: Option<PathBuf>,
 }
 
-const MARKER: &str = "scpk IntelliJ plugin v1\n";
-
 fn set_link(root: &Path, linked: bool) -> Result<(), CommandError> {
     let path = idea::link_marker(root);
     let failed = |e| CommandError::new(format!("cannot update {}: {e}", path.display()));
@@ -109,8 +107,8 @@ fn set_link(root: &Path, linked: bool) -> Result<(), CommandError> {
     match fs::symlink_metadata(&path) {
         Ok(meta) => {
             if !meta.is_file()
-                || meta.len() != MARKER.len() as u64
-                || fs::read(&path).map_err(failed)? != MARKER.as_bytes()
+                || meta.len() != LINK_MARKER_CONTENTS.len() as u64
+                || fs::read(&path).map_err(failed)? != LINK_MARKER_CONTENTS.as_bytes()
             {
                 return Err(CommandError::new(format!("unrecognized IntelliJ link marker at {}", path.display())));
             }
@@ -121,7 +119,9 @@ fn set_link(root: &Path, linked: bool) -> Result<(), CommandError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             if linked {
                 // Never replace a file that appeared between the check and creation.
-                scpk_fs::journal::Writer::default().write(&path, MARKER).map_err(|e| CommandError::new(e.0))?;
+                scpk_fs::journal::Writer::default()
+                    .write(&path, LINK_MARKER_CONTENTS)
+                    .map_err(|e| CommandError::new(e.0))?;
             }
         }
         Err(e) => return Err(failed(e)),
@@ -129,13 +129,17 @@ fn set_link(root: &Path, linked: bool) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// Record ownership only after IDEA has accepted the resolved snapshot.
-pub fn link(start: &Path) -> Result<(), CommandError> {
+fn link_root(start: &Path) -> Result<PathBuf, CommandError> {
     let (root, _) = workspace::find_root(start)?;
     if start.canonicalize().map_err(|e| CommandError::new(e.to_string()))? != root {
-        return Err(CommandError::usage(format!("run `scpk ide link` from the workspace root at {}", root.display())));
+        return Err(CommandError::usage(format!("link IntelliJ from the workspace root at {}", root.display())));
     }
-    set_link(&root, true)
+    Ok(root)
+}
+
+/// Record ownership only after IDEA has accepted the resolved snapshot.
+pub fn link(start: &Path) -> Result<(), CommandError> {
+    set_link(&link_root(start)?, true)
 }
 
 pub fn unlink(start: &Path) -> Result<(), CommandError> {
@@ -152,6 +156,8 @@ fn ide_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
 }
 
 pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandError> {
+    // Reject a nested link before import can update the lock or download artifacts.
+    let requested_root = link.then(|| link_root(start)).transpose()?;
     let current = project::prepare_import(start, frozen, &|_| {}).map_err(|error| match error {
         ProjectError::Config(e) => CommandError::from(e),
         ProjectError::Install(e) => CommandError::from(e),
@@ -302,8 +308,11 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
         warnings,
     };
     result.snapshot = sha256_hex(&serde_json::to_vec(&result).map_err(|e| CommandError::new(e.to_string()))?);
-    if link {
-        set_link(&ws.root, true)?;
+    if let Some(root) = requested_root {
+        if ws.root != root {
+            return Err(CommandError::new("workspace root changed during import, retry linking"));
+        }
+        set_link(&root, true)?;
     }
     Ok(result)
 }

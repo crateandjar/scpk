@@ -166,8 +166,8 @@ internal class Browser(private val project: Project, private val base: Path) :
         if (Messages.showYesNoDialog(project, "Stop importing and allow scpk to generate XML again?",
                 "Unlink scpk", Messages.getQuestionIcon()) != Messages.YES) return
         query(listOf("ide", "unlink"), status::setText) {
-            settings.unlinkExternalProject(base.toString())
             workspace.reload.inputs = null
+            settings.unlinkExternalProject(base.toString())
             workspace.model = null
             workspace.error = null
             render()

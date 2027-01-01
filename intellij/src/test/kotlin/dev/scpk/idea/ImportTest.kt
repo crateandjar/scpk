@@ -1,6 +1,7 @@
 package dev.scpk.idea
 
 import com.intellij.openapi.externalSystem.model.ProjectKeys
+import com.intellij.openapi.externalSystem.model.project.ModuleData
 import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.openapi.externalSystem.service.project.ProjectDataManager
@@ -29,11 +30,19 @@ class ImportTest : HeavyPlatformTestCase() {
         val badVersion = runCatching { Snapshot.parse("""{"schemaVersion":2}""") }.exceptionOrNull()
         assertTrue(badVersion is IllegalArgumentException)
         val data = model.toProject(dir.toPath(), null)
-        assertEquals(2, data.children.count { it.key == ProjectKeys.MODULE })
+        val importedModules = data.children.filter { it.key == ProjectKeys.MODULE }
+        assertEquals(2, importedModules.size)
+        for (node in importedModules) {
+            val directory = (node.data as ModuleData).moduleFileDirectoryPath
+            assertEquals(dir.resolve(".idea/scpk-modules").canonicalFile, File(directory).canonicalFile)
+        }
         assertEquals(3, model.variants.size)
         assertNotNull(ExternalSystemApiUtil.getManager(SYSTEM))
         assertNotNull(project.getService(Settings::class.java))
         assertFalse(dir.resolve(".idea").exists())
+        val retained = dir.resolve(".idea/modules/app.iml")
+        retained.parentFile.mkdirs()
+        retained.writeText("<module><!-- retained XML --></module>")
         synchronizeTempDirVfs(dir.toPath())
         val manager = ProjectDataManager.getInstance()
         assertTrue(manager.findService(ScalaData.KEY).isNotEmpty())
@@ -124,6 +133,7 @@ class ImportTest : HeavyPlatformTestCase() {
         val scope = com.intellij.psi.search.GlobalSearchScope.moduleWithDependenciesAndLibrariesScope(app)
         assertNotNull("Sibling class", facade.findClass("util.Greeting", scope))
         assertNotNull("Library class", facade.findClass("cats.Functor", scope))
+        assertEquals("<module><!-- retained XML --></module>", retained.readText())
         println("After reload, used heap in MiB = ${(Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1048576}")
         settings.unlinkExternalProject(dir.path)
     }

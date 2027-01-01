@@ -561,6 +561,9 @@ pub fn dependencies(
     Ok(Dependencies { libraries, modules, module_libraries })
 }
 
+/// Exact contents used to verify ownership before changing the plugin link.
+pub const LINK_MARKER_CONTENTS: &str = "scpk IntelliJ plugin v1\n";
+
 pub fn link_marker(root: &Path) -> PathBuf {
     root.join(".scpk").join("intellij-linked")
 }

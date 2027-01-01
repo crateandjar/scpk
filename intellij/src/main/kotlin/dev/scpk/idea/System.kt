@@ -47,7 +47,15 @@ class Settings(project: Project) :
         private val TOPIC = Topic.create("scpk links", LinkListener::class.java)
     }
     override fun subscribe(listener: ExternalSystemSettingsListener<Link>, parent: com.intellij.openapi.Disposable) {
-        doSubscribe(object : LinkListener, ExternalSystemSettingsListener<Link> by listener {}, parent)
+        // Kotlin interface delegation skips Java default methods. Forward every event explicitly.
+        doSubscribe(object : LinkListener {
+            override fun onProjectRenamed(oldName: String, newName: String) = listener.onProjectRenamed(oldName, newName)
+            override fun onProjectsLoaded(settings: Collection<Link>) = listener.onProjectsLoaded(settings)
+            override fun onProjectsLinked(settings: Collection<Link>) = listener.onProjectsLinked(settings)
+            override fun onProjectsUnlinked(paths: Set<String>) = listener.onProjectsUnlinked(paths)
+            override fun onBulkChangeStart() = listener.onBulkChangeStart()
+            override fun onBulkChangeEnd() = listener.onBulkChangeEnd()
+        }, parent)
     }
     override fun copyExtraSettingsFrom(settings: Settings) {}
     override fun checkSettings(old: Link, new: Link) {}
@@ -104,6 +112,30 @@ class Workspace(private val project: Project) : Disposable {
     fun update() {
         ApplicationManager.getApplication().invokeLater { if (!project.isDisposed) subscribers.forEach { it() } }
     }
+    init {
+        project.service<Settings>().subscribe(object : LinkListener {
+            override fun onProjectsUnlinked(linkedProjectPaths: Set<String>) {
+                val root = reload.inputs?.base ?: return
+                if (root.toString() !in linkedProjectPaths) return
+                reload.inputs = null
+                model = null
+                if (busy) cancel()
+                update()
+                if (project.isDisposed || !TrustedProjects.isProjectTrusted(project)) return
+                ApplicationManager.getApplication().executeOnPooledThread {
+                    try {
+                        val handler = CapturingProcessHandler(command(project, root, listOf("ide", "unlink", "--json")))
+                        val result = handler.runProcess(15000)
+                        check(result.exitCode == 0 && !result.isTimeout) { failure(result.stdout, result.stderr) }
+                    } catch (e: Exception) {
+                        error = "Could not clear ownership. Run scpk ide unlink. " + safeMessage(e.message.orEmpty())
+                        update()
+                    }
+                }
+            }
+        }, this)
+    }
+
     internal fun superseded() = pending || cancelled || project.isDisposed
 
     fun sync(base: Path) {
@@ -165,12 +197,18 @@ class Workspace(private val project: Project) : Disposable {
                 }
             }
         }
-        val spec = ImportSpecBuilder(project, SYSTEM).withImportProjectData(true).withCallback(completed)
-        if (settings.getLinkedProjectSettings(root) == null) {
-            val link = Link().apply { externalProjectPath = root }
-            ExternalSystemUtil.linkExternalProject(link, spec)
-        } else {
-            ExternalSystemUtil.refreshProject(root, spec)
+        try {
+            val spec = ImportSpecBuilder(project, SYSTEM).withImportProjectData(true).withCallback(completed)
+            if (settings.getLinkedProjectSettings(root) == null) {
+                val link = Link().apply { externalProjectPath = root }
+                ExternalSystemUtil.linkExternalProject(link, spec)
+            } else {
+                ExternalSystemUtil.refreshProject(root, spec)
+            }
+        } catch (e: Exception) {
+            error = safeMessage(e.message ?: "Could not start scpk import")
+            completed.completeExceptionally(e)
+            if (e is ProcessCanceledException) throw e
         }
     }
 }

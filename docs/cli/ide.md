@@ -8,7 +8,7 @@ See [Metals](/ide/metals), [Build Server Protocol (BSP)](/ide/bsp), and [Intelli
 
 `scpk ide model --json` resolves the workspace and returns a versioned [import snapshot](/cli/#versioned-json-contracts) with all variants and the primary IDE classpaths. It uses cached sources and skips generators and IDE file writers. Normal resolution can update the lock. Use `--frozen` to require a current lock.
 
-After IDEA imports the model, the plugin runs `scpk ide link --json` from the workspace root. It returns `{"linked":true}` and records ownership in `.scpk/intellij-linked` without another install. This suspends generated IDEA XML only in this checkout. Scripts can combine resolution and marker creation with `scpk ide model --link --json` when they do not need to validate the result first.
+After IDEA imports the model, the plugin runs `scpk ide link --json` from the workspace root. It returns `{"linked":true}` and records ownership in `.scpk/intellij-linked` without another install. This suspends generated IDEA XML only in this checkout. Scripts can run `scpk ide model --link --json` from the workspace root to combine resolution and marker creation. Both link commands reject nested directories before resolution. Plain `scpk ide model --json` also works from a member directory.
 
 Use the plugin's **Unlink** action to resume XML generation. If the plugin is unavailable, run `scpk ide unlink --json` in the affected checkout. It removes only scpk's own marker and returns `{"linked":false}`, even if a branch switch removed the manifests while the marker was present.
 

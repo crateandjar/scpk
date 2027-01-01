@@ -54,9 +54,11 @@ internal fun Snapshot.toProject(base: Path, sdkName: String?): DataNode<ProjectD
     val rootPath = base.toString()
     val project = DataNode(ProjectKeys.PROJECT, ProjectData(SYSTEM, base.fileName.toString(), rootPath, rootPath), null)
     if (sdkName != null) project.createChild(ProjectSdkData.KEY, ProjectSdkData(sdkName))
+    // scpk ide idea owns .idea/modules, including files retained during migration.
+    val moduleFiles = local(".idea/scpk-modules")
     val byName = modules.associate { m ->
         val dir = local(m.dir)
-        val mod = ModuleData(m.name, SYSTEM, "JAVA_MODULE", m.name, local(".idea/modules"), dir)
+        val mod = ModuleData(m.name, SYSTEM, "JAVA_MODULE", m.name, moduleFiles, dir)
         mod.isInheritProjectCompileOutputPath = false
         mod.setCompileOutputPath(ExternalSystemSourceType.SOURCE, local(m.ideOutputs[0]))
         mod.setCompileOutputPath(ExternalSystemSourceType.TEST, local(m.ideOutputs[1]))

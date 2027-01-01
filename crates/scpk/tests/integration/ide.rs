@@ -1187,10 +1187,13 @@ fn plugin_link_is_explicit_root_only_and_scoped_to_one_checkout() {
     let root = ws.path();
     let other = copy_fixture("idea");
     let marker = root.join(".scpk/intellij-linked");
-    let nested = scpk(&root.join("modules/app")).args(["ide", "link", "--json"]).assert().code(2);
-    let response: Value = serde_json::from_slice(&nested.get_output().stdout).unwrap();
-    assert_eq!(response["error"]["kind"], "usage");
-    assert!(!marker.exists());
+    for args in [&["ide", "link"][..], &["ide", "model", "--link"]] {
+        let nested = scpk(&root.join("modules/app")).args(args).arg("--json").assert().code(2);
+        let response: Value = serde_json::from_slice(&nested.get_output().stdout).unwrap();
+        assert_eq!(response["error"]["kind"], "usage");
+        assert!(!marker.exists());
+        assert!(!root.join("scpk-lock.yaml").exists());
+    }
 
     // No lock, JDK, or resolution required for the ownership operation itself.
     for _ in 0..2 {
