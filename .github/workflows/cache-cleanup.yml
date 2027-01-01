@@ -1,0 +1,36 @@
+name: Cache cleanup
+on:
+  schedule:
+    - cron: '23 4,16 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Delete the selected caches (leave unchecked to preview)
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency: cache-cleanup
+
+jobs:
+  cleanup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prune closed PR caches and older main builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
+        run: |
+          args=()
+          if [[ "$APPLY" == true ]]; then args+=(--apply); fi
+          python3 scripts/prune_ci_caches.py "${args[@]}"
