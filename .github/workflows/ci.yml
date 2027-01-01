@@ -122,7 +122,7 @@ jobs:
       - name: Simulate the same source change in both jobs
         run: |
           case "$GITHUB_RUN_ATTEMPT" in
-            1) sed -i 's/missing pin for {key}/missing artifact pin for {key}/' crates/scpk-build/src/package.rs ;;
+            1) sed -i 's/missing pin for {key}/absent pin for {key}/' crates/scpk-build/src/package.rs ;;
             2) ;;
             *) sed -i 's/"code": code, "message": message/"message": message, "code": code/' crates/scpk-fs/src/lib.rs ;;
           esac
@@ -169,7 +169,7 @@ jobs:
       - name: Simulate the same source change in both jobs
         run: |
           case "$GITHUB_RUN_ATTEMPT" in
-            1) sed -i 's/missing pin for {key}/missing artifact pin for {key}/' crates/scpk-build/src/package.rs ;;
+            1) sed -i 's/missing pin for {key}/absent pin for {key}/' crates/scpk-build/src/package.rs ;;
             2) ;;
             *) sed -i 's/"code": code, "message": message/"message": message, "code": code/' crates/scpk-fs/src/lib.rs ;;
           esac
