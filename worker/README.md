@@ -45,8 +45,11 @@ with its embedded helpers and the daemon disabled. The first invocation download
 the host archive with curl. Every invocation checks the archive in
 `$XDG_CACHE_HOME/scpk/bootstrap` (default `~/.cache/scpk/bootstrap`) against the
 committed SHA-256 pin before extracting it. The workspace build and `worker-test` use a frozen
-lock. The protocol tests in `it/run.sh` fetch fixture dependencies separately with
-`cs fetch`. Neither command requires a system scpk or sbt installation.
+lock. The protocol tests in `it/run.sh` use the same frozen runtime classpaths for
+both helpers. The script creates a separate workspace under `target/it/resolve` for
+the test fixtures, generates its lock with the pinned scpk, and reads the compiler,
+bridge and framework classpaths with `scpk classpath --frozen`. You don't need a
+system scpk, sbt or Coursier CLI to build or test the helpers.
 
 `worker/build.sh` stages both plain JARs in `worker/target/embed-helpers/` and
 preserves timestamps on unchanged JARs. The adjacent `version.txt` lets development builds reject
@@ -60,7 +63,7 @@ cd worker
 WORKER_JAR=target/embed-helpers/scpk-compile-worker.jar
 FLAGS="-XX:+DisplayVMOutputToStderr -Xlog:disable -Xlog:all=warning:stderr -XX:+ExitOnOutOfMemoryError"
 java $FLAGS --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow \
-  -cp "$WORKER_JAR:$(cs fetch -p $(cat deps/compile-worker.txt))" scpk.worker.Main
+  -cp "$WORKER_JAR:$(bootstrap/scpk classpath scpk-compile-worker --kind runtime --frozen)" scpk.worker.Main
 ```
 
 then type requests, one per line:
@@ -77,7 +80,7 @@ the CLI.
 ```sh
 RUNNER_JAR=target/embed-helpers/scpk-test-runner.jar
 { echo '{"id":1,"method":"run","params":{"target":"core@jvm-3","testClassesDirs":["/abs/test-classes"]}}'; sleep 600; } |
-  java $FLAGS -cp "$RUNNER_JAR:$(cs fetch -p $(cat deps/test-runner.txt)):<test runtime classpath>:/abs/test-classes" \
+  java $FLAGS -cp "$RUNNER_JAR:$(bootstrap/scpk classpath scpk-test-runner --kind runtime --frozen):<test runtime classpath>:/abs/test-classes" \
     scpk.testrunner.Main
 ```
 

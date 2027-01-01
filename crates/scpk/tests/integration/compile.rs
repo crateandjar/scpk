@@ -1,4 +1,4 @@
-//! `scpk compile` end to end: needs `cs`, a JDK, network access, and the worker jar built by
+//! `scpk compile` end to end: needs a JDK, network access, and the worker jar built by
 //! `mise run worker` (or SCPK_WORKER_JAR). Skipped with a message otherwise.
 
 use std::fs;
