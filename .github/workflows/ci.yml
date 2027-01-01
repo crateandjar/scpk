@@ -133,7 +133,9 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           # The live sbt import test needs the launcher on PATH.
-          install_args: rust mr-boxington coursier java sbt aqua:nextest-rs/nextest/cargo-nextest
+          # Only the cache interoperability tests need cs. Nextest hashes them
+          # to shards 1 and 3. Update this if their names or the shard count change.
+          install_args: rust mr-boxington java sbt aqua:nextest-rs/nextest/cargo-nextest ${{ matrix.shard != 2 && 'coursier' || '' }}
       # All shards build the same test binaries. Only test execution is partitioned.
       - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:

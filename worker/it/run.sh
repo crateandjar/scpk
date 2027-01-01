@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end tests for the scpk JVM helpers: drives the compile worker and the test runner over
-# the worker protocol, the way the CLI does. Needs java, cs (coursier) and jq on PATH;
+# the worker protocol, the way the CLI does. Needs java and jq on PATH;
 # from the repo root: `mise exec -- worker/it/run.sh`. Set SCPK_IT_SKIP_BUILD=1 to reuse jars.
 set -euo pipefail
 
@@ -11,6 +11,8 @@ WORK="$WORKER_DIR/target/it"
 SCALA3=3.9.0
 SCALA3_LTS=3.3.9
 SCALA213=2.13.18
+BRIDGE_BOUNDARY=(2.13.11 2.13.12)
+SCALA_VERSIONS=("$SCALA3" "$SCALA3_LTS" "$SCALA213" "${BRIDGE_BOUNDARY[@]}")
 MUNIT=1.3.6
 CATS=2.13.0
 UTEST=0.9.5
@@ -18,7 +20,7 @@ WEAVER=0.13.0
 JUNIT_INTERFACE=0.13.3
 ZINC="$(sed -n 's/^org.scala-sbt:zinc_3:\(.*\)$/\1/p' "$WORKER_DIR/deps/compile-worker.txt")"
 
-for tool in java cs jq; do
+for tool in java jq; do
   command -v "$tool" >/dev/null || { echo "missing tool: $tool" >&2; exit 1; }
 done
 
@@ -52,7 +54,6 @@ RUNNER_JAR="$HELPERS/scpk-test-runner.jar"
 echo "  $WORKER_JAR"
 echo "  $RUNNER_JAR"
 
-fetch() { cs fetch --classpath "$@" 2>/dev/null; }
 # A colon-separated classpath as a JSON array.
 json_cp() { tr ':' '\n' <<<"$1" | grep -v '^$' | jq -R . | jq -sc .; }
 # Splits a resolved classpath into the scala library jars and everything else.
@@ -61,39 +62,76 @@ lib_part() { tr ':' '\n' <<<"$1" | grep -E "$SCALA_LIB" | paste -sd: -; }
 dep_part() { tr ':' '\n' <<<"$1" | { grep -Ev "$SCALA_LIB" || true; } | paste -sd: -; }
 
 section "resolve"
-WORKER_DEPS="$(fetch $(cat "$WORKER_DIR/deps/compile-worker.txt"))"
-RUNNER_DEPS="$(fetch $(cat "$WORKER_DIR/deps/test-runner.txt"))"
-# toolchain VERSION -> sets COMPILER_CP, LIBRARY_CP, BRIDGE
-toolchain() {
-  case "$1" in
-    2.13.*)
-      COMPILER_CP="$(fetch "org.scala-lang:scala-compiler:$1")"
-      LIBRARY_CP="$(fetch "org.scala-lang:scala-library:$1")"
-      local patch=${1#2.13.}
-      local bridge="org.scala-lang:scala2-sbt-bridge:$1"
-      if (( ${patch%%-*} < 12 )) || [[ "$patch" == 12-* ]]; then
-        bridge="org.scala-sbt:compiler-bridge_2.13:$ZINC"
-      fi
-      BRIDGE="$(cs fetch --intransitive "$bridge" 2>/dev/null)"
-      ;;
-    3.*)
-      COMPILER_CP="$(fetch "org.scala-lang:scala3-compiler_3:$1")"
-      LIBRARY_CP="$(fetch "org.scala-lang:scala3-library_3:$1")"
-      BRIDGE="$(cs fetch --intransitive "org.scala-lang:scala3-sbt-bridge:$1" 2>/dev/null)"
-      ;;
-  esac
-}
-CATS_CP="$(dep_part "$(fetch "org.typelevel:cats-core_3:$CATS")")"
-MUNIT_RUNTIME_CP="$(fetch "org.scalameta:munit_3:$MUNIT" "org.scala-lang:scala3-library_3:$SCALA3_LTS")"
-UTEST_RUNTIME_CP="$(fetch "com.lihaoyi:utest_3:$UTEST" "org.scala-lang:scala3-library_3:$SCALA3")"
-WEAVER_RUNTIME_CP="$(fetch "org.typelevel:weaver-cats_3:$WEAVER" "org.scala-lang:scala3-library_3:$SCALA3")"
-JUNIT_RUNTIME_CP="$(fetch "com.github.sbt:junit-interface:$JUNIT_INTERFACE")"
-JAVA_HOME_NOW="$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.home = //p')"
-echo "  Scala $SCALA3, $SCALA3_LTS, $SCALA213; zinc $ZINC; munit $MUNIT; cats $CATS; utest $UTEST; weaver $WEAVER"
+SCPK="$WORKER_DIR/bootstrap/scpk"
+WORKER_DEPS="$("$SCPK" classpath scpk-compile-worker --kind runtime --frozen)"
+RUNNER_DEPS="$("$SCPK" classpath scpk-test-runner --kind runtime --frozen)"
 
 rm -rf "$WORK"
 mkdir -p "$WORK"
 cp -R "$IT_DIR/fixtures/." "$WORK/"
+
+# Resolve independent classpaths together. Java-only modules keep scpk from adding
+# its own Scala library to the explicit compiler, bridge and framework roots.
+RESOLVE="$WORK/resolve"
+mkdir -p "$RESOLVE"
+echo 'modules:' > "$RESOLVE/scpk-workspace.yaml"
+fixture() {
+  local name=$1 dep
+  shift
+  mkdir -p "$RESOLVE/$name"
+  echo "  - $name" >> "$RESOLVE/scpk-workspace.yaml"
+  {
+    printf 'name: %s\nscala: none\ndependencies:\n' "$name"
+    for dep in "$@"; do
+      printf '  %s: "%s"\n' "${dep%:*}" "${dep##*:}"
+    done
+  } > "$RESOLVE/$name/scpk.yaml"
+}
+for v in "${SCALA_VERSIONS[@]}"; do
+  case "$v" in
+    3.*)
+      fixture "compiler-$v" "org.scala-lang:scala3-compiler_3:$v"
+      fixture "bridge-$v" "org.scala-lang:scala3-sbt-bridge:$v"
+      ;;
+    2.13.*)
+      fixture "compiler-$v" "org.scala-lang:scala-compiler:$v"
+      # Scala 2.13 only started publishing its own bridge with 2.13.12.
+      if (( ${v##*.} < 12 )); then
+        fixture "bridge-$v" "org.scala-sbt:compiler-bridge_2.13:$ZINC"
+      else
+        fixture "bridge-$v" "org.scala-lang:scala2-sbt-bridge:$v"
+      fi
+      ;;
+  esac
+done
+fixture cats "org.typelevel:cats-core_3:$CATS"
+fixture munit "org.scalameta:munit_3:$MUNIT" "org.scala-lang:scala3-library_3:$SCALA3_LTS"
+fixture utest "com.lihaoyi:utest_3:$UTEST" "org.scala-lang:scala3-library_3:$SCALA3"
+fixture weaver "org.typelevel:weaver-cats_3:$WEAVER" "org.scala-lang:scala3-library_3:$SCALA3"
+fixture junit "com.github.sbt:junit-interface:$JUNIT_INTERFACE"
+
+# Only this throwaway workspace needs an initial lock, even under CI=true.
+CI=false "$SCPK" -C "$RESOLVE" install
+classpath() { "$SCPK" -C "$RESOLVE" classpath "$1" --kind runtime --frozen; }
+
+# Reuse the same compiler and bridge for every request with this Scala version.
+for v in "${SCALA_VERSIONS[@]}"; do
+  classpath "compiler-$v" > "$RESOLVE/compiler-$v.cp"
+  classpath "bridge-$v" | tr ':' '\n' | grep -E '/(scala[23]-sbt-bridge|compiler-bridge_2[.]13)-[^/]+[.]jar$' > "$RESOLVE/bridge-$v.cp"
+done
+toolchain() {
+  COMPILER_CP="$(<"$RESOLVE/compiler-$1.cp")"
+  LIBRARY_CP="$(lib_part "$COMPILER_CP")"
+  BRIDGE="$(<"$RESOLVE/bridge-$1.cp")"
+}
+CATS_CP="$(classpath cats)"
+CATS_CP="$(dep_part "$CATS_CP")"
+MUNIT_RUNTIME_CP="$(classpath munit)"
+UTEST_RUNTIME_CP="$(classpath utest)"
+WEAVER_RUNTIME_CP="$(classpath weaver)"
+JUNIT_RUNTIME_CP="$(classpath junit)"
+JAVA_HOME_NOW="$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.home = //p')"
+echo "  Scala $SCALA3, $SCALA3_LTS, $SCALA213; zinc $ZINC; munit $MUNIT; cats $CATS; utest $UTEST; weaver $WEAVER"
 
 # The launch flags the CLI uses (worker/README.md): HotSpot's own messages go to stderr, never
 # stdout, and an out-of-memory JVM exits. The last two silence JDK 25 warnings about native access
@@ -157,7 +195,7 @@ compile_params() {
     --arg target "$1" --arg scalaVersion "$2" --arg dir "$3" --arg bridge "$BRIDGE" \
     --argjson overrides "${overrides:-"{}"}" \
     --argjson compilerCp "$(json_cp "$COMPILER_CP")" \
-    --argjson libraryCp "$(json_cp "$(lib_part "$LIBRARY_CP")")" \
+    --argjson libraryCp "$(json_cp "$LIBRARY_CP")" \
     --argjson classpath "$(json_cp "${4:-}")" \
     --argjson sources "$(find "$3/src" -name '*.scala' -o -name '*.java' | sort | jq -R . | jq -sc .)" \
     '{target: $target, scalaVersion: $scalaVersion, scalaCompilerClasspath: $compilerCp,
@@ -244,7 +282,7 @@ expect "a full compile into an existing classesDir spelled with a trailing /. su
 # --- Scala 2.13 with Java -----------------------------------------------------------------
 
 section "Scala 2.13 bridge boundary"
-for version in 2.13.11 2.13.12; do
+for version in "${BRIDGE_BOUNDARY[@]}"; do
   cp -R "$IT_DIR/fixtures/scala213" "$WORK/bridge-$version"
   compile "bridge-$version@jvm-2.13" "$version" "$WORK/bridge-$version"
   expect "mixed compile with Scala $version" "$R" '.result.status == "ok" and .result.compiledSources == 2'
@@ -341,7 +379,7 @@ send compile "$(compile_params core@jvm-3 "$SCALA3" "$S3" "" '{"compilerBridge":
 expect "a missing bridge jar is a bad request naming the path" "$(await "$ID")" \
   '.error.code == "bad_request" and (.error.message | test("/no/such/bridge.jar"))'
 toolchain "$SCALA3"
-NOT_A_BRIDGE="$(lib_part "$LIBRARY_CP" | cut -d: -f1)"
+NOT_A_BRIDGE="${LIBRARY_CP%%:*}"
 BAD="$WORK/scala3-bad-bridge"
 cp -R "$IT_DIR/fixtures/scala3" "$BAD"
 send compile "$(compile_params bad@jvm-3 "$SCALA3" "$BAD" "" "{\"compilerBridge\": \"$NOT_A_BRIDGE\"}")"
