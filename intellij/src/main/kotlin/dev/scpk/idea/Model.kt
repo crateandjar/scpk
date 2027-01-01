@@ -11,7 +11,7 @@ data class Target(
     override fun toString() = id + if (primary) "  ·  indexed" else ""
 }
 
-data class Edge(val from: String, val to: String, val scope: String, val targetTest: Boolean)
+data class Edge(val from: String, val to: String, val scope: String, val targetTest: Boolean, val declaration: Location? = null)
 data class Library(val binaries: List<String>, val sources: String?)
 data class Sdk(val compiler: List<String>, val bridge: String?)
 data class IdeModule(

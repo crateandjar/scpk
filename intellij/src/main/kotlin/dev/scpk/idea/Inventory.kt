@@ -13,7 +13,7 @@ internal fun contract(json: String): JsonObject {
     return obj
 }
 
-internal data class Location(val file: String, val keys: List<String>) {
+data class Location(val file: String, val keys: List<String>) {
     override fun toString() = "$file  ›  " + keys.joinToString(" › ")
 }
 
@@ -126,6 +126,8 @@ internal class WorkspaceGraph(model: Snapshot) {
     }
 
     fun declaration(edge: Edge): Location? {
+        edge.declaration?.let { return it }
+        // Older v1 snapshots contain only the resolved edge.
         val module = modules[targets[edge.from]?.module] ?: return null
         val sibling = targets[edge.to]?.module ?: return null
         val scope = when (edge.scope) {

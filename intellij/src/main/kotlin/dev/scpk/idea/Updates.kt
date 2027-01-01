@@ -110,11 +110,11 @@ internal class Updates(private val project: Project) : JPanel(BorderLayout()) {
 
     private fun render() {
         val before = list.selectedValuesList.map { it.pin }.toSet()
-        if (data !== session.inventory || report !== session.report) {
+        if (data !== session.inventory) {
             data = session.inventory
-            report = session.report
             chosen.clear()
         }
+        report = session.report
         val rows = data?.pins.orEmpty().map { pin ->
             val offer = report?.offers?.get(pin.id)?.takeIf { it.current == pin.current }
             Row(pin, offer, chosen[pin.id] ?: offer?.compatible)

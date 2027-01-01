@@ -68,7 +68,10 @@ internal class Browser(private val project: Project, private val base: Path) :
     private val explore = button("Open graph") { current?.let { openGraph(project, it.id) } }
     private val session = workspace.dependencies
     private val refreshDeps = button("Read lock") { session.load() }
-    private val updateControls: () -> Unit = { refreshDeps.isEnabled = !session.working && !workspace.busy && workspace.model != null }
+    private val updateControls: () -> Unit = {
+        refreshDeps.isEnabled = !session.working && !session.applying && !workspace.busy &&
+            workspace.error == null && workspace.model != null
+    }
     private val link = button("Link project") { if (workspace.busy) workspace.cancel() else sync() }
     private val frozen = JBCheckBox("Frozen lock", workspace.frozen).apply {
         toolTipText = "Require a current lock. Missing artifacts can still be downloaded."

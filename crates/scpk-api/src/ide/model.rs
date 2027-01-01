@@ -61,6 +61,14 @@ struct Edge {
     to: String,
     scope: Scope,
     target_test: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    declaration: Option<Declaration>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct Declaration {
+    file: PathBuf,
+    keys: Vec<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -280,11 +288,30 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
             main_class: v.main_class.clone(),
         })
         .collect();
+    let targets: BTreeMap<_, _> = ws.variants().map(|v| (v.id.as_str(), v.module.as_str())).collect();
+    let origins: BTreeMap<_, _> = ws
+        .variants()
+        .flat_map(|v| {
+            v.workspace_dependencies.iter().filter_map(move |dep| {
+                Some(((v.id.as_str(), dep.scope, dep.module.as_str()), dep.declaration.as_ref()?))
+            })
+        })
+        .collect();
     let edges = current
         .graph
         .edges
         .into_iter()
-        .map(|e| Edge { from: e.from, to: e.to, scope: e.scope, target_test: e.target_test })
+        .map(|e| Edge {
+            declaration: origins.get(&(e.from.as_str(), e.scope, targets[e.to.as_str()])).map(|source| {
+                let mut keys: Vec<_> = source.path().into_iter().map(str::to_owned).collect();
+                keys.push(targets[e.to.as_str()].to_owned());
+                Declaration { file: source.file.clone(), keys }
+            }),
+            from: e.from,
+            to: e.to,
+            scope: e.scope,
+            target_test: e.target_test,
+        })
         .collect();
     let mut result = Model {
         schema_version: 1,

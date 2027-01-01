@@ -42,7 +42,10 @@ class DependencyTest {
         assertEquals(listOf("b", "a"), inventory.ordered(mac.copy(scope = "runtime")))
         assertTrue(compareOrdered(inventory.ordered(linux.copy(scope = "runtime")),
             inventory.ordered(linux.copy(scope = "test-runtime"))).contains("+ 2   c"))
-        assertEquals("1.2", inventory.artifacts.getValue("a").version)
+        val artifact = inventory.artifacts.getValue("a")
+        assertEquals("1.2", artifact.version)
+        assertEquals("lib@jvm-3", inventory.possibleRequests(artifact).single().variant)
+        assertTrue(inventory.possibleRequests(artifact.copy(classifier = "tests")).isEmpty())
         assertEquals(2, inventory.byCoordinate.getValue("org::lib").size)
         val legacy = Inventory.parse(fixture.replace("\"graphs\"", "\"future\""))
         assertNull(legacy.graph(linux))
@@ -65,10 +68,13 @@ class DependencyTest {
           "variants":[{"id":"lib@jvm-3","module":"lib","hasTests":true},{"id":"lib@jvm-2.13","module":"lib","hasTests":true},
               {"id":"app@jvm-3","module":"app","hasTests":true},{"id":"unrelated","hasTests":true}],
           "edges":[{"from":"app@jvm-3","to":"lib@jvm-3","scope":"test","targetTest":true},
-            {"from":"lib@jvm-3","to":"app@jvm-3","scope":"test","targetTest":true}]}""")
+            {"from":"lib@jvm-3","to":"app@jvm-3","scope":"test","targetTest":true,
+                "declaration":{"file":"lib/scpk.yaml","keys":["variants","3","testDependencies","app"]}}]}""")
         val graph = WorkspaceGraph(model)
         assertEquals(listOf("lib@jvm-3", "app@jvm-3"), graph.affected(target.id))
         assertEquals(listOf("testDependencies", "lib"), graph.declaration(model.edges.first())?.keys)
+        assertEquals(Location("lib/scpk.yaml", listOf("variants", "3", "testDependencies", "app")),
+            graph.declaration(model.edges.last()))
     }
 
     @Test fun localCoordinatesAndIncompleteValues() {

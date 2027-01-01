@@ -160,6 +160,7 @@ class ImportTest : HeavyPlatformTestCase() {
         assertTrue(session.message, inspected)
         assertEquals(valid, manifest.readText())
         // An external edit during the confirmation dialog must invalidate the reviewed batch.
+        val beforeStaleUpdate = requireNotNull(workspace.model)
         session.update(plan) {
             manifest.appendText("# changed outside IDEA\n")
             true
@@ -169,7 +170,11 @@ class ImportTest : HeavyPlatformTestCase() {
         assertEquals(valid + "# changed outside IDEA\n", manifest.readText())
         manifest.writeText(valid)
         synchronizeTempDirVfs(dir.toPath())
-        waitWithEventsDispatching("Ready after stale update", { !workspace.busy && !session.working }, 30)
+        // Cleanup schedules a debounced reload. Both busy flags can be false before it starts.
+        waitWithEventsDispatching("Ready after stale update", {
+            !workspace.busy && workspace.error == null && workspace.model != null && workspace.model !== beforeStaleUpdate &&
+                !session.working && !session.applying && session.inventory != null && session.inventory !== inventory
+        }, 60)
         val previousModel = workspace.model
         session.update(plan) { true }
         waitWithEventsDispatching("Apply and reload", {

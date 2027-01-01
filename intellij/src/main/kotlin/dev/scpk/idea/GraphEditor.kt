@@ -54,6 +54,16 @@ internal data class Item(val label: String, val id: String? = null, val location
     override fun toString() = label
 }
 
+internal data class WorkspaceRequest(val variant: String, val scope: String, val version: String?, val location: Location) {
+    override fun toString() = "$variant · $scope · ${version ?: "BOM"} · $location"
+}
+
+// A locked occurrence has no link to a particular declaration. Reconciliation can also change its version.
+internal fun Inventory.possibleRequests(artifact: Artifact) = byModule[artifact.module].orEmpty().distinct().flatMap { pin ->
+    pin.consumers.filter { it.mavenModule == artifact.module && it.classifier == artifact.classifier }
+        .map { WorkspaceRequest(it.variant, it.scope, pin.current, pin.owner) }
+}.distinct()
+
 /** Materialize a single level at a time. Detect cycles along this path, never globally. */
 internal class PathsTree : Tree() {
     private var expandable: (Item) -> Boolean = { false }
@@ -229,28 +239,32 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
         describe()
     }
 
-    private fun locations(): List<Location> {
-        val item = tree.current ?: return emptyList()
-        val data = inventory
-        val artifact = data?.artifacts?.get(item.key)
-        if (artifact != null) return data.byModule[artifact.module].orEmpty().map { it.owner }.distinct()
-        item.location?.let { return listOf(it) }
-        val module = graph?.modules?.get(graph?.targets?.get(item.id)?.module) ?: return emptyList()
-        return listOf(Location(java.nio.file.Path.of(module.dir).resolve("scpk.yaml").toString(), emptyList()))
+    private fun declaration(item: Item): Location? {
+        item.location?.let { return it }
+        val module = graph?.modules?.get(graph?.targets?.get(item.id)?.module) ?: return null
+        return Location(java.nio.file.Path.of(module.dir).resolve("scpk.yaml").toString(), emptyList())
     }
 
     private fun selectedLocation(): Location? {
-        val options = locations()
-        return if (options.size <= 1) options.firstOrNull() else
-            JOptionPane.showInputDialog(view, "Choose version owner", "Declarations", JOptionPane.PLAIN_MESSAGE,
-                null, options.toTypedArray(), options.first()) as? Location
+        val item = tree.current ?: return null
+        val data = inventory
+        val artifact = data?.artifacts?.get(item.key) ?: return declaration(item)
+        val options = data.possibleRequests(artifact)
+        if (options.isEmpty()) return null
+        val chosen = JOptionPane.showInputDialog(view,
+            "Choose a request to inspect. It may belong to a different variant or classpath.",
+            "Possible workspace requests for ${artifact.module}", JOptionPane.PLAIN_MESSAGE,
+            null, options.toTypedArray(), options.first()) as? WorkspaceRequest
+        return chosen?.location
     }
 
     private fun describe() {
         val item = tree.current
         val data = inventory
         val artifact = data?.artifacts?.get(item?.key)
-        jump.isEnabled = locations().isNotEmpty()
+        val requests = if (artifact == null) emptyList() else data.possibleRequests(artifact)
+        jump.text = if (artifact == null) "Declaration" else "Possible workspace requests…"
+        jump.isEnabled = if (artifact == null) item?.let(::declaration) != null else requests.isNotEmpty()
         affected.isEnabled = item?.id != null && workspace.error == null && !workspace.busy && !session.applying
         why.isEnabled = artifact != null && projection()?.let { it.scope == "test-runtime" && data.graph(it) != null } == true && !session.working
         details.text = buildString {
@@ -258,13 +272,12 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
             appendLine(item)
             if (artifact != null) {
                 appendLine("Selected ${artifact.version} · ${artifact.module}")
-                val pins = data.byModule[artifact.module].orEmpty().distinct()
-                if (pins.isEmpty()) appendLine("Transitive or implicit · no direct request in this workspace")
-                for (pin in pins) {
-                    appendLine("Workspace request ${pin.current ?: "BOM"} · ${pin.owner}")
-                    pin.consumers.filter { it.mavenModule == artifact.module }.forEach { appendLine("    ${it.variant} · ${it.scope}") }
+                if (requests.isEmpty()) appendLine("No matching direct request in this workspace.")
+                else {
+                    appendLine("Possible workspace requests · the lock does not identify which request led to this occurrence.")
+                    requests.forEach { appendLine(it) }
                 }
-            } else locations().forEach { appendLine(it) }
+            } else declaration(item)?.let { appendLine(it) }
             if (item.index != null) appendLine("Only recorded edges are shown. Exclusion reasons are unavailable in this contract.")
         }
         details.caretPosition = 0
