@@ -113,15 +113,13 @@ jobs:
         run: mise lock --check --platform linux-arm64,linux-x64,macos-arm64
       - name: Lint GitHub workflows and scripts
         run: mise run --skip-tools lint-ci
-      # A dependency-only key can keep restoring stale workspace builds indefinitely.
-      # The first main build each UTC day refreshes them, with older builds as fallback.
-      - id: cache-date
-        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      # Keep lint and test targets separate. The suffix lets main seed each
+      # incremental build from the previous non-incremental cache once.
       - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
           cache-generation: scpk-lint-v2
-          cache-key-suffix: ${{ steps.cache-date.outputs.day }}
-          incremental: false
+          cache-key-suffix: inc
+          incremental: true
       - run: cargo fmt --check
       # Check the CLI without the extra dependency features enabled by tests.
       - run: cargo check --locked -p scpk
@@ -150,8 +148,6 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           install_args: rust mr-boxington aqua:nextest-rs/nextest/cargo-nextest
-      # Test builds benefit from incremental state when shared crates change.
-      # Start a fresh target with the previous non-incremental build as fallback.
       - &test-cache
         uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
