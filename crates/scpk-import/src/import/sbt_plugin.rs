@@ -142,13 +142,15 @@ object ScpkImportExportPlugin extends AutoPlugin {
       case _ => false
     }
 
+    // Resolving source paths is expensive. Classify settings once per export,
+    // then apply the project and configuration checks for each task.
+    lazy val userDefinedSettings = structure.settings.filter(s => isUserFile(s.pos).isDefined)
+
     def hasUserSetting(ref: ProjectRef, label: String): Boolean =
-      structure.settings.exists { s =>
-        s.key.key.label == label && isUserFile(s.pos).isDefined && scopeMatchesProject(s.key.scope, ref)
-      }
+      userDefinedSettings.exists(s => s.key.key.label == label && scopeMatchesProject(s.key.scope, ref))
 
     def unsafeTaskDependency(ref: ProjectRef, configName: String, label: String): Option[String] = {
-      val userSettings = structure.settings.filter(s => isUserFile(s.pos).isDefined && scopeMatchesProject(s.key.scope, ref))
+      val userSettings = userDefinedSettings.filter(s => scopeMatchesProject(s.key.scope, ref))
       val queue = scala.collection.mutable.Queue.empty[Def.ScopedKey[_]]
       val visited = scala.collection.mutable.HashSet.empty[String]
       userSettings.foreach { s =>
@@ -714,13 +716,15 @@ object ScpkImportExportPlugin extends AutoPlugin:
       case Select(_: BuildRef) | This | Zero => true
       case _ => false
 
+    // Resolving source paths is expensive. Classify settings once per export,
+    // then apply the project and configuration checks for each task.
+    lazy val userDefinedSettings = structure.settings.filter(s => isUserFile(s.pos).isDefined)
+
     def hasUserSetting(ref: ProjectRef, label: String): Boolean =
-      structure.settings.exists { s =>
-        s.key.key.label == label && isUserFile(s.pos).isDefined && scopeMatchesProject(s.key.scope, ref)
-      }
+      userDefinedSettings.exists(s => s.key.key.label == label && scopeMatchesProject(s.key.scope, ref))
 
     def unsafeTaskDependency(ref: ProjectRef, configName: String, label: String): Option[String] =
-      val userSettings = structure.settings.filter(s => isUserFile(s.pos).isDefined && scopeMatchesProject(s.key.scope, ref))
+      val userSettings = userDefinedSettings.filter(s => scopeMatchesProject(s.key.scope, ref))
       val queue = scala.collection.mutable.Queue.empty[Def.ScopedKey[?]]
       val visited = scala.collection.mutable.HashSet.empty[String]
       userSettings.foreach { s =>

@@ -586,6 +586,7 @@ lazy val app = (project in file("app"))
   .settings(
     crossScalaVersions := Seq("3.9.0"),
     Compile / mainClass := Some("com.example.Main"),
+    Test / scalacOptions += "-feature",
     libraryDependencies += "org.typelevel" %% "cats-core" % "2.13.0"
   )
 "#,
@@ -611,7 +612,10 @@ lazy val app = (project in file("app"))
         .stdout
         .clone();
 
-    assert!(exported_json.is_file());
+    // The unsafe Test / scalacOptions in core must not suppress the same key in app.
+    let export: SbtBuildExport = serde_json::from_slice(&fs::read(&exported_json).unwrap()).unwrap();
+    let app = export.projects.iter().find(|p| p.id == "app").unwrap();
+    assert!(app.snapshots.iter().any(|s| s.test_scalac_options.iter().any(|opt| opt == "-feature")));
     assert!(root.join("scpk-workspace.yaml").is_file());
     assert!(root.join("core/scpk.yaml").is_file());
     assert!(root.join("java-util/scpk.yaml").is_file());
