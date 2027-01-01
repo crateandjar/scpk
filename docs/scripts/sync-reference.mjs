@@ -17,16 +17,16 @@ const args = new Set(process.argv.slice(2))
 const CHECK = args.has('--check') || args.has('--check-schemas')
 const SCHEMAS_ONLY = args.has('--schemas-only') || args.has('--check-schemas')
 
-/** Keys accepted by the JSON schema but currently rejected at load time. */
+/** Reserved workspace keys fail validation. Module publishing metadata is preserved. */
 const PLANNED_KEYS = {
   workspace: {
-    scpk: { type: 'warning', label: 'Planned (Phase 3)' },
-    versioning: { type: 'warning', label: 'Planned (Phase 4)' },
-    'policy.securityBypass': { type: 'warning', label: 'Planned (Phase 3)' },
+    scpk: { type: 'warning', label: 'Reserved (#53)' },
+    versioning: { type: 'warning', label: 'Reserved (#54)' },
+    'policy.securityBypass': { type: 'warning', label: 'Reserved (#53)' },
   },
   module: {
-    publish: { type: 'warning', label: 'Planned (Phase 4)' },
-    versionScheme: { type: 'warning', label: 'Planned (Phase 3 / 4)' },
+    publish: { type: 'warning', label: 'Publishing planned (#54)' },
+    versionScheme: { type: 'warning', label: 'Publishing planned (#54)' },
   },
   userConfig: {},
 }

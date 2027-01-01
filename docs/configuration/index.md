@@ -1,6 +1,6 @@
 # Configuration Overview
 
-`scpk` keeps configuration strictly declarative in YAML files backed by JSON Schema (`draft/2020-12`). Unknown keys are always rejected, and unimplemented future keys fail with an explicit message naming the phase they belong to.
+`scpk` keeps configuration strictly declarative in YAML files backed by JSON Schema (`draft/2020-12`). Unknown keys fail validation. For reserved settings such as `versioning`, the error points to the GitHub issue tracking support.
 
 ## Configuration files
 

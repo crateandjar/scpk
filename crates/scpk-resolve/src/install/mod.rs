@@ -573,7 +573,7 @@ fn reject_unsupported_platforms(ws: &Workspace) -> Result<(), InstallError> {
     let unsupported: Vec<&str> = ws.variants().filter(|v| v.platform != Platform::Jvm).map(|v| v.id.as_str()).collect();
     if !unsupported.is_empty() {
         return Err(InstallError::Unsupported(format!(
-            "locking Scala.js/Native variants is not supported yet (planned for Phase 2): {}",
+            "locking Scala.js/Native variants is not supported yet (#46): {}",
             unsupported.join(", ")
         )));
     }

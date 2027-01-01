@@ -41,7 +41,7 @@ Select [named dependency bundles](/guide/dependencies#dependency-bundles) in any
 | `organization` | string | — | — |
 | `platforms` | (`jvm` \| `js` \| `native`)[] | — | Defaults to `[jvm]`. |
 | `providedDependencies` | map&lt;string, Ver \| DepDetails&gt; + `bundles` (string[]) | — | Compile-only dependencies (Maven `provided`), including `bundles: [name]`. |
-| `publish` | boolean | — | <Badge type="warning" text="Planned (Phase 4)" /> — |
+| `publish` | boolean | — | <Badge type="warning" text="Publishing planned (#54)" /> — |
 | `release` | string \| integer | — | Java release target, e.g. `17`. Defaults to the project JDK's major version. |
 | `resources` | string[] | — | — |
 | `runtimeDependencies` | map&lt;string, Ver \| DepDetails&gt; + `bundles` (string[]) | — | Runtime-only dependencies, including `bundles: [name]`. |
@@ -56,7 +56,7 @@ Select [named dependency bundles](/guide/dependencies#dependency-bundles) in any
 | `use` | map&lt;string, (`scalacOptions` \| `javacOptions` \| `release` \| `jvmOptions` \| `sources` \| `resources` \| `testSources` \| `testResources` \| `testParallelism` \| `testWorkingDir` \| `versionScheme`)[]&gt; | — | Named settings and the exact keys to copy from each. |
 | `variants` | map&lt;string, #&gt; | — | Overrides for variants matching a selector such as `2.13`, `js` or `js-2.13`. |
 | `version` | string \| integer | — | — |
-| `versionScheme` | `early-semver` \| `semver-spec` \| `pvp` \| `strict` \| `always` | — | <Badge type="warning" text="Planned (Phase 3 / 4)" /> — |
+| `versionScheme` | `early-semver` \| `semver-spec` \| `pvp` \| `strict` \| `always` | — | <Badge type="warning" text="Publishing planned (#54)" /> — |
 <!-- END:SCHEMA:module-top -->
 
 ## `use`

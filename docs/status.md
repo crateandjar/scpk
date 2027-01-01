@@ -1,8 +1,6 @@
 # Current Status & Roadmap
 
-`scpk` is an **early work in progress**. Core JVM workflows (milestones M1–M9) have landed on `main`, while the remaining `v0.1.0` consolidation and Phase 2–5 work is tracked in [GitHub Milestones & Issues on `crateandjar/scpk`](https://github.com/crateandjar/scpk/milestones).
-
-Instead of silently ignoring unimplemented config keys, `scpk` validates them against the schema and fails fast with a clear message telling you why they are gated.
+scpk is in early development. The features below describe `main`. [GitHub milestones](https://github.com/crateandjar/scpk/milestones) track work in progress and planned features.
 
 [v0.0.2](https://github.com/crateandjar/scpk/releases/tag/v0.0.2) is the first release to use scpk to build its own Scala compile worker and Java test runner. Both JARs are embedded in the [Linux and macOS binaries](/getting-started).
 
@@ -56,29 +54,24 @@ Instead of silently ignoring unimplemented config keys, `scpk` validates them ag
 
 ## Roadmap & open gaps
 
-### Distribution (`v0.1.0`)
-- Ship `v0.1.0` binaries (`#55`), sign/notarize macOS binaries (`#59`), and validate `scpk ci` on a real 10–30 module OSS project (`#56`).
+Each milestone has its own scope. The order below does not imply a release sequence.
 
-### Toolchain & Platform Parity
-- **`mise` / Aqua registry packaging**: Publish `scpk` in the `mise` / Aqua registry once `v0.1.0` is released (`#42`, `#55`).
+| Milestone | What remains |
+| --- | --- |
+| [Initial Release](https://github.com/crateandjar/scpk/milestone/7) | Ship [v0.1.0](https://github.com/crateandjar/scpk/issues/55), sign and notarize macOS binaries, then publish scpk in the mise/Aqua registry. |
+| [Windows Support](https://github.com/crateandjar/scpk/milestone/8) | Add a named-pipe daemon, Windows CI and release binaries. Windows currently uses foreground workers. |
+| [Java and Kotlin/JVM](https://github.com/crateandjar/scpk/milestone/10) | Extend Java support with JUnit Platform and a starter, add Kotlin/JVM builds and verify [JVM frameworks](https://github.com/crateandjar/scpk/issues/385). |
+| [Scala.js & Scala Native](https://github.com/crateandjar/scpk/milestone/14) | Lock, link, run and test non-JVM targets. Only `jvm` builds work today. |
+| [Reusable JVM compilation engine](https://github.com/crateandjar/scpk/milestone/11) | Let other tools compile a resolved target incrementally without a scpk workspace. |
+| [Build performance & caching](https://github.com/crateandjar/scpk/milestone/15) | Reuse compiled classes and Zinc analysis across checkouts and CI jobs. [Dependency cache transfer](/cli/cache) already handles downloaded artifacts. |
+| [Metadata-first IDE integration](https://github.com/crateandjar/scpk/milestone/12) | Refresh editor metadata and generated sources while builds run. Verify real IntelliJ, Metals and BSP sessions. |
+| [IntelliJ IDEA Plugin](https://github.com/crateandjar/scpk/milestone/9) | Add native import, automatic reload, YAML assistance and target actions alongside the existing BSP and XML options. |
+| [Scala ecosystem tooling and sbt migration](https://github.com/crateandjar/scpk/milestone/13) | Verify [sbt plugin replacements](/guide/sbt-plugins) on real projects and report dependency usage. |
+| [CI & dependency automation](https://github.com/crateandjar/scpk/milestone/16) | Balance test shards, report retries, export Checks and SARIF, submit dependencies and automate updates. |
+| [Supply chain security & reproducibility](https://github.com/crateandjar/scpk/milestone/17) | Audit and fix vulnerable dependencies, verify publisher identities and honor a workspace scpk version pin. |
+| [Library publishing & release management](https://github.com/crateandjar/scpk/milestone/5) | Add changesets, compatibility checks, versioning and signed publishing. [JVM packaging](/cli/package) already works. |
 
-### Windows Support
-- **Windows parity**: Named-pipe shared daemon transport and Windows CI/release artifacts (`#40`). Today Windows runs cold foreground workers.
-
-### Phase 2 — Daily Driver
-- **Scala.js & Scala Native**: `platforms: [js, native]` are currently rejected at load time (`#46`). (`generators:` `#51`, `scpk add|remove|update|outdated|dedupe` `#44`, `scpk console` `#47`, `scpk worktree` `#45`, and `scpk import sbt` `#48` have landed.)
-- **IDE session verification (`#49`)**: Real interactive GUI verification in IntelliJ IDEA (BSP import and `.idea/`), Metals v1 over BSP, and Metals v2 editor sessions (plus Metals `--watch` in `#93`).
-
-### Phase 3 — Remote Compile Cache & Supply Chain
-- **Portable Zinc compile cache & CI extras**: Local and remote content-addressed compile cache (Turborepo / Bazel / GHA cache backends), duration-balanced test sharding, GitHub Checks API reporter and SARIF (`#52`).
-- **Dependency automation** includes planned Actions for [dependency submission](https://github.com/crateandjar/scpk/issues/246) and [grouped update PRs](https://github.com/crateandjar/scpk/issues/247). [Native Dependabot support](https://github.com/crateandjar/scpk/issues/248) requires separate upstream approval.
-- Supply-chain audit and self-bootstrap remain planned in #53. `policy.securityBypass` and the workspace `scpk:` pin are rejected at load time.
-
-### Phase 4 — Release Management
-- **`scpk change`, `scpk version`, `scpk publish`**: MiMa / tasty-mima compatibility checks, workspace version propagation, keyless Sigstore signing on by default (plus PGP where Central requires it), and per-group signature verification policies (`#54`). (`versioning:` is currently rejected at load time; `publish:` and `versionScheme:` are stored but not yet acted on.)
-
-### Phase 5 — Ecosystem & Future
-- Optional **Web UI** for watching shared daemons, worktrees, and build diagnostics (`#29`).
+The [web UI proposal](https://github.com/crateandjar/scpk/issues/29) is an unscheduled idea.
 
 ---
 
@@ -86,7 +79,7 @@ Instead of silently ignoring unimplemented config keys, `scpk` validates them ag
 
 Following the **"Cargo for Scala" paired with `mise`** model, these areas are deliberately left to `mise` and standalone tools rather than built into `scpk`:
 
-- **JDK & `scpk` installation**: Delegated to `mise` (`#39`, `#42`)—`toolchain.jdk` will enforce the version, not download JDKs.
+- **JDK & `scpk` installation**: Delegated to `mise` (`#39`, `#42`)—`toolchain.jdk` checks the active JDK version.
 - **Repo-wide shell tasks & CI orchestration (`tasks:`, `pipelines:`, `pipelineBase:`, `scpk pipeline`)**: Delegated to `mise` (`#51`, `#52`); legacy keys point users to `mise` / `generators:`.
 - **Formatting & linting (`scalafmt`, `scalafix`)**: Delegated to `mise` and standalone tools consuming `scpk`'s SemanticDB and `--json` metadata (`#47`).
 - **Bespoke `setup-scpk` GitHub Action**: Replaced by `jdx/mise-action` + `actions/cache` once `scpk` lands in the `mise` / Aqua registry (`#42`).

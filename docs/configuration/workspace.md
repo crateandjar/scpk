@@ -28,6 +28,8 @@ ide:
 
 ## Top-level keys
 
+The `scpk` version pin is reserved and fails validation today. Follow [CLI version pinning (#429)](https://github.com/crateandjar/scpk/issues/429).
+
 <!-- BEGIN:SCHEMA:workspace-top -->
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -45,11 +47,11 @@ ide:
 | `policy` | Policy | `{}` | — |
 | `presets` | map&lt;string, ModuleFile&gt; | `{}` | Named fragments that modules merge in with `extends:`. |
 | `repositories` | (`central` \| RepositoryDef)[] | `[]` | Maven repositories, in resolution order. Defaults to `[central]`. |
-| `scpk` | string \| integer | — | <Badge type="warning" text="Planned (Phase 3)" /> Pinned scpk version. |
+| `scpk` | string \| integer | — | <Badge type="warning" text="Reserved (#53)" /> Pinned scpk version. |
 | `settings` | map&lt;string, Settings&gt; | — | Named settings. Consumers request individual keys with `use`. |
 | `testWorkingDir` | `module` \| `workspace` | — | Default working directory for forked test JVMs: `module` (default) or `workspace` (workspace root). Modules and variants may override. |
 | `toolchain` | Toolchain | `{}` | — |
-| `versioning` | Versioning | — | <Badge type="warning" text="Planned (Phase 4)" /> — |
+| `versioning` | Versioning | — | <Badge type="warning" text="Reserved (#54)" /> — |
 <!-- END:SCHEMA:workspace-top -->
 
 ## `settings`
@@ -190,14 +192,14 @@ The shorthand string `'central'` expands to Maven Central (`https://repo1.maven.
 
 ## `policy`
 
-`securityBypass` is reserved for a future release and fails validation today.
+The reserved `policy.securityBypass` setting fails validation today. Follow [audit fixes and exemptions (#428)](https://github.com/crateandjar/scpk/issues/428).
 
 <!-- BEGIN:SCHEMA:workspace-policy -->
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `minimumReleaseAge` | string | — | Require POM Last-Modified evidence at least this old, e.g. `1d`, `12h` or `30m`. |
 | `minimumReleaseAgeExclude` | ReleaseAgeExclude[] | — | Exempt concrete Maven modules, patterns or exact versions from the release-age policy. |
-| `securityBypass` | string | — | <Badge type="warning" text="Planned (Phase 3)" /> `advisory-fixed` (default) or `off`. |
+| `securityBypass` | string | — | <Badge type="warning" text="Reserved (#53)" /> `advisory-fixed` (default) or `off`. |
 | `versionConflicts` | VersionConflictPolicy | — | `error` (default), `warn`, or `off`: evictions that violate the evicted library's `info.versionScheme`. |
 <!-- END:SCHEMA:workspace-policy -->
 
@@ -223,9 +225,9 @@ The example lets internal `com.acme` modules update immediately and exempts one 
 
 scpk estimates age from the versioned POM's HTTP `Last-Modified` header. Rustier reuses cached evidence or makes a `HEAD` request through the configured repository route. A mirror may rewrite or omit the header. By default, date checks stay on the download route. You can [check the original repository for dates](/configuration/user-config#release-dates-through-a-mirror) for a specific mirror. For a private or local repository without reliable headers, explicitly exempt only the modules you trust. This delay cannot guarantee the authenticity or safety of a release.
 
-## `versioning` <Badge type="warning" text="Planned (Phase 4)" />
+## `versioning`
 
-All `versioning.*` keys are accepted by the JSON Schema but currently fail validation at load time until Phase 4 lands.
+The schema describes the planned settings, but scpk rejects `versioning` at load time. Follow [workspace versioning and changelogs (#433)](https://github.com/crateandjar/scpk/issues/433).
 
 <!-- BEGIN:SCHEMA:workspace-versioning -->
 | Key | Type | Default | Description |

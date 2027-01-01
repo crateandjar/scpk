@@ -5,15 +5,15 @@
 A fast, package-manager-first workspace tool for Scala. It is shaped like pnpm and aube,
 uses Coursier-compatible in-process resolution (`rustier`) underneath, and is built for CI and agents.
 
-Status: early implementation in progress (M1–M6 and M8–M9 landed on `main`; see below).
+See [current features](docs/status.md) and [open GitHub milestones](https://github.com/crateandjar/scpk/milestones) for implementation status.
 
 - [docs/](docs/) contains the user-facing VitePress documentation site (`aube run docs:dev` inside `docs/`).
 - [internal-docs/design.md](internal-docs/design.md) covers the architecture, the config model, dependencies and lockfile, the daemon question, worktrees, reporting, and answers to the open questions.
-- [internal-docs/roadmap.md](internal-docs/roadmap.md) lays out phased delivery, each phase with an exit criterion.
+- [internal-docs/roadmap.md](internal-docs/roadmap.md) maps feature milestones to their tracking issues and records earlier releases.
 
 ## Status of the implementation
 
-Milestones land as a stack of PRs; see [internal-docs/roadmap.md](internal-docs/roadmap.md).
+The original JVM milestones delivered the following capabilities.
 
 - **M1:** the Rust CLI, config model and module graph:
   `scpk ls`, `scpk config`, `scpk graph`, `scpk schema`, and `-F` filters.

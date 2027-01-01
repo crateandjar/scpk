@@ -65,10 +65,10 @@ pub(super) fn normalize_all_variant_keys(file: &mut Value) -> Vec<Diagnostic> {
     diags
 }
 
-pub(super) fn not_supported(key: impl Into<String>, what: &str, phase: u8) -> Diagnostic {
-    Diagnostic::new(format!("{what} is not supported yet (planned for Phase {phase})"))
+pub(super) fn not_supported(key: impl Into<String>, what: &str, issue: u32) -> Diagnostic {
+    Diagnostic::new(format!("{what} is not supported yet (#{issue})"))
         .at_key(key)
-        .with_help("remove it for now; see internal-docs/roadmap.md")
+        .with_help(format!("remove it for now. Track support at https://github.com/crateandjar/scpk/issues/{issue}"))
 }
 
 pub(super) fn unknown_preset(name: &str, known: &[&str]) -> Diagnostic {
@@ -194,13 +194,13 @@ pub(super) fn validate_workspace(ctx: &Ctx, diags: &mut Diagnostics) {
         diags.push(ctx.in_ws(d));
     }
     let unsupported = [
-        (config.scpk.is_some(), "scpk", 3),
-        (config.versioning.is_some(), "versioning", 4),
-        (policy.security_bypass.is_some(), "policy.securityBypass", 3),
+        (config.scpk.is_some(), "scpk", 53),
+        (config.versioning.is_some(), "versioning", 54),
+        (policy.security_bypass.is_some(), "policy.securityBypass", 53),
     ];
-    for (used, key, phase) in unsupported {
+    for (used, key, issue) in unsupported {
         if used {
-            diags.push(ctx.in_ws(not_supported(key, &format!("`{key}`"), phase)));
+            diags.push(ctx.in_ws(not_supported(key, &format!("`{key}`"), issue)));
         }
     }
 
@@ -342,7 +342,7 @@ pub(super) fn module_checks(
         }
     }
     if let Some(p) = m.platforms.iter().find(|p| **p != Platform::Jvm) {
-        out.push(not_supported(at("platforms"), &format!("the `{p}` platform"), 2));
+        out.push(not_supported(at("platforms"), &format!("the `{p}` platform"), 46));
     }
     for (gen_name, gen_def) in &m.generators {
         out.extend(generator_checks(gen_name, gen_def, &at(&format!("generators.{gen_name}")), depth));
