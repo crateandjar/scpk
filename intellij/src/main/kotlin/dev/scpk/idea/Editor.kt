@@ -189,7 +189,7 @@ internal class Declarations(val model: Snapshot, val base: Path, val project: Pr
             key == "extends" || parent == "extends" -> keys("presets")
             key == "bundles" || parent == "bundles" -> keys("bundles")
             parent in dependencies -> when {
-                ": " !in line -> model.modules.map { it.name }.filter { it != self?.name } + keys("catalog")
+                ": " !in line -> model.modules.map { it.name }.filter { it != self?.name } + keys("catalog").filter { ':' in it }
                 model.modules.any { it.name == key } -> if (parent == "testDependencies")
                     listOf("workspace:*", "workspace:test") else listOf("workspace:*")
                 else -> catalogValues(key) + if (groups("boms").isNotEmpty() ||
@@ -257,7 +257,9 @@ class Suggestions : CompletionContributor(), DumbAware {
                     if (seen.add(s.text)) output.addElement(PrioritizedLookupElement.withPriority(
                         LookupElementBuilder.create(s.text).withTypeText(s.origin), s.priority))
                 }
-                declarations.completions(file.toNioPath(), before).forEach { emit(Suggestion(it, "scpk", 110.0)) }
+                declarations.completions(file.toNioPath(), before).forEach {
+                    if (req == null || req.coordinate != null || ':' !in it) emit(Suggestion(it, "scpk", 110.0))
+                }
                 if (req != null) {
                     val project = p.originalFile.project
                     val index = if (com.intellij.openapi.project.DumbService.isDumb(project) ||

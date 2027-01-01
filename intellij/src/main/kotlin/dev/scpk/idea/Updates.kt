@@ -135,7 +135,8 @@ internal class Updates(private val project: Project) : JPanel(BorderLayout()) {
         open.isEnabled = row != null && (!row.pin.managed || data?.importsFor(row.pin)?.isNotEmpty() == true)
         preview.isEnabled = enabled && !ws.frozen && rows.isNotEmpty() && rows.all { it.version != null && it.pin.id != null && it.pin.current != null }
         info.text = buildString {
-            if (session.message.isNotBlank()) appendLine(session.message)
+            if (session.updateResult.isNotBlank()) appendLine(session.updateResult)
+            if (session.message.isNotBlank() && session.message != session.updateResult) appendLine(session.message)
             appendLine(report?.summary ?: "Check now queries your configured repositories.")
             if (ws.frozen) appendLine("Turn off Frozen lock before updating.")
             if (row != null) {

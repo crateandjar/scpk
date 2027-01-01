@@ -1,7 +1,6 @@
 package dev.scpk.idea
 
 import com.intellij.openapi.progress.ProgressManager
-import com.intellij.openapi.project.Project
 import java.nio.file.Path
 
 internal data class Suggestion(val text: String, val origin: String, val priority: Double)
@@ -16,7 +15,10 @@ internal interface LocalIndex {
 private val sections = setOf("dependencies", "providedDependencies", "runtimeDependencies",
     "testDependencies", "compilerPlugins", "catalog", "boms")
 private val coordinate = Regex("""[a-zA-Z0-9_.-]+:{1,3}[a-zA-Z0-9_.-]+""")
+private val exact = Regex("""[A-Za-z0-9_.+-]+""")
+private val dynamic = setOf("latest", "release", "latest.release", "latest.integration", "latest.stable")
 private val separator = Regex(""":\s+""")
+private val platformBinary = Regex("""_(?:sjs\d+|native\d+(?:\.\d+)*)_(?:3|2\.\d+)$""")
 
 internal fun request(before: String): Request? {
     val lines = before.lines()
@@ -68,6 +70,7 @@ internal fun suggestions(
     val prefix = request.prefix
     val key = request.coordinate
     fun add(value: String, source: String, rank: Double) {
+        if (key != null && (!exact.matches(value) || value.lowercase() in dynamic || value.endsWith('+') || ".x" in value)) return
         if (value.startsWith(prefix, true) && result.size < 150)
             result.putIfAbsent(value, Suggestion(value, source, rank))
     }
@@ -75,18 +78,23 @@ internal fun suggestions(
         if (!coordinate.matches(value)) return
         add(value, source, rank)
         val name = value.substringAfter(':')
-        suffixes.forEach { (suffix, sep) ->
-            if (name.endsWith(suffix) && name.length > suffix.length)
-                add(value.substringBefore(':') + sep + name.removeSuffix(suffix), "$source · $name", rank)
-        }
+        // Recognize the entire platform suffix before checking the selected targets.
+        // A JVM-only consumer must not interpret a JS sibling's _sjs1_3 as just _3.
+        val suffix = platformBinary.find(name)?.value ?: suffixes.keys.firstOrNull { name.endsWith(it) } ?: return
+        val sep = suffixes[suffix] ?: return
+        if (name.length > suffix.length)
+            add(value.substringBefore(':') + sep + name.removeSuffix(suffix), "$source · $name", rank)
     }
     if (key == null) {
         inventory?.byCoordinate?.forEach { (coord, pins) ->
-            if (coord.startsWith(prefix, true)) add(coord, "Workspace · " +
+            if (result.size < 150 && coord.startsWith(prefix, true)) add(coord, "Workspace · " +
                 pins.flatMap { it.consumers }.map { it.mavenModule }.distinct().joinToString(), 100.0)
         }
         catalog.keys.forEach { add(it, "Catalog", 95.0) }
-        inventory?.byArtifact?.keys?.forEach { module(it, "Lock", 80.0) }
+        inventory?.byArtifact?.keys?.asSequence()?.takeWhile { result.size < 150 }?.forEach {
+            ProgressManager.checkCanceled()
+            module(it, "Lock", 80.0)
+        }
     } else {
         catalog[key]?.let { add(it, "Catalog", 95.0) }
         inventory?.byCoordinate?.get(key)?.forEach { pin -> pin.current?.let { add(it, "Workspace", 100.0) } }
@@ -102,7 +110,7 @@ internal fun suggestions(
         if (key != null) {
             concrete.forEach { name ->
                 index.versions(name.substringBefore(':'), name.substringAfter(':')).asSequence()
-                    .filter { it.matches(Regex("""[A-Za-z0-9_.-]+""")) && it.uppercase() !in setOf("LATEST", "RELEASE", "LATEST.RELEASE") }
+                    .onEach { ProgressManager.checkCanceled() }.filter { it.startsWith(prefix, true) }
                     .take(200).forEach { add(it, "Maven · $name", 5.0) }
             }
         } else if (prefix.length >= 2) {

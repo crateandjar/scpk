@@ -63,7 +63,14 @@ class Settings(project: Project) :
     override fun checkSettings(old: Link, new: Link) {}
     override fun getState() = Links().also { it.projects.addAll(linkedProjectsSettings) }
     override fun loadState(state: Links) {
-        linkedProjectsSettings = state.projects
+        // The normal setter publishes link events synchronously and re-enters this service
+        // during initialization. The platform restoration path defers those notifications.
+        super.loadState(object : AbstractExternalSystemSettings.State<Link> {
+            override fun getLinkedExternalProjectsSettings() = state.projects.toMutableSet()
+            override fun setLinkedExternalProjectsSettings(settings: MutableSet<Link>) {
+                state.projects = settings.toMutableList()
+            }
+        })
     }
 }
 

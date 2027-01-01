@@ -151,7 +151,10 @@ internal class Browser(private val project: Project, private val base: Path) :
         follow.addActionListener { if (follow.isSelected) locateFile() }
         workspace.subscribers.add(listener)
         render()
-        if (linked && !workspace.busy && workspace.model == null && TrustedProjects.isProjectTrusted(project)) sync()
+        if (linked && workspace.model == null) ApplicationManager.getApplication().invokeLater {
+            if (!closed && !project.isDisposed && linked && !workspace.busy && workspace.model == null &&
+                workspace.error == null && TrustedProjects.isProjectTrusted(project)) sync()
+        }
     }
 
     private fun sync() {

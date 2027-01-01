@@ -159,6 +159,17 @@ class ImportTest : HeavyPlatformTestCase() {
         waitWithEventsDispatching("Preview shared pin", { !session.working }, 30)
         assertTrue(session.message, inspected)
         assertEquals(valid, manifest.readText())
+        // An external edit during the confirmation dialog must invalidate the reviewed batch.
+        session.update(plan) {
+            manifest.appendText("# changed outside IDEA\n")
+            true
+        }
+        waitWithEventsDispatching("Reject stale update", { !session.working && !session.applying }, 30)
+        assertTrue(session.message, session.message.contains("changed"))
+        assertEquals(valid + "# changed outside IDEA\n", manifest.readText())
+        manifest.writeText(valid)
+        synchronizeTempDirVfs(dir.toPath())
+        waitWithEventsDispatching("Ready after stale update", { !workspace.busy && !session.working }, 30)
         val previousModel = workspace.model
         session.update(plan) { true }
         waitWithEventsDispatching("Apply and reload", {

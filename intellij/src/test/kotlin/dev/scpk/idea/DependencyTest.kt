@@ -91,6 +91,29 @@ class DependencyTest {
         assertNull(request("dependencies:\n  # stale"))
     }
 
+    @Test fun platformSuffixesAreIndivisibleAcrossTargets() {
+        for ((platform, prefix) in listOf("js" to "sjs1", "native" to "native0.5")) {
+            val artifact = "cats-core_${prefix}_3"
+            val lock = Inventory.parse(fixture.replace("\"artifact\":\"lib_3\"", "\"artifact\":\"$artifact\""))
+            val cross = target.copy(platform = platform, id = "lib@$platform-3")
+            val index = object : LocalIndex {
+                override fun groups() = listOf("org")
+                override fun artifacts(group: String) = listOf(artifact)
+                override fun versions(group: String, artifact: String) = emptyList<String>()
+            }
+            fun complete(text: String, targets: List<Target>, local: LocalIndex? = null) =
+                suggestions(request("dependencies:\n  $text")!!, targets, if (local == null) lock else null, local)
+                    .map { it.text }.filter { text != "org:" || "cats-core" in it }
+            for (local in listOf(null, index)) {
+                assertEquals(listOf("org:$artifact"), complete("org:", listOf(target), local))
+                assertEquals(listOf("org:$artifact", "org::cats-core"), complete("org:", listOf(target, cross), local))
+            }
+            assertEquals(listOf("1.2"), complete("org:$artifact: ", listOf(target)))
+            assertEquals(listOf("1.2"), complete("org::cats-core: ", listOf(target, cross)))
+            assertTrue(complete("org::cats-core: ", listOf(target)).isEmpty())
+        }
+    }
+
     @Test fun guardedPreviewsAndBatchCleanup() {
         val one = Change("one", "1.0", "1.3")
         val two = Change("two", "1.1", "1.3")

@@ -93,6 +93,8 @@ internal class DependencySession(private val project: Project, private val works
     private var revision: String? = null
     var message = ""
         private set
+    var updateResult = ""
+        private set
     var working = false
         private set
     var scheduled = false
@@ -140,15 +142,22 @@ internal class DependencySession(private val project: Project, private val works
     }
 
     fun load() {
+        if (applying) return
+        val previous = revision
+        val cached = report
         reset()
         val model = workspace.model ?: return
-        if (model.variants.none { it.id == selected }) selected = model.variants.first().id
+        if (model.variants.none { it.id == selected }) selected = model.variants.firstOrNull()?.id
         query("Reading locked dependencies…", { root ->
             val json = invoke(root, listOf("deps"))
             Inventory.parse(json) to fingerprint(root, model, json)
         }) { (data, stamp) ->
             inventory = data
             revision = stamp
+            if (previous == stamp && cached != null) {
+                report = cached
+                highlight()
+            }
             message = data.warnings.joinToString("\n") { safeMessage(it) }
         }
     }
@@ -180,8 +189,10 @@ internal class DependencySession(private val project: Project, private val works
         if (!write) handlers.add(handler)
         try {
             if (!write && disposed) handler.destroyProcess()
-            val output = if (write) handler.runProcess() else handler.runProcess(120000)
-            check(!output.isTimeout) { "scpk timed out" }
+            val output = handler.runProcess(if (write) 15 * 60_000 else 120_000)
+            check(!output.isTimeout) {
+                if (write) "Update timed out. Inspect the manifest and lock before retrying." else "scpk timed out"
+            }
             check(output.exitCode == 0) { failure(output.stdout, output.stderr) }
             return output.stdout
         } finally { handlers.remove(handler) }
@@ -213,6 +224,7 @@ internal class DependencySession(private val project: Project, private val works
             notifyViews()
             return
         }
+        updateResult = ""
         query("Checking configured repositories…", { root ->
             Report.parse(invoke(root, listOf("outdated")))
         }) {
@@ -245,10 +257,12 @@ internal class DependencySession(private val project: Project, private val works
         val model = workspace.model ?: return
         val data = inventory ?: return
         val expected = revision ?: return
+        if (workspace.frozen || working || applying) return
+        updateResult = ""
         val token = generation
         val executable = workspace.executable
         fun validate(root: Path) {
-            check(ready() && generation == token && executable == workspace.executable && saved() &&
+            check(ready() && !workspace.frozen && generation == token && executable == workspace.executable && saved() &&
                 fingerprint(root, model, invoke(root, listOf("deps"))) == expected) {
                 "Workspace changed or has unsaved files. Save, reload and preview again."
             }
@@ -259,17 +273,22 @@ internal class DependencySession(private val project: Project, private val works
         }
         query("Previewing changes…", ::preview) { first ->
             if (!ready() || !saved() || !confirm(first)) return@query
-            check(generation == token && ready() && saved()) { "Workspace changed. Preview again." }
+            check(generation == token && ready() && !working && !workspace.frozen && saved()) { "Workspace changed. Preview again." }
             applying = true
             workspace.update()
             query("Rechecking and applying changes…", { root ->
                 try {
                     check(preview(root).evidence == first.evidence) { "Preview changed. Check again." }
                     withPins(changes, false) {
-                        check(saved() && generation == token && executable == workspace.executable) { "Workspace changed." }
+                        validate(root)
                         val result = contract(invoke(root, it, write = true))
                         check(!result["dryRun"].asBoolean)
                     }
+                } catch (e: Exception) {
+                    app.invokeLater {
+                        if (!disposed && generation == token) updateResult = safeMessage(e.message ?: "Update failed")
+                    }
+                    throw e
                 } finally {
                     val files = (model.manifests + "scpk-lock.yaml").map { model.path(root, it).toFile() }
                     try { LocalFileSystem.getInstance().refreshIoFiles(files, false, false, null) }
@@ -281,7 +300,7 @@ internal class DependencySession(private val project: Project, private val works
                         }
                     }
                 }
-            }) { message = "Updated ${changes.size} pins. Reloading…" }
+            }) { updateResult = "Updated ${changes.size} pins." }
         }
     }
 }

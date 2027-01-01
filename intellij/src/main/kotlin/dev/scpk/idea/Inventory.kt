@@ -33,7 +33,8 @@ internal data class Artifact(val group: String, val artifact: String, val versio
 internal data class Projection(val variant: String, val scope: String, val system: String)
 internal data class Context(val variant: String, val classpath: String, val systems: List<String>)
 internal data class Occurrence(val artifact: String?, val children: List<Int>)
-internal data class Topology(val contexts: List<Context>, val roots: List<Int>, val nodes: List<Occurrence>) {
+private data class GraphData(val contexts: List<Context>, val roots: List<Int>, val nodes: List<Occurrence>)
+internal class Topology(val contexts: List<Context>, val roots: List<Int>, val nodes: List<Occurrence>) {
     val parents = run {
         val lists = List(nodes.size) { mutableListOf<Int>() }
         nodes.forEachIndexed { i, node -> node.children.forEach { lists[it].add(i) } }
@@ -94,9 +95,10 @@ internal class Inventory private constructor(
             val status = res["status"].asString
             require(status in setOf("current", "stale", "missing"))
             val graphs = res["graphs"]?.takeUnless { it.isJsonNull }?.asJsonArray?.map {
-                gson.fromJson(it, Topology::class.java).copy().also { graph ->
+                gson.fromJson(it, GraphData::class.java).let { graph ->
                     require(graph.roots.all { id -> id in graph.nodes.indices } &&
                         graph.nodes.all { node -> node.children.all { id -> id in graph.nodes.indices } })
+                    Topology(graph.contexts, graph.roots, graph.nodes)
                 }
             }
             return Inventory(obj["dependencies"].asJsonArray.map { gson.fromJson(it, Pin::class.java) },

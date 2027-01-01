@@ -28,7 +28,7 @@ internal class GraphFile : LightVirtualFile("scpk dependencies") {
 internal fun openGraph(project: Project, id: String) {
     val session = project.service<Workspace>().dependencies
     session.select(id, true)
-    FileEditorManager.getInstance(project).openFile(session.graphFile)
+    OpenFileDescriptor(project, session.graphFile).navigate(true)
 }
 
 class ExploreFile : DumbAwareAction() {
@@ -56,6 +56,7 @@ internal data class Item(val label: String, val id: String? = null, val location
 
 /** Materialize a single level at a time. Detect cycles along this path, never globally. */
 internal class PathsTree : Tree() {
+    private var expandable: (Item) -> Boolean = { false }
     private var neighbors: (Item) -> List<Item> = { emptyList() }
     private val root = Node()
     private val data = DefaultTreeModel(root)
@@ -82,9 +83,10 @@ internal class PathsTree : Tree() {
     }
 
     private fun branch(item: Item) = Node(item).apply {
-        if (neighbors(item).isNotEmpty()) add(Node())
+        if (expandable(item)) add(Node())
     }
-    fun display(roots: List<Item>, children: (Item) -> List<Item>) {
+    fun display(roots: List<Item>, hasChildren: (Item) -> Boolean = { false }, children: (Item) -> List<Item>) {
+        expandable = hasChildren
         neighbors = children
         root.removeAllChildren()
         roots.forEach { root.add(branch(it)) }
@@ -192,7 +194,7 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
             val upstream = !reverse.isSelected
             val edges = if (upstream) workspaceGraph.outgoing else workspaceGraph.incoming
             val starts = if (filter.isEmpty()) listOf(id) else workspaceGraph.targets.keys.filter { it.contains(filter, true) }
-            tree.display(starts.map { Item(it, it) }) { item ->
+            tree.display(starts.map { Item(it, it) }, { it.id in edges }) { item ->
                 edges[item.id].orEmpty().map { e ->
                     val next = if (upstream) e.to else e.from
                     Item("$next   ·  ${e.scope}" + if (e.targetTest) " → tests" else "", next, workspaceGraph.declaration(e))
@@ -216,10 +218,12 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
                     return Item("${key ?: "POM or ambiguous publication"}   ·  #$i", key = key, index = i)
                 }
                 val starts = if (back || filter.isNotEmpty()) topology.nodes.indices.toList() else topology.roots
-                tree.display(starts.map(::item).filter { it.label.contains(filter, true) }) { parent ->
+                fun adjacent(parent: Item): List<Int> {
                     val i = requireNotNull(parent.index)
-                    (if (back) topology.parents[i] else topology.nodes[i].children).map(::item)
+                    return if (back) topology.parents[i] else topology.nodes[i].children
                 }
+                tree.display(starts.map(::item).filter { it.label.contains(filter, true) },
+                    { adjacent(it).isNotEmpty() }) { adjacent(it).map(::item) }
             }
         }
         describe()
