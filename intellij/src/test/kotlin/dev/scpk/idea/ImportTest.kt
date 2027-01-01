@@ -137,6 +137,38 @@ class ImportTest : HeavyPlatformTestCase() {
         assertTrue(config.beforeRunTasks.isEmpty())
         runs.removeConfiguration(saved)
         val panel = Browser(project, dir.toPath())
+        val session = workspace.dependencies
+        waitWithEventsDispatching("Read dependencies", { !session.working }, 30)
+        val inventory = requireNotNull(session.inventory) { session.message }
+        val cats = inventory.byCoordinate.getValue("org.typelevel::cats-core").single()
+        assertEquals("2.12.0", cats.current)
+        assertTrue(inventory.byCoordinate.getValue("org.scalameta::munit").single().consumers.size >= 3)
+        session.select(alt.id, true)
+        val editor = GraphProvider().createEditor(project, session.graphFile)
+        assertTrue(editor.component.isVisible)
+        val tree = editor.preferredFocusedComponent as PathsTree
+        assertTrue(tree.current?.id == alt.id)
+        session.select("util@jvm-3", true)
+        assertEquals("util@jvm-3", tree.current?.id)
+        val plan = listOf(Change(requireNotNull(cats.id), "2.12.0", "2.13.0"))
+        var inspected = false
+        session.update(plan) { preview ->
+            inspected = preview.description.contains("util@jvm-2.13")
+            false
+        }
+        waitWithEventsDispatching("Preview shared pin", { !session.working }, 30)
+        assertTrue(session.message, inspected)
+        assertEquals(valid, manifest.readText())
+        val previousModel = workspace.model
+        session.update(plan) { true }
+        waitWithEventsDispatching("Apply and reload", {
+            !session.working && !workspace.busy && workspace.model !== previousModel && session.inventory != null
+        }, 60)
+        assertEquals("2.13.0", session.inventory!!.byId.getValue(cats.id).current)
+        assertEquals("util@jvm-3", session.selected)
+        assertEquals("util@jvm-3", tree.current?.id)
+        assertTrue(manifest.readText().contains("2.13.0"))
+        Disposer.dispose(editor)
         Disposer.dispose(panel)
         com.intellij.testFramework.IndexingTestUtil.waitUntilIndexesAreReady(project)
         val facade = com.intellij.psi.JavaPsiFacade.getInstance(project)

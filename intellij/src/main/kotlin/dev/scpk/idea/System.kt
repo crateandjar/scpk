@@ -86,6 +86,7 @@ class Manager : ExternalSystemManager<Link, LinkListener, Settings, Local, Exter
 
 @Service(Service.Level.PROJECT)
 class Workspace(private val project: Project) : Disposable {
+    internal val dependencies = DependencySession(project, this)
     internal val reload = Reload(project, this)
     @Volatile var busy = false
         private set
@@ -103,7 +104,7 @@ class Workspace(private val project: Project) : Disposable {
     var frozen: Boolean
         get() = PropertiesComponent.getInstance(project).getBoolean("scpk.frozen", false)
         set(value) = PropertiesComponent.getInstance(project).setValue("scpk.frozen", value, false)
-    override fun dispose() { active?.destroyProcess() }
+    override fun dispose() { dependencies.dispose(); active?.destroyProcess() }
 
     @Volatile var model: Snapshot? = null
     @Volatile var error: String? = null
@@ -123,6 +124,7 @@ class Workspace(private val project: Project) : Disposable {
                 if (!root.isAbsolute || root !in paths) return
                 reload.inputs = null
                 model = null
+                dependencies.reset()
                 if (busy && error == null) cancel()
                 update()
                 if (project.isDisposed || !TrustedProjects.isProjectTrusted(project)) return
@@ -158,6 +160,7 @@ class Workspace(private val project: Project) : Disposable {
 
     fun sync(base: Path) {
         checkTrusted(project)
+        if (dependencies.applying) return
         if (busy) {
             pending = true
             return
@@ -183,6 +186,7 @@ class Workspace(private val project: Project) : Disposable {
                 pending -> null
                 else -> message
             }
+            if (snapshot != null && model === snapshot && !superseded()) dependencies.load()
             if (pending) {
                 pending = false
                 reload.schedule(base)

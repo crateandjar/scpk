@@ -42,11 +42,11 @@ class Window : ToolWindowFactory, DumbAware {
     }
 }
 
-private fun row(vararg components: JComponent) = JPanel(FlowLayout(FlowLayout.LEADING, 3, 2)).apply {
+internal fun row(vararg components: JComponent) = JPanel(FlowLayout(FlowLayout.LEADING, 3, 2)).apply {
     components.forEach { add(it) }
 }
-private fun button(title: String, action: () -> Unit) = JButton(title).apply { addActionListener { action() } }
-private fun output() = JBTextArea().apply {
+internal fun button(title: String, action: () -> Unit) = JButton(title).apply { addActionListener { action() } }
+internal fun output() = JBTextArea().apply {
     isEditable = false
     border = JBUI.Borders.empty(8)
     lineWrap = true
@@ -64,10 +64,15 @@ internal class Browser(private val project: Project, private val base: Path) :
     private val details = output()
     private val runtime = output()
     private val dependencies = output()
+    private val updates = Updates(project)
+    private val explore = button("Open graph") { current?.let { openGraph(project, it.id) } }
+    private val session = workspace.dependencies
+    private val refreshDeps = button("Read lock") { session.load() }
+    private val updateControls: () -> Unit = { refreshDeps.isEnabled = !session.working && !workspace.busy && workspace.model != null }
     private val link = button("Link project") { if (workspace.busy) workspace.cancel() else sync() }
     private val frozen = JBCheckBox("Frozen lock", workspace.frozen).apply {
         toolTipText = "Require a current lock. Missing artifacts can still be downloaded."
-        addActionListener { workspace.frozen = isSelected }
+        addActionListener { workspace.frozen = isSelected; workspace.update() }
     }
     private val diagnostic = button("Open error") { openError() }
     private val follow = JBCheckBox("Follow editor")
@@ -113,7 +118,10 @@ internal class Browser(private val project: Project, private val base: Path) :
             add(row(execute, save, copy), BorderLayout.SOUTH)
         }
         tabs.addTab("Workspace", JPanel(BorderLayout()).apply { add(split); add(commands, BorderLayout.SOUTH) })
-        tabs.addTab("Dependencies", JBScrollPane(dependencies))
+        tabs.addTab("Dependencies", JPanel(BorderLayout()).apply {
+            add(row(explore, refreshDeps), BorderLayout.NORTH)
+            add(JBScrollPane(dependencies))
+        })
         val worktrees = button("Git worktrees") {
             val manager = ActionManager.getInstance()
             manager.getAction("Git.Show.WorkingTrees")?.let { manager.tryToExecute(it, null, this, null, true) }
@@ -123,6 +131,11 @@ internal class Browser(private val project: Project, private val base: Path) :
             add(row(button("Refresh") { sample() }, worktrees), BorderLayout.NORTH)
             add(JBScrollPane(runtime))
         })
+        tabs.addTab("Updates", updates)
+        session.selectInBrowser = ::selectVariant
+        session.listeners.add(updates.listener)
+        session.listeners.add(updateControls)
+        workspace.subscribers.add(updates.listener)
         tabs.addChangeListener { if (tabs.selectedIndex == 2) sample() }
         add(tabs)
         search.document.addDocumentListener(object : DocumentAdapter() {
@@ -168,15 +181,18 @@ internal class Browser(private val project: Project, private val base: Path) :
             workspace.reload.inputs = null
             settings.unlinkExternalProject(base.toString())
             workspace.model = null
+            session.reset()
             workspace.error = null
             render()
         }
     }
 
     private fun render() {
+        updateControls()
+        link.isEnabled = !session.applying
         link.text = if (workspace.busy) "Cancel" else if (linked) "Reload" else "Link project"
-        unlink.isEnabled = !workspace.busy && (linked || base.resolve(".scpk/intellij-linked").toFile().exists())
-        frozen.isEnabled = !workspace.busy
+        unlink.isEnabled = !session.applying && !workspace.busy && (linked || base.resolve(".scpk/intellij-linked").toFile().exists())
+        frozen.isEnabled = !session.applying && !workspace.busy
         diagnostic.isVisible = errorLocation() != null
         status.text = if (workspace.busy) "Syncing…" else workspace.error?.let {
             if (workspace.model == null) "Link failed · check the CLI and manifest" else "Sync failed · last model retained"
@@ -188,7 +204,7 @@ internal class Browser(private val project: Project, private val base: Path) :
     }
 
     private fun rebuildTree() {
-        val selected = current?.id
+        val selected = session.selected ?: current?.id
         val root = Node("scpk")
         val model = workspace.model
         model?.modules?.forEach { module ->
@@ -213,7 +229,9 @@ internal class Browser(private val project: Project, private val base: Path) :
     private fun showSelection() {
         val model = workspace.model
         val t = current
+        explore.isEnabled = t != null
         if (model != null && t != null) {
+            session.select(t.id)
             val previous = actions.selectedItem as? Task
             val available = Task.entries.filter { it.supported(t, model.capabilities) }
             actions.model = DefaultComboBoxModel(available.toTypedArray()).apply {
@@ -289,7 +307,11 @@ internal class Browser(private val project: Project, private val base: Path) :
         val file = FileEditorManager.getInstance(project).selectedFiles.firstOrNull() ?: return
         if (!file.isInLocalFileSystem) return
         val target = workspace.model?.owningVariant(base, file.toNioPath()) ?: return
-        search.text = ""
+        selectVariant(target)
+    }
+
+    private fun selectVariant(target: String) {
+        if (search.text.isNotEmpty()) search.text = ""
         for (i in 0 until tree.rowCount) {
             val node = tree.getPathForRow(i).lastPathComponent as Node
             if ((node.userObject as? Target)?.id == target) {
@@ -370,6 +392,10 @@ internal class Browser(private val project: Project, private val base: Path) :
     override fun dispose() {
         closed = true
         workspace.subscribers.remove(listener)
+        workspace.subscribers.remove(updates.listener)
+        session.selectInBrowser = null
+        session.listeners.remove(updates.listener)
+        session.listeners.remove(updateControls)
         handlers.forEach { it.destroyProcess() }
     }
 }

@@ -4,6 +4,7 @@
   <vendor url="https://github.com/crateandjar/scpk">crateandjar</vendor>
   <description>Import scpk workspaces, explore Scala and Java build targets, edit manifests and run scpk commands in IntelliJ IDEA.</description>
   <depends>com.intellij.modules.platform</depends>
+  <depends optional="true" config-file="scpk-maven.xml">org.jetbrains.idea.maven</depends>
   <depends>com.intellij.java</depends>
   <depends>org.intellij.scala</depends>
   <depends>org.jetbrains.plugins.yaml</depends>
@@ -15,6 +16,7 @@
     <projectService serviceImplementation="dev.scpk.idea.Settings"/>
     <projectService serviceImplementation="dev.scpk.idea.Local"/>
     <externalProjectDataService implementation="dev.scpk.idea.ScalaImport"/>
+    <fileEditorProvider implementation="dev.scpk.idea.GraphProvider"/>
     <configurationType implementation="dev.scpk.idea.ScpkType"/>
     <gotoDeclarationHandler implementation="dev.scpk.idea.DeclarationsHandler"/>
     <psi.referenceContributor language="yaml" implementation="dev.scpk.idea.YamlReferences"/>
@@ -30,6 +32,7 @@
   <actions>
     <group id="scpk.Tasks" text="scpk" popup="true">
       <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+      <action id="scpk.Graph" class="dev.scpk.idea.ExploreFile" text="scpk Dependency Graph"/>
       <action id="scpk.Compile" class="dev.scpk.idea.CompileFile" text="scpk Compile Module"/>
       <action id="scpk.CompileTests" class="dev.scpk.idea.CompileTests" text="scpk Compile Tests"/>
       <action id="scpk.Test" class="dev.scpk.idea.TestFile" text="scpk Test Module"/>

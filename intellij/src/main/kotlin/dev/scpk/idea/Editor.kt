@@ -192,11 +192,26 @@ internal class Declarations(val model: Snapshot, val base: Path, val project: Pr
                 ": " !in line -> model.modules.map { it.name }.filter { it != self?.name } + keys("catalog")
                 model.modules.any { it.name == key } -> if (parent == "testDependencies")
                     listOf("workspace:*", "workspace:test") else listOf("workspace:*")
-                else -> catalogValues(key) + "bom"
+                else -> catalogValues(key) + if (groups("boms").isNotEmpty() ||
+                    yamlFile(project, file)?.rootMapping()?.getKeyValueByKey("boms") != null ||
+                    project.getServiceIfCreated(Workspace::class.java)?.dependencies?.inventory?.pins.orEmpty().any { pin ->
+                        pin.bom && pin.consumers.any { c -> model.variants.any { it.module == self?.name && it.id == c.variant } }
+                    }) listOf("bom") else emptyList()
             }
             key == "scala" || parent == "scala" -> catalogValues("scala")
             else -> emptyList()
         }
+    }
+
+    internal fun catalogPins() = buildMap {
+        fun collect(map: YAMLMapping) {
+            for (item in map.keyValues) {
+                val version = (item.value as? YAMLScalar)?.textValue ?: continue
+                if (':' in item.keyText) put(item.keyText, version)
+            }
+        }
+        groups("catalog").forEach(::collect)
+        groups("catalogs").flatMap { it.keyValues }.forEach { (it.value as? YAMLMapping)?.let(::collect) }
     }
 
     private fun catalogValues(key: String) = buildList {
@@ -235,8 +250,26 @@ class Suggestions : CompletionContributor(), DumbAware {
                 val file = p.originalFile.virtualFile ?: return
                 val declarations = contextFor(file, p.originalFile.project) ?: return
                 val before = p.editor.document.immutableCharSequence.subSequence(0, p.offset).toString()
-                declarations.completions(file.toNioPath(), before).distinct().forEach {
-                    results.addElement(LookupElementBuilder.create(it).withTypeText("scpk"))
+                val req = request(before)
+                val output = req?.let { results.withPrefixMatcher(it.prefix) } ?: results
+                val seen = mutableSetOf<String>()
+                fun emit(s: Suggestion) {
+                    if (seen.add(s.text)) output.addElement(PrioritizedLookupElement.withPriority(
+                        LookupElementBuilder.create(s.text).withTypeText(s.origin), s.priority))
+                }
+                declarations.completions(file.toNioPath(), before).forEach { emit(Suggestion(it, "scpk", 110.0)) }
+                if (req != null) {
+                    val project = p.originalFile.project
+                    val index = if (com.intellij.openapi.project.DumbService.isDumb(project) ||
+                        !com.intellij.ide.trustedProjects.TrustedProjects.isProjectTrusted(project)) null
+                        else project.getService(LocalIndex::class.java)
+                    try {
+                        declarations.dependencySuggestions(file.toNioPath(), req, index).forEach(::emit)
+                    } catch (e: com.intellij.openapi.progress.ProcessCanceledException) {
+                        throw e
+                    } catch (_: RuntimeException) {
+                        declarations.dependencySuggestions(file.toNioPath(), req, null).forEach(::emit)
+                    }
                 }
             }
         })
