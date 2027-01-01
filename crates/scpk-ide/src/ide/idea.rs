@@ -166,14 +166,14 @@ pub(crate) fn java_language_level(release: &str) -> String {
 /// SemanticDB into scpk's output directories; it is cut by position, so a user's own
 /// `-sourceroot` stays) and without the `compilerPlugins` (they go to the profile's plugin list;
 /// a `-Xplugin:` written in `scalacOptions` stays a parameter, as scpk passes it).
-fn profile_params(opts: &CompilerOptions) -> Vec<String> {
+pub fn profile_params(opts: &CompilerOptions) -> Vec<String> {
     let own = &opts.scalac[..opts.scalac.len().saturating_sub(opts.semanticdb.len())];
     let plugin_opts: Vec<String> = opts.plugins.iter().map(|p| format!("-Xplugin:{}", p.display())).collect();
     own.iter().filter(|o| !plugin_opts.contains(o)).cloned().collect()
 }
 
 /// Strips the trailing `--release <r>` pair that `compiler_options` appends from `opts.release`.
-fn additional_javac_options(opts: &CompilerOptions) -> &[String] {
+pub fn additional_javac_options(opts: &CompilerOptions) -> &[String] {
     match (&opts.release, opts.javac.as_slice()) {
         (Some(r), [rest @ .., flag, val]) if flag == "--release" && val == r => rest,
         _ => &opts.javac,
@@ -322,12 +322,12 @@ fn scala_sdk_name(scala: &str) -> String {
     format!("scpk: scala-sdk-{scala}")
 }
 
-fn library_name(key: &str) -> String {
+pub fn library_name(key: &str) -> String {
     format!("scpk: {key}")
 }
 
 /// The JDK name and language level for `misc.xml`: the major version of the JDK scpk uses.
-fn project_jdk(tc: &Toolchain) -> Option<String> {
+pub fn project_jdk(tc: &Toolchain) -> Option<String> {
     let from_release = scpk_jvm::jdk::java_home()
         .as_deref()
         .and_then(scpk_jvm::jdk::java_version_of_home)
@@ -484,17 +484,104 @@ fn module_xml(paths: &Paths, m: &ModuleXml) -> String {
     ))
 }
 
+/// The IDE combines all four classpaths into one scoped dependency list.
+/// Both the XML writer and the plugin must project non-primary siblings identically.
+pub struct Dependencies {
+    pub libraries: Vec<(String, Option<&'static str>)>,
+    pub modules: Vec<(String, Option<&'static str>)>,
+    pub module_libraries: Vec<(String, Vec<PathBuf>, Option<&'static str>)>,
+}
+
+pub fn dependencies(
+    tc: &Toolchain,
+    v: &Variant,
+    primaries: &BTreeMap<&str, &Variant>,
+    warnings: &mut Vec<String>,
+) -> Result<Dependencies, InstallError> {
+    let ws = tc.ws;
+    let root = &ws.root;
+    let vlock = tc.lock.variant(&v.id).ok_or_else(|| InstallError::Stale(vec![v.id.clone()]))?;
+    let lists: Vec<HashSet<&ClasspathEntry>> =
+        ClasspathKind::ALL.iter().map(|k| k.entries(vlock).into_iter().collect()).collect();
+    let entry_scope = |e: &ClasspathEntry| scope(lists[0].contains(e), lists[1].contains(e));
+    let mut libraries = Vec::new();
+    let mut primary_modules: indexmap::IndexMap<String, (bool, bool)> = indexmap::IndexMap::new();
+    let mut module_libraries = Vec::new();
+    let mut warned_non_primary = HashSet::new();
+    let mut seen = HashSet::new();
+    for kind in ClasspathKind::ALL {
+        for e in kind.entries(vlock) {
+            if !seen.insert(e) {
+                continue;
+            }
+            match e {
+                ClasspathEntry::Artifact(k) if is_jar(k) => libraries.push((library_name(k), entry_scope(e))),
+                ClasspathEntry::Artifact(_) => {}
+                ClasspathEntry::Module { module, test } => {
+                    let Some(up) = ws.variant(module) else { continue };
+                    let primary =
+                        primaries.get(up.module.as_str()).ok_or_else(|| InstallError::Stale(vec![module.clone()]))?;
+                    if primary.id == *module {
+                        let in_compile = lists[0].contains(e);
+                        let in_runtime = lists[1].contains(e);
+                        primary_modules
+                            .entry(up.module.clone())
+                            .and_modify(|(c, r)| {
+                                *c |= in_compile;
+                                *r |= in_runtime;
+                            })
+                            .or_insert((in_compile, in_runtime));
+                    } else {
+                        if warned_non_primary.insert(module.clone()) {
+                            warnings.push(format!(
+                                    "{}: {} is not the IntelliJ module of `{}` (that is {}), so IntelliJ uses scpk's compiled output for it; run `scpk compile` first, or set `ide.primary` in {}",
+                                    v.module,
+                                    module,
+                                    up.module,
+                                    primary.id,
+                                    slash_path(&Path::new(&ws.module(&up.module).map(|u| u.dir.clone()).unwrap_or_default()).join("scpk.yaml"))
+                                ));
+                        }
+                        let mod_out = VariantOut::new(root, module);
+                        let mut roots = vec![mod_out.classes_for(*test)];
+                        let (label, res_dirs) = if *test {
+                            (format!("{module}:test"), up.all_test_resources())
+                        } else {
+                            (module.clone(), up.all_resources())
+                        };
+                        roots.extend(res_dirs.iter().map(|r| root.join(r)));
+                        module_libraries.push((label, roots, entry_scope(e)));
+                    }
+                }
+            }
+        }
+    }
+    let modules: Vec<(String, Option<&'static str>)> =
+        primary_modules.into_iter().map(|(name, (c, r))| (name, scope(c, r))).collect();
+    Ok(Dependencies { libraries, modules, module_libraries })
+}
+
+pub fn link_marker(root: &Path) -> PathBuf {
+    root.join(".scpk").join("intellij-linked")
+}
+
+pub fn linked(root: &Path) -> bool {
+    link_marker(root).is_file()
+}
+
 /// Generates the IntelliJ files and writes those that changed.
 /// The lock's classpaths already hold each variant's whole upstream closure, so no graph is
 /// needed.
 pub fn generate(tc: &Toolchain, opts: &Options) -> Result<Summary, IdeError> {
     let ws = tc.ws;
     let root = &ws.root;
+    if linked(root) {
+        return Err(IdeError::Other("This checkout is linked to the scpk IntelliJ plugin. Unlink in IDEA or run `scpk ide unlink` before generating XML.".into()));
+    }
     let paths = Paths { root: root.clone(), home: dirs::home_dir().and_then(|h| h.canonicalize().ok().or(Some(h))) };
     let mut summary = Summary::default();
     let primaries: BTreeMap<&str, &Variant> =
         ws.modules.iter().map(|m| (m.name.as_str(), m.primary_variant())).collect();
-    let is_primary = |id: &str| primaries.values().any(|v| v.id == id);
 
     // Keep other IntelliJ modules and any project libraries they might use. When scpk manages
     // the whole project, put each JAR and its dependency in the same .iml update so IDEA
@@ -608,62 +695,8 @@ pub fn generate(tc: &Toolchain, opts: &Options) -> Result<Summary, IdeError> {
                 }
             }
         }
-        let vlock = tc.lock.variant(&v.id).ok_or_else(|| InstallError::Stale(vec![v.id.clone()]))?;
-        let lists: Vec<HashSet<&ClasspathEntry>> =
-            ClasspathKind::ALL.iter().map(|k| k.entries(vlock).into_iter().collect()).collect();
-        let entry_scope = |e: &ClasspathEntry| scope(lists[0].contains(e), lists[1].contains(e));
-        let mut libraries = Vec::new();
-        let mut primary_modules: indexmap::IndexMap<String, (bool, bool)> = indexmap::IndexMap::new();
-        let mut module_libraries = Vec::new();
-        let mut warned_non_primary = HashSet::new();
-        let mut seen = HashSet::new();
-        for kind in ClasspathKind::ALL {
-            for e in kind.entries(vlock) {
-                if !seen.insert(e) {
-                    continue;
-                }
-                match e {
-                    ClasspathEntry::Artifact(k) if is_jar(k) => libraries.push((library_name(k), entry_scope(e))),
-                    ClasspathEntry::Artifact(_) => {}
-                    ClasspathEntry::Module { module, test } => {
-                        let Some(up) = ws.variant(module) else { continue };
-                        if is_primary(module) {
-                            let in_compile = lists[0].contains(e);
-                            let in_runtime = lists[1].contains(e);
-                            primary_modules
-                                .entry(up.module.clone())
-                                .and_modify(|(c, r)| {
-                                    *c |= in_compile;
-                                    *r |= in_runtime;
-                                })
-                                .or_insert((in_compile, in_runtime));
-                        } else {
-                            if warned_non_primary.insert(module.clone()) {
-                                summary.warnings.push(format!(
-                                    "{}: {} is not the IntelliJ module of `{}` (that is {}), so IntelliJ uses scpk's compiled output for it; run `scpk compile` first, or set `ide.primary` in {}",
-                                    m.name,
-                                    module,
-                                    up.module,
-                                    primaries[up.module.as_str()].id,
-                                    slash_path(&Path::new(&ws.module(&up.module).map(|u| u.dir.clone()).unwrap_or_default()).join("scpk.yaml"))
-                                ));
-                            }
-                            let mod_out = VariantOut::new(root, module);
-                            let mut roots = vec![mod_out.classes_for(*test)];
-                            let (label, res_dirs) = if *test {
-                                (format!("{module}:test"), up.all_test_resources())
-                            } else {
-                                (module.clone(), up.all_resources())
-                            };
-                            roots.extend(res_dirs.iter().map(|r| root.join(r)));
-                            module_libraries.push((label, roots, entry_scope(e)));
-                        }
-                    }
-                }
-            }
-        }
-        let modules: Vec<(String, Option<&'static str>)> =
-            primary_modules.into_iter().map(|(name, (c, r))| (name, scope(c, r))).collect();
+        let Dependencies { libraries, modules, module_libraries } =
+            dependencies(tc, v, &primaries, &mut summary.warnings)?;
         let opts = compiler_options(tc, v, false)?;
         if v.scala.is_some() {
             let mut params = profile_params(&opts);

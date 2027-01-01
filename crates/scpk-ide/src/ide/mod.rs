@@ -102,7 +102,7 @@ fn refresh_with(ws: &Workspace, lock: &ProjectedLock, what: RefreshOptions) -> R
             ));
         }
     }
-    let idea = what.idea && (ide.idea.unwrap_or(false) || idea::generated_before(&ws.root));
+    let idea = what.idea && !idea::linked(&ws.root) && (ide.idea.unwrap_or(false) || idea::generated_before(&ws.root));
     if !metals && !idea {
         return out;
     }

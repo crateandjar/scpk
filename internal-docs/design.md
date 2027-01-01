@@ -15,7 +15,7 @@
 | Question | Recommendation |
 |---|---|
 | Positioning | A **package-manager-first** workspace tool (pnpm/aube shaped) that also compiles, rather than a build tool that also resolves. bleep already ships much of the "fast build tool" half — see [§2](#2-landscape-and-what-bleep-already-did). |
-| Config layout | **Split**: root `scpk-workspace.yaml` (members, catalogs, policy, versioning) + one `scpk.yaml` per module (its deps, build settings, and planned `generators:`). Sharing via named **presets**. `scpk graph` / `scpk config --resolved` give back the single explicit view. |
+| Config layout | **Split**: root `scpk-workspace.yaml` (members, catalogs, policy, versioning) + one `scpk.yaml` per module (its deps, build settings, and planned `generators:`). Sharing via named **presets**. `scpk graph` / `scpk config` give back the single explicit view. |
 | Config format | YAML with a published JSON Schema; unknown keys are errors with did-you-mean (pnpm 12 behaviour). |
 | CLI language | **Rust.** It owns everything that does not need a JVM: config, graph, hashing, no-op detection, lockfile fetch, cache restore, reporting. |
 | Compiler side | A **Scala JVM worker** (“`scpkd`”) that embeds **Zinc 2.1** directly — *not* Bloop. Narrow protocol: compile/test/run requests in, structured events out. All scheduling stays in Rust. |
@@ -179,7 +179,7 @@ The existing scpk fetcher handles the entire projection if a repository needs cr
 
 | | Single root (sbt, bleep, Mill YAML) | Split (pnpm, Cargo, aube) |
 |---|---|---|
-| “Show me the whole build” | One file | Needs a command (`scpk graph`, `scpk config --resolved`) |
+| “Show me the whole build” | One file | Needs a command (`scpk graph`, `scpk config`) |
 | Locality / ownership | Everything in one hot file: merge conflicts, CODEOWNERS can't be scoped | Deps sit next to code; CODEOWNERS per module; less churn on a shared file |
 | Agents | Must edit a large shared file | Edit the module they are working in |
 | Moving or copying a module | Edit two places | Move a directory |
@@ -1314,7 +1314,10 @@ So the downgrade is mostly **server quality plus IntelliJ's weaker BSP sync UX**
      - Files are written `0644` (a replaced file keeps its mode), and only when their content changes.
      - After `scpk ide idea` has run once (or always, with `ide: {idea: true}`), the same automatic refreshes as for Metals regenerate the files, with cached sources jars only.
    - **Live refresh check (IntelliJ IDEA 2026.3.2 on macOS).** In a fresh standalone Scala 3.9.0 project, adding `org.typelevel::cats-core: 2.13.0` and running `scpk install` with separate project library files left both new libraries missing from External Libraries, even after Reload All from Disk. With inline libraries, IDEA scanned the Cats Core and Kernel roots, completed `import cats.Funct` to `import cats.Functor`, and resolved the declaration to the expected JAR. The [multi-module check](../benchmarks/idea-libraries.md) covers transitive dependencies, module isolation, indexing and memory.
-3. **[Native IntelliJ ExternalSystem plugin (#284)](https://github.com/crateandjar/scpk/issues/284).** IntelliJ will manage import and reload using the [versioned project model (#287)](https://github.com/crateandjar/scpk/issues/287). Keep CLI and plugin releases independent.
+3. **[Native IntelliJ External System plugin](intellij.md) (local preview).** Keep the Kotlin plugin in `intellij/` with independent builds and releases. IntelliJ owns project sync. Use scpk for build actions initially and keep JPS outputs separate.
+   - Import a versioned snapshot from `scpk ide model --json`. Share the target and classpath logic with BSP and the native generator. Use `scpk config --json` for effective settings and their sources.
+   - Track workspace membership, manifests, delegated files and the lock. Protect linked projects from automatic XML regeneration, including installs from a terminal.
+   - Expose all variants in the tool window while indexing each module's primary variant. Follow settings and dependencies to their declarations and preview changes across consumers.
 
 ### 10.3 BSP scope
 

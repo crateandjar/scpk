@@ -4,6 +4,12 @@ Generate IDE project files and connection configurations (`.metals/mbt.json` for
 
 See [Metals](/ide/metals), [Build Server Protocol (BSP)](/ide/bsp), and [IntelliJ IDEA](/ide/intellij) for ownership rules and details.
 
+## IntelliJ plugin import
+
+`scpk ide model --json` resolves the workspace and returns a versioned [import snapshot](/cli/#versioned-json-contracts) with all variants and the primary IDE classpaths. It uses cached sources and skips generators and IDE file writers. Normal resolution can update the lock. Use `--frozen` to require a current lock.
+
+The plugin passes `--link` to suspend generated IDEA XML in this checkout. Use the plugin's **Unlink** action to resume XML generation. If the plugin is unavailable, `scpk ide unlink` removes only the CLI marker.
+
 ## Examples
 
 ```bash
@@ -27,6 +33,8 @@ Set up IDE integration (Metals v2, BSP, or native IntelliJ `.idea/` files). A no
 Usage: scpk ide [OPTIONS] <COMMAND>
 
 Commands:
+  model      Print the versioned project model for native IntelliJ import as JSON
+  unlink     Allow IDEA XML generation again after unlinking the plugin in this checkout
   metals-v2  Write `.metals/mbt.json`, the build description Metals v2 reads
   bsp        Write `.bsp/scpk.json` (pointing at this scpk binary), so Metals v1, IntelliJ BSP, and other BSP clients find `scpk`. A non-frozen `scpk install` keeps it up to date afterwards
   idea       Write native IntelliJ project files in `.idea/`: one module per scpk module (its `ide.primary` variant), libraries, Scala SDKs and the project JDK
@@ -93,6 +101,38 @@ Options:
       --no-daemon          Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)
   -F, --filter <SELECTOR>  Select modules/variants with pnpm-style selectors (repeatable): `core`, `core...`, `...core`, `core@jvm-3`, `./modules/**`, `[origin/main]`, `!core`
       --frozen             
+  -h, --help               Print help
+```
+
+### `scpk ide model --help`
+
+```text
+Print the versioned project model for native IntelliJ import as JSON
+
+Usage: scpk ide model [OPTIONS]
+
+Options:
+  -C, --dir <DIR>          Run as if started in this directory
+      --frozen             Require a current lock. Missing locked artifacts may still be downloaded
+      --json               Machine-readable JSON output (including errors)
+      --link               Link this checkout to the plugin after successful model preparation, suppressing IDEA XML generation
+      --no-daemon          Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)
+  -F, --filter <SELECTOR>  Select modules/variants with pnpm-style selectors (repeatable): `core`, `core...`, `...core`, `core@jvm-3`, `./modules/**`, `[origin/main]`, `!core`
+  -h, --help               Print help
+```
+
+### `scpk ide unlink --help`
+
+```text
+Allow IDEA XML generation again after unlinking the plugin in this checkout
+
+Usage: scpk ide unlink [OPTIONS]
+
+Options:
+  -C, --dir <DIR>          Run as if started in this directory
+      --json               Machine-readable JSON output (including errors)
+      --no-daemon          Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)
+  -F, --filter <SELECTOR>  Select modules/variants with pnpm-style selectors (repeatable): `core`, `core...`, `...core`, `core@jvm-3`, `./modules/**`, `[origin/main]`, `!core`
   -h, --help               Print help
 ```
 <!-- END:CLI:ide -->

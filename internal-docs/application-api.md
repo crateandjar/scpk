@@ -51,6 +51,7 @@ the frontend has no such operation.
 | `compile`, `test` | `compile`, `test` | `build::execute` |
 | `ci`, `test --print-command` | — | `build::execute`, `build::preview_test` |
 | `run`, `console` including previews | — | `launch::prepare` |
+| `ide model`, `ide unlink` | — | `ide::{model, unlink}` |
 | `ide metals-v2`, `ide bsp`, `ide idea` | — | `ide::{metals, setup_bsp, idea}` |
 | `doctor`, `worktree add`, `worktree prune` | — | `doctor::run`, `worktree::{add, prune}` |
 | `daemon ls`, `stop`, `logs`, `top`, internal `serve` | — | `daemon::{list, stop, logs, collect_snapshot, serve}` |

@@ -597,6 +597,17 @@ pub(super) enum ImportSource {
 
 #[derive(Debug, Subcommand)]
 pub(super) enum IdeTarget {
+    /// Print the versioned project model for native IntelliJ import as JSON.
+    Model {
+        /// Require a current lock. Missing locked artifacts may still be downloaded.
+        #[arg(long)]
+        frozen: bool,
+        /// Link this checkout to the plugin after successful model preparation, suppressing IDEA XML generation.
+        #[arg(long)]
+        link: bool,
+    },
+    /// Allow IDEA XML generation again after unlinking the plugin in this checkout.
+    Unlink,
     /// Write `.metals/mbt.json`, the build description Metals v2 reads.
     MetalsV2 {
         /// Write the file here instead (e.g. `"$MBT_OUTPUT_FILE"` in a Metals `*.mbt.sh`
