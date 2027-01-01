@@ -142,6 +142,7 @@ fn cache_key(fixture: &str, fixture_src: &Path) -> String {
         "../scpk-resolve/src/install/plan.rs",
         "../scpk-resolve/src/install/mod.rs",
         "../scpk-model/src/natives.rs",
+        "../scpk-runtime/src/scope.rs",
         "../scpk-runtime/src/system.rs",
         "../scpk-resolve/src/resolver/mod.rs",
         "../scpk-resolve/src/resolver/routing.rs",

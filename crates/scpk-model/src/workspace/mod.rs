@@ -226,7 +226,7 @@ impl Variant {
     }
 }
 
-pub use scpk_runtime::lockfile::Scope;
+pub use scpk_runtime::scope::Scope;
 
 /// Which manifest key a dependency belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]

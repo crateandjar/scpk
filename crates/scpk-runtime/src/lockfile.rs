@@ -7,26 +7,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub enum Scope {
-    Compile,
-    Provided,
-    Runtime,
-    Test,
-}
-
-impl Scope {
-    /// The manifest key listing dependencies of this scope.
-    pub fn key(self) -> &'static str {
-        match self {
-            Scope::Compile => "dependencies",
-            Scope::Provided => "providedDependencies",
-            Scope::Runtime => "runtimeDependencies",
-            Scope::Test => "testDependencies",
-        }
-    }
-}
+use crate::scope::Scope;
 
 pub const LOCK_FILE: &str = "scpk-lock.yaml";
 /// Default for new workspaces. Version 2 is opt-in and retained across edits.
