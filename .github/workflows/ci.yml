@@ -1,8 +1,6 @@
 name: ci
 on:
   pull_request:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
@@ -53,6 +51,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Record runner and simulate a change
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          nproc
+          free -h
+          case "$ATTEMPT" in
+            1) echo 'Seed run' ;;
+            2) echo '// Benchmark CLI edit' >> crates/scpk/src/main.rs ;;
+            *) echo '// Benchmark shared edit' >> crates/scpk-fs/src/lib.rs ;;
+          esac
       - name: Check Rust toolchain matches mise.toml
         run: |
           python3 - << 'PY'
@@ -109,9 +118,10 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-about@0.9.3
-      - name: Check third-party license notices
+      - name: Fetch
+        run: cargo fetch --locked
+      - name: Licenses
         run: |
-          cargo fetch --locked
           cargo about generate --locked --fail -o "$RUNNER_TEMP/THIRD-PARTY-LICENSES" about.hbs
           test -s "$RUNNER_TEMP/THIRD-PARTY-LICENSES"
 
@@ -125,6 +135,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Record runner and simulate a change
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          nproc
+          free -h
+          case "$ATTEMPT" in
+            1) echo 'Seed run' ;;
+            2) echo '// Benchmark CLI edit' >> crates/scpk/src/main.rs ;;
+            *) echo '// Benchmark shared edit' >> crates/scpk-fs/src/lib.rs ;;
+          esac
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           install_args: rust mr-boxington aqua:nextest-rs/nextest/cargo-nextest
@@ -134,108 +155,185 @@ jobs:
           incremental: false
       - run: mise run test-pr
 
-  # Main runs the full suite, including the unit tests. Hashing keeps expensive
-  # integration tests on stable shards as the suite grows.
-  # Run packaging on shard 1 and the JVM suites on the lightest shard (3).
-  test:
+  # Temporary draft. Attempt 1 seeds PR-scoped caches, 2 changes a CLI leaf,
+  # and 3 changes the lowest workspace crate. No production cache writes.
+  combined:
     needs: contracts
-    if: github.event_name == 'push' && needs.contracts.outputs.docs_only != 'true'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    name: ${{ matrix.platform }}-${{ matrix.role }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
-    steps:
+        include:
+          - {platform: gh, runner: ubuntu-24.04-arm, role: both}
+          - {platform: bs, runner: blacksmith-4vcpu-ubuntu-2404-arm, role: both}
+          - {platform: bs8, runner: blacksmith-8vcpu-ubuntu-2404-arm, role: both}
+          - {platform: disk, runner: blacksmith-4vcpu-ubuntu-2404-arm, role: both}
+    steps: &benchmark
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Record runner and simulate a change
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          nproc
+          free -h
+          case "$ATTEMPT" in
+            1) echo 'Seed run' ;;
+            2) echo '// Benchmark CLI edit' >> crates/scpk/src/main.rs ;;
+            *) echo '// Benchmark shared edit' >> crates/scpk-fs/src/lib.rs ;;
+          esac
+      - name: Check Rust toolchain matches mise.toml
+        if: matrix.role != 'tests'
+        run: |
+          python3 - << 'PY'
+          import pathlib, re, tomllib
+
+          mise_text = pathlib.Path("mise.toml").read_text()
+          mise = tomllib.loads(mise_text)
+          tc = tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text())
+
+          rust = mise.get("tools", {}).get("rust")
+          assert isinstance(rust, dict), "mise.toml: [tools].rust must be a table"
+          mise_ver = rust.get("version")
+          tc_ver = tc.get("toolchain", {}).get("channel")
+          assert mise_ver == tc_ver, f"Rust version mismatch: mise.toml={mise_ver!r} vs rust-toolchain.toml={tc_ver!r}"
+
+          mise_comps = sorted(c.strip() for c in rust.get("components", "").split(",") if c.strip())
+          tc_comps = sorted(tc.get("toolchain", {}).get("components", []))
+          assert mise_comps == tc_comps, f"Rust components mismatch: mise.toml={mise_comps!r} vs rust-toolchain.toml={tc_comps!r}"
+
+          assert rust.get("mr_boxington") is True, "mise.toml: [tools].rust must set mr_boxington = true"
+          mbx = mise.get("tools", {}).get("mr-boxington")
+          assert isinstance(mbx, str) and re.fullmatch(r"\d+\.\d+\.\d+", mbx), (
+              f"mise.toml: [tools].mr-boxington must be pinned to an exact x.y.z version (got {mbx!r})"
+          )
+
+          # release.yml parses the Rust version from mise.toml with sed.
+          m = re.search(r'^rust = \{ version = "([^"]+)"', mise_text, re.MULTILINE)
+          assert m and m.group(1) == mise_ver, "mise.toml: keep `rust = { version = \"...\"` first on the line for release.yml"
+
+          ca_mise = mise.get("tools", {}).get("github:EmbarkStudios/cargo-about")
+          ca_ci = re.search(r"tool:\s*cargo-about@([^\s#]+)", pathlib.Path(".github/workflows/ci.yml").read_text())
+          ca_rel = re.search(r"tool:\s*cargo-about@([^\s#]+)", pathlib.Path(".github/workflows/release.yml").read_text())
+          assert ca_mise and ca_ci and ca_rel and ca_mise == ca_ci.group(1) == ca_rel.group(1), (
+              f"cargo-about version mismatch: mise.toml={ca_mise!r}, "
+              f"ci.yml={ca_ci and ca_ci.group(1)!r}, release.yml={ca_rel and ca_rel.group(1)!r}"
+          )
+          PY
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          # The live sbt import test needs the launcher on PATH.
-          # Only the cache interoperability tests need cs. Nextest hashes them
-          # to shards 1 and 3. Update this if their names or the shard count change.
-          install_args: rust mr-boxington java sbt aqua:nextest-rs/nextest/cargo-nextest ${{ matrix.shard != 2 && 'coursier' || '' }}
-      # All shards build the same test binaries. Only test execution is partitioned.
+          install_args: rust mr-boxington arbitre shellcheck aqua:nextest-rs/nextest/cargo-nextest
+      - name: Check lock
+        if: matrix.role != 'tests'
+        run: mise lock --check --platform linux-arm64,linux-x64,macos-arm64
+      - name: Lint scripts
+        if: matrix.role != 'tests'
+        run: mise run --skip-tools lint-ci
       - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
+        if: matrix.platform != 'disk'
         with:
-          cache-generation: scpk-test-v2
+          cache-generation: scpk-probe-${{ github.run_id }}-${{ matrix.platform == 'gh' && 'gh' || 'bs' }}
           incremental: false
-      # Persist HTTPS dependencies and fixture locks only. Local HTTP fixture servers
-      # reuse ephemeral ports and may serve different bytes at the same Maven URL.
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+          save-on-pull-request: ${{ github.run_attempt == '1' && matrix.platform != 'bs8' }}
+      - name: Mount snapshot
+        if: matrix.platform == 'disk'
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
-          path: |
-            ~/.cache/scpk/test-cache/coursier-cache/https
-            ~/.cache/scpk/test-cache/fixture-locks
-          key: test-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ matrix.shard }}-${{ hashFiles('Cargo.lock', 'crates/scpk/tests/**', 'crates/scpk-resolve/src/install/**', 'crates/scpk-model/src/lockfile.rs', 'crates/scpk-model/src/natives.rs', 'crates/scpk-model/src/system.rs', 'worker/deps/**') }}
-          restore-keys: |
-            test-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ matrix.shard }}-
-            test-cache-v3-${{ runner.os }}-${{ runner.arch }}-
-      # Shard 3 always runs the shared protocol suites. Other shards reuse a cache
-      # hit because the helper JARs depend only on worker/ sources. Exclude build output
-      # so the cache's post-build hash matches its initial key.
-      - id: worker-jars
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: worker/target/embed-helpers
-          key: worker-jars-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/**', '!worker/**/target/**', '!worker/.bsp/**', '!worker/.scpk/**') }}
-      # Project Leyden AOT caches for compile-worker (JDK 25+), keyed by runner
-      # OS/arch, resolved JDK release file, and worker inputs.
-      - id: jdk-id
+          key: scpk-ci-probe-${{ github.run_id }}
+          path: ~/.scpk-probe
+          commit: ${{ github.run_attempt == '1' }}
+      - name: Point Cargo at the mounted target and registry
+        if: matrix.platform == 'disk'
         run: |
-          java_bin="$(readlink -f "$(command -v java)")"
-          jdk_home="$(dirname "$(dirname "$java_bin")")"
-          echo "hash=$(sha256sum "$jdk_home/release" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+          {
+            echo "CARGO_TARGET_DIR=$HOME/.scpk-probe/target"
+            echo "CARGO_HOME=$HOME/.scpk-probe/cargo"
+            echo "CARGO_INCREMENTAL=0"
+            echo "MBX_DISABLE=1"
+          } >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, subprocess
+          state = pathlib.Path.home()/'.scpk-probe'/'source.json'
+          previous = json.loads(state.read_text()) if state.exists() else {}
+          files = {}
+          for name in subprocess.check_output(['git','ls-files','-z']).decode().split(chr(0)):
+              if not name:
+                  continue
+              path = pathlib.Path(name)
+              if path.is_symlink() or not path.is_file():
+                  continue
+              digest = hashlib.sha256(path.read_bytes()).hexdigest()
+              if name in previous and previous[name][0] == digest:
+                  os.utime(path, ns=(path.stat().st_atime_ns, previous[name][1]))
+              files[name] = [digest, path.stat().st_mtime_ns]
+          print('Snapshot files:', len(previous), 'new or changed:', sum(v != previous.get(k) for k,v in files.items()))
+          if not previous:
+              state.write_text(json.dumps(files))
+          PY
+      - name: Format
+        if: matrix.role != 'tests'
+        run: cargo fmt --check
+      - name: Check
+        if: matrix.role != 'tests'
+        run: cargo check --locked -p scpk
+      - name: Clippy
+        if: matrix.role != 'tests'
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Tests
+        if: matrix.role != 'lint'
+        run: mise run --skip-tools test-pr
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        if: matrix.role != 'tests'
         with:
-          path: ~/.cache/scpk/aot
-          key: aot-${{ runner.os }}-${{ runner.arch }}-${{ steps.jdk-id.outputs.hash }}-${{ hashFiles('mise.toml', 'worker/**', '!worker/**/target/**', '!worker/.bsp/**', '!worker/.scpk/**') }}
-          restore-keys: |
-            aot-${{ runner.os }}-${{ runner.arch }}-${{ steps.jdk-id.outputs.hash }}-
-            aot-${{ runner.os }}-${{ runner.arch }}-
-      # The bootstrap script checks the archive against its pin on every use.
-      - name: Cache the scpk bootstrap archive
-        if: matrix.shard == 3 || steps.worker-jars.outputs.cache-hit != 'true'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/scpk/bootstrap/*.tar.gz
-          key: scpk-bootstrap-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/bootstrap/SHA256SUMS') }}
-      # The bootstrap CLI embeds different JARs from the checkout. Keep its
-      # classpath (including mtimes) with its AOT archive, separate from nextest.
-      - name: Cache worker dependencies and bootstrap AOT
-        if: matrix.shard == 3 || steps.worker-jars.outputs.cache-hit != 'true'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.cache/scpk/worker/coursier
-            ~/.cache/scpk/worker/helpers/*.jar
-            ~/.cache/scpk/worker/aot/*.aot
-          key: worker-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.jdk-id.outputs.hash }}-${{ hashFiles('worker/scpk-lock.yaml', 'worker/bootstrap/SHA256SUMS') }}
-      - name: Build the JVM helpers
-        if: matrix.shard == 3 || steps.worker-jars.outputs.cache-hit != 'true'
-        run: SCPK_CACHE_DIR="$HOME/.cache/scpk/worker" COURSIER_CACHE="$HOME/.cache/scpk/worker/coursier" worker/build.sh
-      - name: Test the Scala and Java helpers
-        if: matrix.shard == 3
-        run: SCPK_CACHE_DIR="$HOME/.cache/scpk/worker" COURSIER_CACHE="$HOME/.cache/scpk/worker/coursier" worker/bootstrap/scpk test --frozen
-      - run: SCPK_AOT_DIR="$HOME/.cache/scpk/aot" cargo nextest run --locked -P ci --no-fail-fast --partition hash:${{ matrix.shard }}/${{ strategy.job-total }}
-      # Exercise real delivery tools once, reusing the compiled CLI and helpers.
-      - name: Provision Jib CLI and nFPM
-        if: matrix.shard == 1
-        working-directory: ${{ runner.temp }}
+          tool: cargo-about@0.9.3
+      - name: Fetch
+        if: matrix.role != 'tests'
+        run: cargo fetch --locked
+      - name: Licenses
+        if: matrix.role != 'tests'
         run: |
-          curl -fsSL --retry 3 -o jib.zip https://github.com/GoogleContainerTools/jib/releases/download/v0.14.0-cli/jib-jre-0.14.0.zip
-          echo 'd78584f989f4400a21f7ac5cb2dc12c9d896b8f108fb3b90d412b265dfea4968  jib.zip' | sha256sum --check
-          unzip -q jib.zip
-          curl -fsSL --retry 3 -o nfpm.tar.gz https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_arm64.tar.gz
-          echo 'c8fbda66464c76d0dff238ac6edbca5d818c14b333a10611f7dd9a492b7cefde  nfpm.tar.gz' | sha256sum --check
-          mkdir tools
-          tar -xzf nfpm.tar.gz -C tools nfpm
-          echo "$PWD/jib-0.14.0/bin" >> "$GITHUB_PATH"
-          echo "$PWD/tools" >> "$GITHUB_PATH"
-      - name: Verify app image, OCI layout and Debian package
-        if: matrix.shard == 1
-        run: |
-          # Nextest builds the CLI for integration tests, even when partitioned.
-          export SCPK_WORKER_JAR="$PWD/worker/target/embed-helpers/scpk-compile-worker.jar"
-          SCPK="$(realpath "${CARGO_TARGET_DIR:-target}/debug/scpk")" python3 -B examples/packaging/smoke.py
+          cargo about generate --locked --fail -o "$RUNNER_TEMP/THIRD-PARTY-LICENSES" about.hbs
+          test -s "$RUNNER_TEMP/THIRD-PARTY-LICENSES"
+      - name: Snapshot size
+        if: matrix.platform == 'disk'
+        run: du -sh "$HOME/.scpk-probe"/*
+
+  split_lint:
+    if: github.run_attempt != '1'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    name: ${{ matrix.platform }}-${{ matrix.role }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: gh, runner: ubuntu-24.04-arm, role: lint}
+          - {platform: bs, runner: blacksmith-4vcpu-ubuntu-2404-arm, role: lint}
+    steps: *benchmark
+
+  split_tests:
+    if: github.run_attempt != '1'
+    needs: contracts
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    name: ${{ matrix.platform }}-${{ matrix.role }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: gh, runner: ubuntu-24.04-arm, role: tests}
+          - {platform: bs, runner: blacksmith-4vcpu-ubuntu-2404-arm, role: tests}
+    steps: *benchmark
+
+  cleanup:
+    needs: [combined]
+    if: always() && github.run_attempt == '3'
+    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
+    timeout-minutes: 5
+    steps:
+      - uses: useblacksmith/stickydisk-delete@b41313d28b8647d72114c9ba3c96bb04061562b6
+        with:
+          delete-key: scpk-ci-probe-${{ github.run_id }}
