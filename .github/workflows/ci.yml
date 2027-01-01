@@ -53,6 +53,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      # Compare the PR merge checkout to its base. Always check on main or an unknown base.
+      - name: Identify changes to license inputs
+        id: licenses
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git rev-parse -q --verify "$BASE^{commit}" >/dev/null &&
+             git diff --quiet --no-renames "$BASE" HEAD -- \
+               ':(glob)**/Cargo.toml' ':(glob)**/Cargo.lock' ':(glob)**/.cargo/**' \
+               ':(glob,icase)**/license*' ':(glob,icase)**/copying*' ':(glob,icase)**/notice*' \
+               about.toml about.hbs mise.toml mise.lock rust-toolchain.toml \
+               .github/workflows/ci.yml .github/workflows/release.yml; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Check Rust toolchain matches mise.toml
         run: |
           python3 - << 'PY'
@@ -96,20 +112,24 @@ jobs:
       - name: Check the tool lockfile
         run: mise lock --check --platform linux-arm64,linux-x64,macos-arm64
       - name: Lint GitHub workflows and scripts
-        run: mise run lint-ci
-      # Generations isolate fallback restores too. Keep the action's dependency-based keys.
+        run: mise run --skip-tools lint-ci
+      # Keep lint and test targets separate. The suffix lets main seed each
+      # incremental build from the previous non-incremental cache once.
       - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
           cache-generation: scpk-lint-v2
-          incremental: false
+          cache-key-suffix: inc
+          incremental: true
       - run: cargo fmt --check
       # Check the CLI without the extra dependency features enabled by tests.
       - run: cargo check --locked -p scpk
       - run: cargo clippy --all-targets -- -D warnings
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        if: steps.licenses.outputs.skip != 'true'
         with:
           tool: cargo-about@0.9.3
       - name: Check third-party license notices
+        if: steps.licenses.outputs.skip != 'true'
         run: |
           cargo fetch --locked
           cargo about generate --locked --fail -o "$RUNNER_TEMP/THIRD-PARTY-LICENSES" about.hbs
@@ -128,11 +148,13 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           install_args: rust mr-boxington aqua:nextest-rs/nextest/cargo-nextest
-      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
+      - &test-cache
+        uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
           cache-generation: scpk-test-v2
-          incremental: false
-      - run: mise run test-pr
+          cache-key-suffix: inc
+          incremental: true
+      - run: mise run --skip-tools test-pr
 
   # Main runs the full suite, including the unit tests. Hashing keeps expensive
   # integration tests on stable shards as the suite grows.
@@ -157,10 +179,7 @@ jobs:
           # to shards 1 and 3. Update this if their names or the shard count change.
           install_args: rust mr-boxington java sbt aqua:nextest-rs/nextest/cargo-nextest ${{ matrix.shard != 2 && 'coursier' || '' }}
       # All shards build the same test binaries. Only test execution is partitioned.
-      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
-        with:
-          cache-generation: scpk-test-v2
-          incremental: false
+      - *test-cache
       # Persist HTTPS dependencies and fixture locks only. Local HTTP fixture servers
       # reuse ephemeral ports and may serve different bytes at the same Maven URL.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
