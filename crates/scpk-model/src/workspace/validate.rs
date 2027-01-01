@@ -194,9 +194,9 @@ pub(super) fn validate_workspace(ctx: &Ctx, diags: &mut Diagnostics) {
         diags.push(ctx.in_ws(d));
     }
     let unsupported = [
-        (config.scpk.is_some(), "scpk", 53),
-        (config.versioning.is_some(), "versioning", 54),
-        (policy.security_bypass.is_some(), "policy.securityBypass", 53),
+        (config.scpk.is_some(), "scpk", 429),
+        (config.versioning.is_some(), "versioning", 433),
+        (policy.security_bypass.is_some(), "policy.securityBypass", 428),
     ];
     for (used, key, issue) in unsupported {
         if used {

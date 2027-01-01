@@ -20,9 +20,9 @@ const SCHEMAS_ONLY = args.has('--schemas-only') || args.has('--check-schemas')
 /** Reserved workspace keys fail validation. Module publishing metadata is preserved. */
 const PLANNED_KEYS = {
   workspace: {
-    scpk: { type: 'warning', label: 'Reserved (#53)' },
-    versioning: { type: 'warning', label: 'Reserved (#54)' },
-    'policy.securityBypass': { type: 'warning', label: 'Reserved (#53)' },
+    scpk: { type: 'warning', label: 'Reserved (#429)' },
+    versioning: { type: 'warning', label: 'Reserved (#433)' },
+    'policy.securityBypass': { type: 'warning', label: 'Reserved (#428)' },
   },
   module: {
     publish: { type: 'warning', label: 'Publishing planned (#54)' },

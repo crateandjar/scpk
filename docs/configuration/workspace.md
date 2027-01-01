@@ -47,11 +47,11 @@ The `scpk` version pin is reserved and fails validation today. Follow [CLI versi
 | `policy` | Policy | `{}` | — |
 | `presets` | map&lt;string, ModuleFile&gt; | `{}` | Named fragments that modules merge in with `extends:`. |
 | `repositories` | (`central` \| RepositoryDef)[] | `[]` | Maven repositories, in resolution order. Defaults to `[central]`. |
-| `scpk` | string \| integer | — | <Badge type="warning" text="Reserved (#53)" /> Pinned scpk version. |
+| `scpk` | string \| integer | — | <Badge type="warning" text="Reserved (#429)" /> Pinned scpk version. |
 | `settings` | map&lt;string, Settings&gt; | — | Named settings. Consumers request individual keys with `use`. |
 | `testWorkingDir` | `module` \| `workspace` | — | Default working directory for forked test JVMs: `module` (default) or `workspace` (workspace root). Modules and variants may override. |
 | `toolchain` | Toolchain | `{}` | — |
-| `versioning` | Versioning | — | <Badge type="warning" text="Reserved (#54)" /> — |
+| `versioning` | Versioning | — | <Badge type="warning" text="Reserved (#433)" /> — |
 <!-- END:SCHEMA:workspace-top -->
 
 ## `settings`
@@ -199,7 +199,7 @@ The reserved `policy.securityBypass` setting fails validation today. Follow [aud
 |---|---|---|---|
 | `minimumReleaseAge` | string | — | Require POM Last-Modified evidence at least this old, e.g. `1d`, `12h` or `30m`. |
 | `minimumReleaseAgeExclude` | ReleaseAgeExclude[] | — | Exempt concrete Maven modules, patterns or exact versions from the release-age policy. |
-| `securityBypass` | string | — | <Badge type="warning" text="Reserved (#53)" /> `advisory-fixed` (default) or `off`. |
+| `securityBypass` | string | — | <Badge type="warning" text="Reserved (#428)" /> `advisory-fixed` (default) or `off`. |
 | `versionConflicts` | VersionConflictPolicy | — | `error` (default), `warn`, or `off`: evictions that violate the evicted library's `info.versionScheme`. |
 <!-- END:SCHEMA:workspace-policy -->
 
