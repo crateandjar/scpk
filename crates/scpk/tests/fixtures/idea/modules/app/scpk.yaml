@@ -1,0 +1,12 @@
+mainClass: app.Main
+dependencies:
+  util: workspace:*
+testDependencies:
+  org.scalameta::munit: catalog
+use:
+  shared: [release]
+scalacOptions: [-deprecation]
+generators:
+  buildinfo:
+    inputs: [scpk.yaml]
+    run: ['sh', '-c', 'echo "object BuildInfo" > "$1/BuildInfo.scala"', 'generate', '${outDir}']

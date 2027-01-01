@@ -107,6 +107,7 @@ Use the release tag matching your scpk executable. In the [development schema di
 
 | Document | Schema under `schema/api` |
 | --- | --- |
+| [IntelliJ import snapshot](/cli/ide) | `ide-model/v1.json` |
 | [Dependency inventory](/cli/deps), including `--locked` | `deps/v1.json` |
 | [Owner candidates](/cli/candidates) | `candidates/v1.json` |
 | [Available upgrades](/cli/outdated) | `outdated/v1.json` |

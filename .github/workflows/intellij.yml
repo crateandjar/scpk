@@ -1,0 +1,48 @@
+name: IntelliJ preview
+on:
+  pull_request:
+    paths: &inputs
+      - intellij/**
+      - schema/**
+      - crates/**
+      - worker/**
+      - Cargo.*
+      - mise.*
+      - .github/workflows/intellij.yml
+  push:
+    branches: [main]
+    paths: *inputs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: intellij-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: rust mr-boxington java
+          cache_save: ${{ github.event_name == 'push' }}
+      - name: Build the matching CLI
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_INCREMENTAL: 0
+        run: cargo build --locked -p scpk
+      - name: Test the importer and verify the distribution
+        working-directory: intellij
+        run: ./gradlew --no-daemon test buildPlugin verifyPluginProjectConfiguration verifyPlugin
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scpk-intellij
+          path: intellij/build/distributions/*.zip
+          if-no-files-found: error

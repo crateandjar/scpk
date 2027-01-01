@@ -1,6 +1,20 @@
 # IntelliJ IDEA
 
-`scpk` can populate native IntelliJ IDEA project files directly into `.idea/`—or integrate over [BSP](/ide/bsp).
+Choose the scpk plugin preview, generated project files or [BSP](/ide/bsp). Use one importer per checkout.
+
+## Plugin preview
+
+Build the plugin and CLI from the same checkout using the [plugin build instructions](https://github.com/crateandjar/scpk/blob/main/intellij/README.md). The preview has been tested with IDEA 2026.3.2 and Scala plugin 2026.3.845.
+
+1. Choose **Settings → Plugins → ⚙ → Install Plugin from Disk** and select the ZIP from `intellij/build/distributions/`.
+2. Open a trusted workspace root. For the first import, use a fresh checkout or unlink an existing BSP project.
+3. Open **View → Tool Windows → scpk**, choose **CLI…** and enter the absolute path to your matching scpk binary. Choose **Link project**. This can update the lock and download dependencies.
+
+IDEA indexes each module's [primary variant](#cross-built-modules-ide-primary). In **Workspace**, use **Locate file** to select its module or select a different variant to compile, run, test or package. Use **Settings** to trace shared values and **Compare** to inspect variant differences. Use **Save** for an editable run configuration. **Dependencies** shows incoming and outgoing workspace dependencies and indexed libraries. **Runtime** shows shared daemon metrics on demand.
+
+Use Go to Declaration on `workspace:*` and catalog values in linked YAML files. Changes to known manifests, includes and the lock participate in IDEA's reload tracking. Saved catalog changes and module additions trigger another sync. Use **Reload** to retry manually. **Frozen lock** prevents sync from updating the lock.
+
+Linking writes `.scpk/intellij-linked` after successful IDEA import. While the marker is present, terminal installs skip IDEA XML refresh and `scpk ide idea` refuses to generate files, even with `--force`. Existing XML files remain on disk. Choose **Unlink** before switching back to XML generation. If the plugin is unavailable, disable it and run `scpk ide unlink` in that checkout.
 
 ## Native `.idea/` generation (`scpk ide idea`)
 

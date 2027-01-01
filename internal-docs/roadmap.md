@@ -22,7 +22,7 @@ scpk owns the workspace graph, dependency locks, compilation, tests, module gene
 ## Editors
 
 - [Metadata-first IDE integration](https://github.com/crateandjar/scpk/milestone/12) keeps [Metals, BSP and IntelliJ metadata (#355)](https://github.com/crateandjar/scpk/issues/355) usable on a fresh checkout and during a build. Verify generated sources, reloads, navigation, diagnostics and cancellation in real editor sessions.
-- [IntelliJ IDEA Plugin](https://github.com/crateandjar/scpk/milestone/9) delivers [native import and target actions (#284)](https://github.com/crateandjar/scpk/issues/284) using the shared project model. Release the plugin independently of the CLI. Retain generated XML and BSP for existing users.
+- [IntelliJ IDEA Plugin](https://github.com/crateandjar/scpk/milestone/9) has a [local preview](../intellij/README.md) and a [design plan](intellij.md) for [native import and target actions (#284)](https://github.com/crateandjar/scpk/issues/284) using the shared project model. Release the plugin independently of the CLI. Retain generated XML and BSP for existing users.
 
 ## Migration and CI
 

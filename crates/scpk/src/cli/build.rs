@@ -115,6 +115,23 @@ pub(super) fn launch(
 
 pub(super) fn ide(start: &Path, json: bool, target: IdeTarget) -> Result<(), Failure> {
     match target {
+        IdeTarget::Model { frozen, link } => {
+            let model = ide::model(start, frozen, link).map_err(Failure::Report)?;
+            render::print_json(&model)?;
+            Ok(())
+        }
+        IdeTarget::Link | IdeTarget::Unlink => {
+            let linked = matches!(target, IdeTarget::Link);
+            if linked { ide::link(start) } else { ide::unlink(start) }.map_err(Failure::Report)?;
+            if json {
+                render::print_json(&serde_json::json!({"linked":linked}))?;
+            } else if linked {
+                println!("IntelliJ plugin linked");
+            } else {
+                println!("IntelliJ plugin link removed");
+            }
+            Ok(())
+        }
         IdeTarget::MetalsV2 { output, write_importer, force, sources, frozen } => {
             let opts = ide::MetalsRequest { output, write_importer, force, sources: sources.options(), frozen };
             let s = ide::metals(start, opts, render::report_ensure).map_err(Failure::Report)?;

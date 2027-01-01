@@ -1,0 +1,409 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Model",
+  "type": "object",
+  "properties": {
+    "automaticIdeaXml": {
+      "type": "boolean"
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "cliVersion": {
+      "type": "string"
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Edge"
+      }
+    },
+    "javaHome": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "jdk": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "libraries": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Library"
+      }
+    },
+    "lockDigest": {
+      "type": "string"
+    },
+    "manifests": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "moduleGlobs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "modules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Module"
+      }
+    },
+    "root": {
+      "type": "string"
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "format": "uint32",
+      "const": 1,
+      "minimum": 0
+    },
+    "sdks": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Sdk"
+      }
+    },
+    "snapshot": {
+      "type": "string"
+    },
+    "sourceDirs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "system": {
+      "type": "string"
+    },
+    "variants": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Target"
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "cliVersion",
+    "snapshot",
+    "capabilities",
+    "automaticIdeaXml",
+    "root",
+    "system",
+    "javaHome",
+    "jdk",
+    "manifests",
+    "moduleGlobs",
+    "lockDigest",
+    "sourceDirs",
+    "variants",
+    "edges",
+    "modules",
+    "libraries",
+    "sdks",
+    "warnings"
+  ],
+  "$defs": {
+    "ClasspathEntry": {
+      "description": "An artifact key, or a reference to an upstream workspace variant.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "module": {
+              "type": "string"
+            },
+            "test": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "module"
+          ]
+        }
+      ]
+    },
+    "Edge": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "targetTest": {
+          "type": "boolean"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "scope",
+        "targetTest"
+      ]
+    },
+    "Library": {
+      "type": "object",
+      "properties": {
+        "binaries": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sources": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "binaries",
+        "sources"
+      ]
+    },
+    "Module": {
+      "type": "object",
+      "properties": {
+        "classpaths": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ClasspathEntry"
+            }
+          }
+        },
+        "dir": {
+          "type": "string"
+        },
+        "excludes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "generated": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ideOutputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "javac": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "libraries": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "type": "string"
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "plugins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "release": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scala": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scalac": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "siblings": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "testResources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "testSources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "variant": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "dir",
+        "variant",
+        "scala",
+        "release",
+        "scalac",
+        "plugins",
+        "javac",
+        "sources",
+        "resources",
+        "testSources",
+        "testResources",
+        "generated",
+        "excludes",
+        "outputs",
+        "ideOutputs",
+        "classpaths",
+        "libraries",
+        "siblings"
+      ]
+    },
+    "Scope": {
+      "type": "string",
+      "enum": [
+        "compile",
+        "provided",
+        "runtime",
+        "test"
+      ]
+    },
+    "Sdk": {
+      "type": "object",
+      "properties": {
+        "bridge": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "compiler": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "compiler",
+        "bridge"
+      ]
+    },
+    "Target": {
+      "type": "object",
+      "properties": {
+        "hasTests": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "mainClass": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "module": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "primary": {
+          "type": "boolean"
+        },
+        "scala": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "testDirs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "module",
+        "platform",
+        "scala",
+        "primary",
+        "testDirs",
+        "hasTests",
+        "mainClass"
+      ]
+    }
+  }
+}

@@ -1,0 +1,9 @@
+modules: ['modules/*', '!modules/excluded']
+toolchain:
+  scala: catalog
+include:
+  pins.yaml: [catalog, catalogs.scala213, settings.base]
+settings:
+  shared:
+    use:
+      base: [release]

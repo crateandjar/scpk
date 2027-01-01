@@ -1,0 +1,39 @@
+<idea-plugin>
+  <id>dev.scpk.idea</id>
+  <name>scpk</name>
+  <vendor url="https://github.com/crateandjar/scpk">crateandjar</vendor>
+  <description>Import scpk workspaces, explore Scala and Java build targets, edit manifests and run scpk commands in IntelliJ IDEA.</description>
+  <depends>com.intellij.modules.platform</depends>
+  <depends>com.intellij.java</depends>
+  <depends>org.intellij.scala</depends>
+  <depends>org.jetbrains.plugins.yaml</depends>
+  <depends>com.intellij.modules.json</depends>
+  <extensions defaultExtensionNs="com.intellij">
+    <postStartupActivity implementation="dev.scpk.idea.RestoreLinks"/>
+    <registryKey key="SCPK.system.in.process" defaultValue="true" description="Resolve scpk projects in IDEA using the local scpk CLI"/>
+    <externalSystemManager implementation="dev.scpk.idea.Manager"/>
+    <projectService serviceImplementation="dev.scpk.idea.Settings"/>
+    <projectService serviceImplementation="dev.scpk.idea.Local"/>
+    <externalProjectDataService implementation="dev.scpk.idea.ScalaImport"/>
+    <configurationType implementation="dev.scpk.idea.ScpkType"/>
+    <gotoDeclarationHandler implementation="dev.scpk.idea.DeclarationsHandler"/>
+    <psi.referenceContributor language="yaml" implementation="dev.scpk.idea.YamlReferences"/>
+    <referencesSearch implementation="dev.scpk.idea.YamlUsages"/>
+    <annotator language="yaml" implementationClass="dev.scpk.idea.YamlDiagnostics"/>
+    <lang.documentationProvider language="yaml" implementationClass="dev.scpk.idea.YamlDocumentation"/>
+    <completion.contributor language="yaml" implementationClass="dev.scpk.idea.Suggestions"/>
+    <toolWindow id="scpk" anchor="right" icon="/icons/scpk.svg" factoryClass="dev.scpk.idea.Window"/>
+  </extensions>
+  <extensions defaultExtensionNs="JavaScript">
+    <JsonSchema.ProviderFactory implementation="dev.scpk.idea.Schemas"/>
+  </extensions>
+  <actions>
+    <group id="scpk.Tasks" text="scpk" popup="true">
+      <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+      <action id="scpk.Compile" class="dev.scpk.idea.CompileFile" text="scpk Compile Module"/>
+      <action id="scpk.CompileTests" class="dev.scpk.idea.CompileTests" text="scpk Compile Tests"/>
+      <action id="scpk.Test" class="dev.scpk.idea.TestFile" text="scpk Test Module"/>
+      <action id="scpk.Run" class="dev.scpk.idea.RunFile" text="scpk Run Module"/>
+    </group>
+  </actions>
+</idea-plugin>
