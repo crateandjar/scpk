@@ -1083,7 +1083,7 @@ The first compile in the new worktree is then an *incremental* compile of the di
 
 ## 8. Tasks, pipelines, filtering
 
-> The task and pipeline proposals below are historical. Use [`scpk ci`](../docs/cli/ci.md) and external workflows. [Compilation caching (#52)](https://github.com/crateandjar/scpk/issues/52) covers classes and Zinc analysis.
+> The task and pipeline proposals below are historical. Use [`scpk ci`](../docs/cli/ci.md) and external workflows. Track [local caching of classes and Zinc analysis (#421)](https://github.com/crateandjar/scpk/issues/421) and [signed remote transfer (#422)](https://github.com/crateandjar/scpk/issues/422) separately.
 
 We copy pnpm 12's semantics almost verbatim, so the docs can say "same as pnpm".
 

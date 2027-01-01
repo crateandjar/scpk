@@ -11,7 +11,7 @@ scpk owns the workspace graph, dependency locks, compilation, tests, module gene
 
 ## Languages and platforms
 
-- [First-class Java and Kotlin/JVM support](https://github.com/crateandjar/scpk/milestone/10) starts with [Java interoperability, JUnit Platform and a Java starter (#321)](https://github.com/crateandjar/scpk/issues/321). The Kotlin preview builds mixed Java/Kotlin modules. Incremental builds, processors and editor support follow. [Framework compatibility (#385)](https://github.com/crateandjar/scpk/issues/385) starts with a Spring Boot service and keeps framework tools outside the daemon.
+- [First-class Java and Kotlin/JVM support](https://github.com/crateandjar/scpk/milestone/10) starts with [Java interoperability, JUnit Platform and a Java starter (#321)](https://github.com/crateandjar/scpk/issues/321). The planned Kotlin/JVM preview will support [mixed Java/Kotlin modules (#331)](https://github.com/crateandjar/scpk/issues/331). Incremental builds, processors and editor support follow. [Framework compatibility (#385)](https://github.com/crateandjar/scpk/issues/385) starts with a Spring Boot service and keeps framework tools outside the daemon.
 - [Scala.js & Scala Native](https://github.com/crateandjar/scpk/milestone/14) tracks [cross-building (#46)](https://github.com/crateandjar/scpk/issues/46). Start with shared variant and lock support, then verify linking, execution and tests separately for JS and Native. Keep JVM as the default platform.
 
 ## Build infrastructure
@@ -31,7 +31,7 @@ scpk owns the workspace graph, dependency locks, compilation, tests, module gene
 
 ## Security and library releases
 
-- [Supply chain security & reproducibility](https://github.com/crateandjar/scpk/milestone/17) tracks [dependency audits, guarded fixes, publisher verification and CLI self-bootstrap (#53)](https://github.com/crateandjar/scpk/issues/53). Keep frozen installs independent of advisory lookups. Minimum release age and expiring exclusions already work.
+- [Supply chain security & reproducibility](https://github.com/crateandjar/scpk/milestone/17) covers [dependency audits (#427)](https://github.com/crateandjar/scpk/issues/427), [fixes and exemptions (#428)](https://github.com/crateandjar/scpk/issues/428), [CLI self-bootstrap (#429)](https://github.com/crateandjar/scpk/issues/429) and [publisher verification (#430)](https://github.com/crateandjar/scpk/issues/430). Keep frozen installs independent of advisory lookups. Minimum release age and expiring exclusions already work.
 - [Library publishing & release management](https://github.com/crateandjar/scpk/milestone/5) tracks [changesets, MiMa and TASTy-MiMa, version propagation and publishing (#54)](https://github.com/crateandjar/scpk/issues/54). Prove local Maven consumption before remote publication. Use keyless Sigstore by default and PGP where required. Verify a clean consumer after a signed multi-module release.
 
 ## Unscheduled ideas

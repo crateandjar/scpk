@@ -413,7 +413,9 @@ fn collect_raw_modules(
             warnings.push(ImportWarning {
                 scope: name.clone(),
                 message: "sbt `resourceGenerators` were detected and are not automatically imported".into(),
-                help: Some("declare resource generation under `generators:` in `scpk.yaml`".into()),
+                help: Some(
+                    "declare a generator with `outputKind: resources` under `generators:` in `scpk.yaml`".into(),
+                ),
             });
         }
         if proj.has_credentials {

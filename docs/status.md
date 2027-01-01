@@ -60,7 +60,7 @@ Each milestone has its own scope. The order below does not imply a release seque
 | --- | --- |
 | [Initial Release](https://github.com/crateandjar/scpk/milestone/7) | Ship [v0.1.0](https://github.com/crateandjar/scpk/issues/55), sign and notarize macOS binaries, then publish scpk in the mise/Aqua registry. |
 | [Windows Support](https://github.com/crateandjar/scpk/milestone/8) | Add a named-pipe daemon, Windows CI and release binaries. Windows currently uses foreground workers. |
-| [Java and Kotlin/JVM](https://github.com/crateandjar/scpk/milestone/10) | Extend Java support with JUnit Platform and a starter, add Kotlin/JVM builds and verify [JVM frameworks](https://github.com/crateandjar/scpk/issues/385). |
+| [Java and Kotlin/JVM](https://github.com/crateandjar/scpk/milestone/10) | Add JUnit Platform and a Java starter, then preview [mixed Java/Kotlin builds](https://github.com/crateandjar/scpk/issues/331). Follow with incremental builds, processors and editor support. Verify [JVM frameworks](https://github.com/crateandjar/scpk/issues/385) in parallel. |
 | [Scala.js & Scala Native](https://github.com/crateandjar/scpk/milestone/14) | Lock, link, run and test non-JVM targets. Only `jvm` builds work today. |
 | [Reusable JVM compilation engine](https://github.com/crateandjar/scpk/milestone/11) | Let other tools compile a resolved target incrementally without a scpk workspace. |
 | [Build performance & caching](https://github.com/crateandjar/scpk/milestone/15) | Reuse compiled classes and Zinc analysis across checkouts and CI jobs. [Dependency cache transfer](/cli/cache) already handles downloaded artifacts. |
