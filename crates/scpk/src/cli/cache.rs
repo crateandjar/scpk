@@ -94,7 +94,11 @@ pub(super) fn run(start: &Path, filter: &[String], json: bool, action: Action) -
     let mut out = io::stdout().lock();
     writeln!(out, "{}  {verb} {} files ({} bytes)", report.system, report.files, report.bytes)?;
     if report.present + report.missing + report.invalid > 0 {
-        writeln!(out, "{} already cached, {} missing, {} invalid", report.present, report.missing, report.invalid)?;
+        writeln!(
+            out,
+            "{} already cached, {} missing from export, {} invalid",
+            report.present, report.missing, report.invalid
+        )?;
     }
     writeln!(out, "Fingerprint  {}", report.fingerprint)?;
     Ok(out.flush()?)

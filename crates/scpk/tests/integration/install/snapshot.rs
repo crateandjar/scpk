@@ -61,6 +61,9 @@ fn cold_exact_and_fallback_keep_only_the_current_selection() {
     fs::write(cache.join("unrelated.jar"), b"keep").unwrap();
     assert_eq!(run(root, &cache, &export), plan);
     assert_eq!(walk(&snapshot).len(), 2);
+    // Re-export can reuse the verified payloads even with an empty Coursier cache.
+    assert_eq!(run(root, &fresh, &export), plan);
+    assert!(!fresh.exists());
     scpk_no_boot(root, &snapshot.join("nested")).arg("cache").args(restore).assert().failure();
     assert!(!snapshot.join("nested").exists());
     assert_eq!(run(root, &fresh, &restore), plan);
@@ -153,6 +156,8 @@ fn corrupt_payloads_are_misses_and_export_requires_verified_files() {
     run(root, &cache, &export);
     assert_eq!(run(root, &fresh, &restore)["files"], 1);
     assert_eq!(fs::read(jar).unwrap(), HELLO);
+    fs::write(&payload, b"short").unwrap();
+    assert_eq!(run(root, &cache, &restore)["invalid"], 1);
     fs::remove_file(&payload).unwrap();
     assert_eq!(run(root, &cache, &restore)["missing"], 1);
     fs::write(snapshot.join("mine"), b"keep").unwrap();

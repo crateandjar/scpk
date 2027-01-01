@@ -116,7 +116,7 @@ pub fn run(ws: &Workspace, lock: &ProjectedLock, operation: Operation) -> Result
             restore(&path, &root, &sources[0].dest, art).map_err(error)?
         };
         match outcome {
-            Outcome::Copied => {
+            Outcome::Included => {
                 report.files += 1;
                 report.bytes += pin.size;
             }
@@ -133,9 +133,14 @@ pub fn run(ws: &Workspace, lock: &ProjectedLock, operation: Operation) -> Result
 }
 
 fn export_file(sources: &[crate::fetch::FetchItem], path: &Path, art: &ArtifactLock) -> io::Result<Outcome> {
+    // A fallback export can already contain most of the selected payloads.
+    // Reuse only bytes that independently match the current lock.
+    if unavailable(path, art)?.is_none() && fs_util::sha256_file(path)? == art.sha256 {
+        return Ok(Outcome::Included);
+    }
     for source in sources {
-        if matches!(copy(&source.dest, path, art, true)?, Outcome::Copied) {
-            return Ok(Outcome::Copied);
+        if matches!(copy(&source.dest, path, art, true)?, Outcome::Included) {
+            return Ok(Outcome::Included);
         }
     }
     Err(io::Error::other("no verified cached copy for export\n  help: run `scpk install --frozen --verify` first"))
@@ -222,7 +227,7 @@ fn remove_stale(path: &Path) -> io::Result<()> {
 }
 
 enum Outcome {
-    Copied,
+    Included,
     Missing,
     Invalid,
     Present,
@@ -258,7 +263,7 @@ fn restore(source: &Path, root: &Path, dest: &Path, art: &ArtifactLock) -> io::R
             return Ok(Outcome::Present);
         }
         let outcome = copy(source, dest, art, false)?;
-        if matches!(outcome, Outcome::Copied) {
+        if matches!(outcome, Outcome::Included) {
             fs_util::remove_verdict(dest);
         }
         Ok(outcome)
@@ -305,7 +310,7 @@ fn copy(source: &Path, dest: &Path, art: &ArtifactLock, exporting: bool) -> io::
         return Ok(Outcome::Invalid);
     }
     tmp.persist(dest)?;
-    Ok(Outcome::Copied)
+    Ok(Outcome::Included)
 }
 
 #[cfg(test)]
