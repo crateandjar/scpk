@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use scpk_fs::{cache, fs_util};
-use scpk_model::lockfile::{ArtifactLock, LOCK_FILE, ProjectedLock};
+use scpk_model::lockfile::{LOCK_FILE, ProjectedLock};
 use scpk_model::workspace::Workspace;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -43,7 +43,7 @@ pub struct Report {
 #[derive(Serialize)]
 struct Pin<'a> {
     key: &'a str,
-    sha256: &'a str,
+    sha256: String,
     size: u64,
 }
 
@@ -72,7 +72,7 @@ pub fn run(ws: &Workspace, lock: &ProjectedLock, operation: Operation) -> Result
         if art.sha256.len() != 64 || !art.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(InstallError::Resolve(format!("{LOCK_FILE} has an invalid sha256 for {key}")));
         }
-        pins.push(Pin { key, sha256: &art.sha256, size: art.size });
+        pins.push(Pin { key, sha256: art.sha256.to_ascii_lowercase(), size: art.size });
     }
     let total = pins
         .iter()
@@ -99,7 +99,7 @@ pub fn run(ws: &Workspace, lock: &ProjectedLock, operation: Operation) -> Result
     };
     let failure = |e: io::Error| InstallError::Resolve(format!("{}: {e}", dir.display()));
     let root = cache::artifact_dir().map_err(failure)?;
-    let mut previous = prepare(&dir, &root, export).map_err(failure)?;
+    let (_export_lock, mut previous) = prepare(&dir, &root, export).map_err(failure)?;
     let (repos, _) = repositories(ws)?;
     let access = fetch::repo_access_map(&repos, None);
     for pin in pins {
@@ -109,11 +109,11 @@ pub fn run(ws: &Workspace, lock: &ProjectedLock, operation: Operation) -> Result
         let error = |e: io::Error| InstallError::Resolve(format!("{}: {e}", pin.key));
         let outcome = if export {
             previous.remove(&path);
-            export_file(&sources, &path, art).map_err(error)?
+            export_file(&sources, &path, &pin, lock.system()).map_err(error)?
         } else {
             // Use the current workspace and machine settings, never a path
             // supplied by the incoming directory.
-            restore(&path, &root, &sources[0].dest, art).map_err(error)?
+            restore(&path, &root, &sources[0].dest, &pin).map_err(error)?
         };
         match outcome {
             Outcome::Included => {
@@ -132,18 +132,20 @@ pub fn run(ws: &Workspace, lock: &ProjectedLock, operation: Operation) -> Result
     Ok(report)
 }
 
-fn export_file(sources: &[crate::fetch::FetchItem], path: &Path, art: &ArtifactLock) -> io::Result<Outcome> {
+fn export_file(sources: &[crate::fetch::FetchItem], path: &Path, pin: &Pin<'_>, system: &str) -> io::Result<Outcome> {
     // A fallback export can already contain most of the selected payloads.
     // Reuse only bytes that independently match the current lock.
-    if unavailable(path, art)?.is_none() && fs_util::sha256_file(path)? == art.sha256 {
+    if unavailable(path, pin)?.is_none() && fs_util::sha256_file(path)? == pin.sha256 {
         return Ok(Outcome::Included);
     }
     for source in sources {
-        if matches!(copy(&source.dest, path, art, true)?, Outcome::Included) {
+        if matches!(copy(&source.dest, path, pin, true)?, Outcome::Included) {
             return Ok(Outcome::Included);
         }
     }
-    Err(io::Error::other("no verified cached copy for export\n  help: run `scpk install --frozen --verify` first"))
+    Err(io::Error::other(format!(
+        "no verified cached copy for export\n  help: run `scpk install --frozen --verify --system {system}` first"
+    )))
 }
 
 /// Resolve aliases before creating either root. Canonicalizing just the
@@ -166,9 +168,34 @@ fn resolved_root(path: &Path) -> io::Result<PathBuf> {
     Err(io::Error::other("cannot resolve cache directory"))
 }
 
+// Protect the whole inventory, publication and pruning cycle, including
+// when multiple workspaces use the same directory through different paths.
+// Fail on contention to flag jobs that need separate upload directories.
+#[cfg(not(windows))]
+fn lock_export(dir: &Path) -> io::Result<File> {
+    let lock = File::open(dir)?;
+    lock.try_lock().map_err(|e| match e {
+        fs::TryLockError::WouldBlock => io::Error::other("another export is using this directory"),
+        fs::TryLockError::Error(e) => e,
+    })?;
+    Ok(lock)
+}
+
+#[cfg(windows)]
+const EXPORT_LOCK: &str = ".scpk-export.lock";
+
+#[cfg(windows)]
+fn lock_export(dir: &Path) -> io::Result<File> {
+    // Windows cannot lock a directory handle. Create exclusively and let
+    // the OS remove the marker on close, including after a process crash.
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x04000000;
+    File::options().write(true).create_new(true).custom_flags(FILE_FLAG_DELETE_ON_CLOSE).open(dir.join(EXPORT_LOCK))
+}
+
 /// Accept an empty directory or a previous export. Refuse to mix arbitrary
 /// files into an upload or recursively delete anything in a caller's directory.
-fn prepare(dir: &Path, cache: &Path, export: bool) -> io::Result<BTreeSet<PathBuf>> {
+fn prepare(dir: &Path, cache: &Path, export: bool) -> io::Result<(Option<File>, BTreeSet<PathBuf>)> {
     let mut previous = BTreeSet::new();
     let dir = dir.components().as_path();
     let resolved = resolved_root(dir)?;
@@ -180,17 +207,22 @@ fn prepare(dir: &Path, cache: &Path, export: bool) -> io::Result<BTreeSet<PathBu
         fs::create_dir_all(dir)?;
     }
     match dir.symlink_metadata() {
-        Err(e) if !export && e.kind() == io::ErrorKind::NotFound => return Ok(previous),
+        Err(e) if !export && e.kind() == io::ErrorKind::NotFound => return Ok((None, previous)),
         Err(e) => return Err(e),
         Ok(meta) if !meta.is_dir() => return Err(io::Error::other("expected a directory, refusing links")),
         _ => {}
     }
+    let guard = export.then(|| lock_export(dir)).transpose()?;
     if export {
         let prefix = format!("scpk-v{FORMAT}-");
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
             let name = entry.file_name();
             let name = name.to_str().unwrap_or_default();
+            #[cfg(windows)]
+            if name == EXPORT_LOCK {
+                continue;
+            }
             let payload = name
                 .strip_prefix(&prefix)
                 .is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
@@ -204,7 +236,7 @@ fn prepare(dir: &Path, cache: &Path, export: bool) -> io::Result<BTreeSet<PathBu
             previous.insert(entry.path());
         }
     }
-    Ok(previous)
+    Ok((guard, previous))
 }
 
 fn remove_stale(path: &Path) -> io::Result<()> {
@@ -233,8 +265,8 @@ enum Outcome {
     Present,
 }
 
-fn restore(source: &Path, root: &Path, dest: &Path, art: &ArtifactLock) -> io::Result<Outcome> {
-    if let Some(miss) = unavailable(source, art)? {
+fn restore(source: &Path, root: &Path, dest: &Path, pin: &Pin<'_>) -> io::Result<Outcome> {
+    if let Some(miss) = unavailable(source, pin)? {
         return Ok(miss);
     }
     // The configured cache root may itself be a link. Refuse redirects below
@@ -259,10 +291,10 @@ fn restore(source: &Path, root: &Path, dest: &Path, art: &ArtifactLock) -> io::R
     }
     let lock = fs_util::acquire(&lock_path).map_err(io::Error::other)?;
     let result = (|| {
-        if dest.try_exists()? && fs_util::sha256_file(dest)? == art.sha256 {
+        if dest.try_exists()? && fs_util::sha256_file(dest)? == pin.sha256 {
             return Ok(Outcome::Present);
         }
-        let outcome = copy(source, dest, art, false)?;
+        let outcome = copy(source, dest, pin, false)?;
         if matches!(outcome, Outcome::Included) {
             fs_util::remove_verdict(dest);
         }
@@ -272,22 +304,22 @@ fn restore(source: &Path, root: &Path, dest: &Path, art: &ArtifactLock) -> io::R
     result
 }
 
-fn unavailable(source: &Path, art: &ArtifactLock) -> io::Result<Option<Outcome>> {
+fn unavailable(source: &Path, pin: &Pin<'_>) -> io::Result<Option<Outcome>> {
     match source.symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Some(Outcome::Missing)),
         Err(e) => Err(e),
-        Ok(meta) if !meta.is_file() || meta.len() != art.size => Ok(Some(Outcome::Invalid)),
+        Ok(meta) if !meta.is_file() || meta.len() != pin.size => Ok(Some(Outcome::Invalid)),
         Ok(_) => Ok(None),
     }
 }
 
 /// Stream into a private sibling and verify the bytes actually copied. Never
 /// publish a partial file or trust the size of a cache hit as proof of identity.
-fn copy(source: &Path, dest: &Path, art: &ArtifactLock, exporting: bool) -> io::Result<Outcome> {
-    if let Some(miss) = unavailable(source, art)? {
+fn copy(source: &Path, dest: &Path, pin: &Pin<'_>, exporting: bool) -> io::Result<Outcome> {
+    if let Some(miss) = unavailable(source, pin)? {
         return Ok(miss);
     }
-    let mut input = File::open(source)?.take(art.size);
+    let mut input = File::open(source)?.take(pin.size);
     let mut tmp = tempfile::Builder::new()
         .prefix(TEMP_PREFIX)
         .rand_bytes(TEMP_RANDOM)
@@ -306,7 +338,7 @@ fn copy(source: &Path, dest: &Path, art: &ArtifactLock, exporting: bool) -> io::
         tmp.write_all(&buffer[..n])?;
         hash.update(&buffer[..n]);
     }
-    if tmp.as_file().metadata()?.len() != art.size || fs_util::hex(&hash.finalize()) != art.sha256 {
+    if tmp.as_file().metadata()?.len() != pin.size || fs_util::hex(&hash.finalize()) != pin.sha256 {
         return Ok(Outcome::Invalid);
     }
     tmp.persist(dest)?;
@@ -318,6 +350,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn exports_exclude_other_writers_until_pruning_finishes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("snapshot");
+        let cache = tmp.path().join("cache");
+        let (guard, _) = prepare(&dir, &cache, true).unwrap();
+        assert!(prepare(&dir.join("."), &cache, true).is_err());
+        assert!(prepare(&tmp.path().join("other"), &cache, true).is_ok());
+        drop(guard);
+        assert!(prepare(&dir, &cache, true).is_ok());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    }
+
+    #[test]
     fn export_recognizes_only_abandoned_snapshot_temporaries() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("snapshot");
@@ -326,23 +371,24 @@ mod tests {
         let part = dir.join(".scpk-snapshot-aBcD0123aBcD0123.part");
         let writer = File::create(&part).unwrap();
         writer.lock().unwrap();
-        let previous = prepare(&dir, &cache, true).unwrap();
+        let (guard, previous) = prepare(&dir, &cache, true).unwrap();
         assert_eq!(previous.first(), Some(&part));
         assert!(remove_stale(&part).is_err());
         drop(writer);
         remove_stale(&part).unwrap();
         assert!(!part.exists());
+        drop(guard);
         fs::write(dir.join(".tmp123456"), b"unrelated").unwrap();
         assert!(prepare(&dir, &cache, true).is_err());
     }
 
     #[test]
     fn fingerprint_includes_format_system_and_pin_identity() {
-        let mut pins = [Pin { key: "g:a:1", sha256: "a", size: 1 }];
+        let mut pins = [Pin { key: "g:a:1", sha256: "a".into(), size: 1 }];
         let original = fingerprint(1, "linux-x86_64", &pins);
         assert_ne!(original, fingerprint(2, "linux-x86_64", &pins));
         assert_ne!(original, fingerprint(1, "linux-aarch64", &pins));
-        pins[0].sha256 = "b";
+        pins[0].sha256 = "b".into();
         assert_ne!(original, fingerprint(1, "linux-x86_64", &pins));
     }
 }

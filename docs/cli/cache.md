@@ -24,9 +24,11 @@ scpk ci
 scpk cache export --to ./dependency-cache
 ```
 
-- **Plan** works before any downloads. Its optional `fingerprint` hashes the format version, target system and sorted artifact identities (coordinates, SHA-256 and size). Moving the workspace or changing the local cache path leaves it unchanged. You can also use a [CI-managed key](/guide/ci#transfer-only-locked-dependencies).
+- **Plan** works before any downloads. Its `fingerprint` hashes the format version, target system and sorted artifact identities (coordinates, SHA-256 and size). Moving the workspace or changing the local cache path leaves it unchanged. You can also use a [CI-managed key](/guide/ci#transfer-only-locked-dependencies).
 - **Restore** looks for matching files and checks their size and SHA-256 before writing them to the configured Coursier cache. A missing directory is a cold start. A fallback export can supply just the dependencies the two builds share. Missing or invalid files are skipped. The ordinary install during `scpk ci` fetches missing dependencies.
-- **Export** requires verified copies of the selected files. Use `scpk install --frozen --verify` to repair a damaged local cache. Use an empty directory or a previous export of the same format, separate from the Coursier cache. Export checks each existing payload against the current lock by size and SHA-256 and reuses matches even if Coursier is empty. After a successful export, obsolete files are gone from that directory and remain in Coursier. Relative transfer paths honor `-C`.
+- **Export** requires verified copies of the selected files. Use `scpk install --frozen --verify` to repair the host cache. For another target, pass the same `--system` as the export, for example `scpk install --frozen --verify --system linux-x86_64`.
+
+Use an empty directory or a previous export of the same format, separate from the Coursier cache. Export checks each existing payload against the current lock by size and SHA-256 and reuses matches even if Coursier is empty. After a successful export, obsolete files are gone from that directory and remain in Coursier. Give concurrent jobs separate export directories. A second export to a busy directory fails. Relative transfer paths honor `-C`.
 
 The selection covers workspace classpaths and compiler boot dependencies in `scpk-lock.yaml`. It excludes the executable's separate helper lock, embedded helper JARs, AOT archives and compilation outputs. The transfer commands never download files or rewrite the lockfile. Keep exports containing private dependencies in storage with appropriate access controls.
 

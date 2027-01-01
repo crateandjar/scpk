@@ -90,6 +90,28 @@ fn cold_exact_and_fallback_keep_only_the_current_selection() {
 }
 
 #[test]
+fn snapshot_identity_and_verification_ignore_digest_case() {
+    let server = Server::maven(hello_repo_files(HELLO), None);
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let cache = root.join("cache");
+    let fresh = root.join("fresh");
+    let export = ["export", "--to", "snapshot"];
+    let restore = ["restore", "--from", "snapshot"];
+    workspace(root, &server, false);
+    json_install_no_boot(root, &cache, &[]);
+    let plan = run(root, &cache, &["plan"]);
+    let mut edited = lock(root);
+    let digest = &mut edited["artifacts"]["com.example:hello:1.0"]["sha256"];
+    *digest = digest.as_str().unwrap().to_ascii_uppercase().into();
+    fs::write(root.join("scpk-lock.yaml"), serde_yaml_ng::to_string(&edited).unwrap()).unwrap();
+    assert_eq!(run(root, &cache, &export), plan);
+    assert_eq!(run(root, &fresh, &export), plan);
+    assert_eq!(run(root, &fresh, &restore), plan);
+    assert_eq!(run(root, &fresh, &restore)["present"], 1);
+}
+
+#[test]
 fn snapshots_follow_the_target_projection_and_frozen_checks() {
     let server = Server::maven(hello_repo_files(HELLO), None);
     let tmp = tempfile::tempdir().unwrap();
@@ -114,6 +136,11 @@ fn snapshots_follow_the_target_projection_and_frozen_checks() {
     assert_ne!(linux["fingerprint"], mac["fingerprint"]);
     let snapshot = root.join("snapshot");
     let dir = snapshot.to_str().unwrap();
+    scpk_no_boot(root, &root.join("empty"))
+        .args(["cache", "export", "--to", dir, "--system", "linux-x86_64"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("scpk install --frozen --verify --system linux-x86_64"));
     run(root, &cache, &["export", "--to", dir, "--system", "linux-x86_64"]);
     let fresh = root.join("fresh");
     assert_eq!(run(root, &fresh, &["restore", "--from", dir, "--system", "macos-aarch64"]), mac);
