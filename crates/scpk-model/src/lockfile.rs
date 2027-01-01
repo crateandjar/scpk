@@ -519,22 +519,36 @@ pub struct ProjectedLock {
 }
 
 impl ProjectedLock {
-    /// Attach the executable's classpaths only to the read-only view. One Maven cache path
-    /// cannot serve two different files. Preserve the workspace's repository hint on overlap.
-    pub fn with_runtime(mut self, runtime: &RuntimeLock) -> Result<Self, String> {
+    /// Even workspace-only exports and restores share Maven cache paths
+    /// with the executable. Both locks must agree on every overlapping pin.
+    pub fn check_runtime(&self, runtime: &RuntimeLock) -> Result<(), String> {
         for (key, pin) in &runtime.artifacts {
-            let existing = self.lock.artifacts.entry(key.clone()).or_insert_with(|| pin.clone());
-            if existing.sha256 != pin.sha256 || existing.size != pin.size {
+            if let Some(existing) = self.artifact(key)
+                && (existing.sha256 != pin.sha256 || existing.size != pin.size)
+            {
                 return Err(format!(
                     "{key} has conflicting checksums or sizes in {LOCK_FILE} and scpk's embedded helper lock\n  help: check whether your repository or mirror serves a modified artifact and verify its origin before refreshing the project lock"
                 ));
             }
         }
-        for (name, keys) in &runtime.boot {
-            let cp = Classpath::plain(keys.iter().cloned().map(ClasspathEntry::Artifact));
-            if self.lock.boot.insert(name.clone(), cp).is_some() {
+        for name in runtime.boot.keys() {
+            if self.lock.boot.contains_key(name) {
                 return Err(format!("{LOCK_FILE} contains a reserved helper classpath {name}"));
             }
+        }
+        Ok(())
+    }
+
+    /// Attach the executable's classpaths only to the read-only view.
+    /// Preserve the workspace's repository hint on overlap.
+    pub fn with_runtime(mut self, runtime: &RuntimeLock) -> Result<Self, String> {
+        self.check_runtime(runtime)?;
+        for (key, pin) in &runtime.artifacts {
+            self.lock.artifacts.entry(key.clone()).or_insert_with(|| pin.clone());
+        }
+        for (name, keys) in &runtime.boot {
+            let cp = Classpath::plain(keys.iter().cloned().map(ClasspathEntry::Artifact));
+            self.lock.boot.insert(name.clone(), cp);
         }
         Ok(self)
     }

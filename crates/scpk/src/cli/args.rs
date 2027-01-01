@@ -292,7 +292,7 @@ pub(super) enum Command {
     /// Compile a module and start an interactive Scala REPL on its classpath. The REPL runs
     /// in the current directory (not the module's, and not `-C`'s).
     Console(ConsoleArgs),
-    /// Inspect machine caches and reclaim space in scpk-owned caches.
+    /// Inspect and prune machine caches or transfer locked workspace dependencies.
     Cache {
         #[command(subcommand)]
         action: super::cache::Action,

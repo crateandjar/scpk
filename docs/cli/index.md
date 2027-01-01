@@ -24,7 +24,7 @@ Commands:
   ci          What CI runs: a frozen install (a missing or stale lock is an error), then compile every selected variant with its test sources and run its tests. Covers the whole workspace unless `-F` narrows it. Needs only a JDK when the lock is up to date: no `cs`. Compiles on a worker of its own, never the shared daemon, so nothing outlives the build
   run         Compile a module and run its main class with the remaining arguments. The program runs in the current directory (not the module's, and not `-C`'s), like `java` would
   console     Compile a module and start an interactive Scala REPL on its classpath. The REPL runs in the current directory (not the module's, and not `-C`'s)
-  cache       Inspect machine caches and reclaim space in scpk-owned caches
+  cache       Inspect and prune machine caches or transfer locked workspace dependencies
   daemon      Manage the shared compile daemon
   mcp         Serve the Model Context Protocol on stdio for agents (keeps a compile worker warm)
   bsp         Serve the Build Server Protocol on stdio, for IntelliJ, Metals v1 and other BSP clients (they start it through `.bsp/scpk.json`; `scpk ide bsp` writes that file)
@@ -72,7 +72,7 @@ Options:
 | [`scpk ci`](/cli/ci) | What CI runs: a frozen install (a missing or stale lock is an error), then compile every selected variant with its test sources and run its tests. Covers the whole workspace unless `-F` narrows it. Needs only a JDK when the lock is up to date: no `cs`. Compiles on a worker of its own, never the shared daemon, so nothing outlives the build |
 | [`scpk run`](/cli/run) | Compile a module and run its main class with the remaining arguments. The program runs in the current directory (not the module's, and not `-C`'s), like `java` would |
 | [`scpk console`](/cli/console) | Compile a module and start an interactive Scala REPL on its classpath. The REPL runs in the current directory (not the module's, and not `-C`'s) |
-| [`scpk cache`](/cli/cache) | Inspect machine caches and reclaim space in scpk-owned caches |
+| [`scpk cache`](/cli/cache) | Inspect and prune machine caches or transfer locked workspace dependencies |
 | [`scpk daemon`](/cli/daemon) | Manage the shared compile daemon |
 | [`scpk mcp`](/cli/mcp) | Serve the Model Context Protocol on stdio for agents (keeps a compile worker warm) |
 | [`scpk bsp`](/cli/bsp) | Serve the Build Server Protocol on stdio, for IntelliJ, Metals v1 and other BSP clients (they start it through `.bsp/scpk.json`; `scpk ide bsp` writes that file) |

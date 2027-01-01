@@ -38,6 +38,29 @@ JUnit XML test reports are written to `.scpk/out/<variant>/test-reports/junit.xm
 
 The [lockfile](/guide/lockfile) tells `scpk` which artifacts the application needs. **Never delete files from a shared cache just because they're absent from one project's lockfile.** Another project or CLI tool may still need them.
 
+## Transfer only locked dependencies
+
+A cache key determines which archive the runner retrieves. If an older archive contains several versions of a library, saving the whole directory can carry unused versions into the next build. [`scpk cache export`](/cli/cache#transfer-locked-dependencies) selects just the workspace's locked dependencies, including compiler boot files, for the target system.
+
+This GitLab CI job assumes the runner already provides scpk and a compatible JDK. GitLab restores the directory before running the script and saves it after the job succeeds. Its own lockfile-based key works without a planning step.
+
+```yaml
+test:
+  cache:
+    key:
+      prefix: scpk-deps-v1-linux-x86_64
+      files:
+        - scpk-lock.yaml
+    paths:
+      - dependency-cache/
+  script:
+    - scpk cache restore --from dependency-cache
+    - scpk ci
+    - scpk cache export --to dependency-cache
+```
+
+Adjust the prefix for your runner's system. If your CI service lets you compute the key before downloading the cache, you can use the `fingerprint` field from `scpk cache plan --json`. The service handles transfer, compression, fallback policy and storage.
+
 ## Example GitHub Actions workflow
 
 This Linux example runs a JVM-based Scalafmt check and `scpk ci` independently. For a build-only workflow, omit the `format` job and the `coursier` tool. The build uses [mise's GitHub backend](https://mise.jdx.dev/dev-tools/backends/github.html) to install the static Linux release of `scpk`.

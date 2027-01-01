@@ -1,6 +1,6 @@
 # `scpk cache`
 
-Inspect machine-wide caches and reclaim disk space. You can run these commands outside a workspace. They leave workspace outputs in `.scpk/` alone.
+Use `plan`, `restore` and `export` to transfer locked dependencies between builds. Use `dir`, `info`, `prune` and `clean` to manage machine-wide caches, even outside a workspace. These commands leave workspace build outputs alone.
 
 ```bash
 scpk cache dir
@@ -12,6 +12,28 @@ scpk cache clean --aot --dry-run
 scpk cache clean --aot
 ```
 
+## Transfer locked dependencies
+
+Run these commands in a workspace with an up-to-date [lockfile](/guide/lockfile). They select the entire workspace using the same system projection as a frozen install. Module filters (`-F`) are unsupported. By default they select the host system. Pass `--system linux-x86_64`, for example, to select another target on all three commands.
+
+```sh
+set -e
+scpk cache plan --json
+scpk cache restore --from ./dependency-cache
+scpk ci
+scpk cache export --to ./dependency-cache
+```
+
+- **Plan** works before any downloads. Its `fingerprint` hashes the format version, target system and sorted artifact identities (coordinates, SHA-256 and size). Moving the workspace or changing the local cache path leaves it unchanged. You can also use a [CI-managed key](/guide/ci#transfer-only-locked-dependencies).
+- **Restore** looks for matching files and checks their size and SHA-256 before writing them to the configured Coursier cache. A missing directory is a cold start. A fallback export can supply just the dependencies the two builds share. Missing or invalid files are skipped. The ordinary install during `scpk ci` fetches missing dependencies.
+- **Export** requires verified copies of the selected files. Use `scpk install --frozen --verify` to repair the host cache. For another target, pass the same `--system` as the export, for example `scpk install --frozen --verify --system linux-x86_64`.
+
+Use an empty directory or a previous export of the same format, separate from the Coursier cache. Export checks each existing payload against the current lock by size and SHA-256 and reuses matches even if Coursier is empty. After a successful export, obsolete files are gone from that directory and remain in Coursier. Give concurrent jobs separate export directories. A second export to a busy directory fails. Relative transfer paths honor `-C`.
+
+The selection covers workspace classpaths and compiler boot dependencies in `scpk-lock.yaml`. It excludes the executable's separate helper lock, embedded helper JARs, AOT archives and compilation outputs. The transfer commands never download files or rewrite the lockfile. Keep exports containing private dependencies in storage with appropriate access controls.
+
+With `--json`, all three commands report `formatVersion`, `system`, `fingerprint`, `files` and `bytes`. The totals count selected files for a plan, verified files in the finished export (including reused files) and newly restored files for a restore. Restore counts absent entries as `missing` and non-files or wrong sizes as `invalid` before checking the local cache. A verified local hit then counts as `present`. Otherwise, a failed digest check on the incoming file counts as `invalid`.
+
 ## Inspect usage
 
 `dir` prints absolute paths without scanning the caches. `info` counts regular files and sums their lengths in bytes, including sidecars. The totals can differ from physical disk usage on compressed or copy-on-write filesystems. Missing directories count as empty. Neither command creates directories or starts a daemon.
@@ -21,7 +43,7 @@ scpk cache clean --aot
 | `aot` | `SCPK_AOT_DIR` or `<scpk-cache>/aot`. Includes compiler, generator tool and old resolver archives. |
 | `helpers` | `<scpk-cache>/helpers`. JARs materialized from release binaries. |
 | `daemons` | `SCPK_DAEMON_DIR` or `<scpk-cache>/daemons`. Shows the actual fallback (normally `/tmp/scpk-<uid>` on Unix) when a socket path would be too long. |
-| `artifacts` | Read-only. Scans the shared Coursier v1 tree, including JARs, POMs, sources and verdicts. Honors `COURSIER_CACHE`, then an existing `~/.coursier/cache/v1`, then the platform default. |
+| `artifacts` | Excluded from cleanup. Scans the shared Coursier v1 tree, including JARs, POMs, sources and verdicts. Honors `COURSIER_CACHE`, then an existing `~/.coursier/cache/v1`, then the platform default. |
 | `legacyResolver` | Read-only. The retired JVM resolver kept a private home under `<cache>/scpm/resolver`. With `SCPK_CACHE_DIR` set, inspection stays under that root and checks its `resolver` directory. |
 
 `<scpk-cache>` defaults to `<cache>/scpk`. The platform cache is normally `~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or `~/.cache` on Linux, and `%LOCALAPPDATA%` on Windows. Set `SCPK_CACHE_DIR` to replace the scpk root. Relative overrides resolve from the process working directory.
@@ -48,16 +70,19 @@ With `--json`, `dir` maps category names to paths. `info` reports `caches` with 
 ### `scpk cache --help`
 
 ```text
-Inspect machine caches and reclaim space in scpk-owned caches
+Inspect and prune machine caches or transfer locked workspace dependencies
 
 Usage: scpk cache [OPTIONS] <COMMAND>
 
 Commands:
-  dir    Print effective cache paths without scanning or creating directories
-  info   Show file counts, byte totals and AOT retention limits
-  prune  Enforce AOT limits and remove stale files (all managed categories by default)
-  clean  Remove unused files in explicitly selected categories, regardless of age
-  help   Print this message or the help of the given subcommand(s)
+  dir      Print effective cache paths without scanning or creating directories
+  info     Show file counts, byte totals and AOT retention limits
+  plan     Show the fingerprint and totals for locked dependencies without fetching files
+  export   Export verified workspace dependencies to a dedicated directory
+  restore  Seed the Coursier cache from an export, verifying each file against the lock
+  prune    Enforce AOT limits and remove stale files (all managed categories by default)
+  clean    Remove unused files in explicitly selected categories, regardless of age
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
   -C, --dir <DIR>          Run as if started in this directory
@@ -91,6 +116,56 @@ Usage: scpk cache info [OPTIONS]
 
 Options:
   -C, --dir <DIR>          Run as if started in this directory
+      --json               Machine-readable JSON output (including errors)
+      --no-daemon          Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)
+  -F, --filter <SELECTOR>  Select modules/variants with pnpm-style selectors (repeatable): `core`, `core...`, `...core`, `core@jvm-3`, `./modules/**`, `[origin/main]`, `!core`
+  -h, --help               Print help
+```
+
+### `scpk cache plan --help`
+
+```text
+Show the fingerprint and totals for locked dependencies without fetching files
+
+Usage: scpk cache plan [OPTIONS]
+
+Options:
+  -C, --dir <DIR>          Run as if started in this directory
+      --system <SYSTEM>    Select one target system (default: host)
+      --json               Machine-readable JSON output (including errors)
+      --no-daemon          Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)
+  -F, --filter <SELECTOR>  Select modules/variants with pnpm-style selectors (repeatable): `core`, `core...`, `...core`, `core@jvm-3`, `./modules/**`, `[origin/main]`, `!core`
+  -h, --help               Print help
+```
+
+### `scpk cache export --help`
+
+```text
+Export verified workspace dependencies to a dedicated directory
+
+Usage: scpk cache export [OPTIONS] --to <DIR>
+
+Options:
+  -C, --dir <DIR>          Run as if started in this directory
+      --system <SYSTEM>    Select one target system (default: host)
+      --json               Machine-readable JSON output (including errors)
+      --to <DIR>           Empty directory or a previous scpk export
+      --no-daemon          Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)
+  -F, --filter <SELECTOR>  Select modules/variants with pnpm-style selectors (repeatable): `core`, `core...`, `...core`, `core@jvm-3`, `./modules/**`, `[origin/main]`, `!core`
+  -h, --help               Print help
+```
+
+### `scpk cache restore --help`
+
+```text
+Seed the Coursier cache from an export, verifying each file against the lock
+
+Usage: scpk cache restore [OPTIONS] --from <DIR>
+
+Options:
+  -C, --dir <DIR>          Run as if started in this directory
+      --system <SYSTEM>    Select one target system (default: host)
+      --from <DIR>         Export directory. A missing directory counts as a cold start
       --json               Machine-readable JSON output (including errors)
       --no-daemon          Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)
   -F, --filter <SELECTOR>  Select modules/variants with pnpm-style selectors (repeatable): `core`, `core...`, `...core`, `core@jvm-3`, `./modules/**`, `[origin/main]`, `!core`

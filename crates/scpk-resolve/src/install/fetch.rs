@@ -238,24 +238,7 @@ pub(super) fn fetch_items_with_hasher<'a>(
                 scpk_model::lockfile::LOCK_FILE
             ))
         })?;
-        let path = crate::resolver::maven::path(key).ok_or_else(|| {
-            InstallError::Resolve(format!("{} has an invalid artifact key `{key}`", scpk_model::lockfile::LOCK_FILE))
-        })?;
-        // The recorded repository is a hint (design §5.4): asked first if the artifact's group may
-        // come from it, then the others allowed for the group, in declared order; the sha256
-        // decides. An id that is no longer configured just isn't asked.
-        let group = repo::group_of(key);
-        let allowed = repo::allowed_repos(repos, group);
-        if allowed.is_empty() {
-            return Err(InstallError::Resolve(format!("{key}: {}", repo::no_repository_for(group))));
-        }
-        let order = allowed
-            .iter()
-            .copied()
-            .filter(|r| r.id == art.repo)
-            .chain(allowed.iter().copied().filter(|r| r.id != art.repo));
-        let mut sources = repo_sources(key, &path, &art.sha256, art.size, order, &access, cache, false, false)
-            .map_err(InstallError::Resolve)?;
+        let mut sources = locked_sources(key, art, repos, &access, cache)?;
         // A copy already cached from any of them is the one used, and the one classpaths name.
         // One from a repository other than the first is used only once its sha256 matches (or
         // has a matching cached verdict for its current path, size and mtime): another
@@ -267,6 +250,34 @@ pub(super) fn fetch_items_with_hasher<'a>(
         items.push(item);
     }
     Ok(items)
+}
+
+/// Ordered candidates before inspecting the cache. Directory transfers must
+/// verify the bytes themselves, even for the preferred repository.
+pub(super) fn locked_sources(
+    key: &str,
+    art: &ArtifactLock,
+    repos: &[Repo],
+    access: &HashMap<&str, RepoAccess>,
+    cache: &Path,
+) -> Result<Vec<FetchItem>, InstallError> {
+    let path = crate::resolver::maven::path(key).ok_or_else(|| {
+        InstallError::Resolve(format!("{} has an invalid artifact key `{key}`", scpk_model::lockfile::LOCK_FILE))
+    })?;
+    // The recorded repository is a hint (design §5.4): asked first if the artifact's group may
+    // come from it, then the others allowed for the group, in declared order; the sha256
+    // decides. An id that is no longer configured just isn't asked.
+    let group = repo::group_of(key);
+    let allowed = repo::allowed_repos(repos, group);
+    if allowed.is_empty() {
+        return Err(InstallError::Resolve(format!("{key}: {}", repo::no_repository_for(group))));
+    }
+    let order = allowed
+        .iter()
+        .copied()
+        .filter(|r| r.id == art.repo)
+        .chain(allowed.iter().copied().filter(|r| r.id != art.repo));
+    repo_sources(key, &path, &art.sha256, art.size, order, access, cache, false, false).map_err(InstallError::Resolve)
 }
 
 /// Concrete paths for one projection. Rebuild from the shared cache, including verified
