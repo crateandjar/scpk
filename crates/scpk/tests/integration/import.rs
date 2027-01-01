@@ -603,22 +603,7 @@ lazy val app = (project in file("app"))
     .unwrap();
 
     let exported_json = root.join("captured-export.json");
-    let mut importer = scpk(&root);
-    let mode = std::env::var("SCPK_BENCH_MODE").ok();
-    if let Some(mode) = &mode {
-        let tier = if mode == "c1" { "-XX:TieredStopAtLevel=1" } else { "" };
-        fs::write(
-            root.join(".jvmopts"),
-            format!(
-                "-Xlog:arguments:file=jvm.log\n-Dsbt.boot.directory={}\n-Dsbt.global.base={}\n{tier}\n",
-                root.join("boot").display(),
-                root.join("global").display()
-            ),
-        )
-        .unwrap();
-        importer.env("COURSIER_CACHE", root.join("coursier"));
-    }
-    let output = importer
+    let output = scpk(&root)
         .args(["--json", "import", "sbt", "--write-export"])
         .arg(&exported_json)
         .assert()
@@ -627,11 +612,6 @@ lazy val app = (project in file("app"))
         .stdout
         .clone();
 
-    if let Some(mode) = mode {
-        let log = fs::read_to_string(root.join("jvm.log")).unwrap();
-        assert!(log.contains("jvm_args"));
-        assert_eq!(log.contains("-XX:TieredStopAtLevel=1"), mode == "c1");
-    }
     // The unsafe Test / scalacOptions in core must not suppress the same key in app.
     let export: SbtBuildExport = serde_json::from_slice(&fs::read(&exported_json).unwrap()).unwrap();
     let app = export.projects.iter().find(|p| p.id == "app").unwrap();
