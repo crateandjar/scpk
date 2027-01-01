@@ -4,5 +4,5 @@ toolchain:
   scala: 3.9.0
 presets:
   helper:
-    version: 0.0.2
+    version: 0.0.3
     testResources: [../protocol-fixtures]
