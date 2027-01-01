@@ -150,12 +150,7 @@ impl fmt::Display for VersionSpec {
     }
 }
 
-/// `temurin:25.0.1` → `25`, `21` → `21`.
-pub fn jdk_major(id: &str) -> Option<String> {
-    let version = id.rsplit(':').next()?;
-    let major: String = version.chars().take_while(char::is_ascii_digit).collect();
-    (!major.is_empty()).then_some(major)
-}
+pub use scpk_runtime::system::jdk_major;
 
 /// Splits a full version `major.minor.patch[-qualifier]` into its numeric parts and qualifier.
 pub(crate) fn full_version_parts(s: &str) -> Option<(&str, &str, &str, Option<&str>)> {

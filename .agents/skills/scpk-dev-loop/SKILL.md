@@ -31,7 +31,7 @@ Tools are declared in `mise.toml` and resolved in `mise.lock` (Rust with `rustfm
   - **Doc-tests:** `crates/scpk/src/` currently has 0 doc-tests (`cargo test --doc` spends 20–35s compiling only to report `0 passed`), so skip `cargo test --doc` locally unless you added or edited doc-test examples (CI shard 1 still runs it).
   - **Release clippy:** Run `cargo clippy --release --all-targets -- -D warnings` **only** when touching `#[cfg(...)]` or `debug_assertions` (skip it on normal edits to avoid 15–60s extra compile/lint time and doubling the `mbx` cache footprint).
 - **Targeted iteration & docs-only edits:**
-  - All integration tests live in the single consolidated `integration` binary (`crates/scpk/tests/integration/main.rs`). During iteration, run only the relevant slice — e.g. `cargo nextest run -E 'test(/^compile::/)' --status-level pass` or `cargo nextest run --lib --status-level pass` — and avoid re-running the full 251-test integration suite after docs, comment, or help-doc tweaks when no runtime logic changed.
+  - The large end-to-end suites live in the consolidated `integration` binary (`crates/scpk/tests/integration/main.rs`). During iteration, run only the relevant slice — e.g. `cargo nextest run -E 'test(/^compile::/)' --status-level pass` or `cargo nextest run --lib --status-level pass` — and avoid re-running the full 251-test integration suite after docs, comment, or help-doc tweaks when no runtime logic changed.
   - To inspect stdout/stderr or `"skipping:"` lines on a targeted run, pass `--no-capture` or `--success-output final` to `cargo nextest run` (e.g. `cargo nextest run -E 'test(/^compile::/)' --status-level pass --success-output final`) rather than re-running the full suite under `cargo test -- --nocapture`.
   - `node docs/scripts/sync-reference.mjs --check` looks for `target/debug/scpk` (or `SCPK_BIN`), so use `mise run docs-check` (or run after `nextest` / `cargo build -p scpk`) rather than `--schemas-only` when CLI help text changed.
 - **Workflows & scripts:** Run `mise run lint-ci` (`arbitre` checks `.github/workflows` from anywhere in the repo, plus `shellcheck scripts/*.sh`) before pushing changes to them.
@@ -64,7 +64,7 @@ Tools are declared in `mise.toml` and resolved in `mise.lock` (Rust with `rustfm
   - If `mbx[gc]` logs that free disk space is below `gc.min_free_size` (based on disk size) and repeatedly evicts shared cache objects (causing unexpected full rebuilds), preview evictions with `mbx gc --dry-run`. Free disk space or adjust `gc.min_free_size` in the user config.
 
 ## JSON Schemas
-After changing config structs in `crates/scpk-model/src/config.rs`, regenerate all four schemas (`mise run schemas`) or `committed_schemas_are_up_to_date` in `crates/scpk/tests/integration/cli.rs` will fail:
+After changing config structs in `crates/scpk-model/src/config.rs`, regenerate all four schemas (`mise run schemas`) or `committed_schemas_are_up_to_date` in `crates/scpk/tests/schemas.rs` will fail:
 
 ```bash
 mise run schemas

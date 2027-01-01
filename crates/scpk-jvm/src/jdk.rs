@@ -81,7 +81,7 @@ impl ReleaseFile {
     /// Parses a JDK `release` file's contents.
     pub fn parse(text: &str) -> Self {
         let mut entries = BTreeMap::new();
-        for (key, val) in scpk_model::system::release_entries(text) {
+        for (key, val) in scpk_runtime::system::release_entries(text) {
             entries.entry(key.to_string()).or_insert_with(|| val.to_string());
         }
         Self { entries }
@@ -400,10 +400,10 @@ pub(crate) fn worker_jdk() -> Option<PathBuf> {
 
 /// The host system: the project JDK's, read from its `release` file, else (with a note) the OS
 /// and architecture scpk runs on. Computed once per process.
-pub fn host() -> &'static scpk_model::system::Host {
-    static HOST: OnceLock<scpk_model::system::Host> = OnceLock::new();
+pub fn host() -> &'static scpk_runtime::system::Host {
+    static HOST: OnceLock<scpk_runtime::system::Host> = OnceLock::new();
     let scpk_java = env::var_os("SCPK_JAVA").filter(|j| !j.is_empty()).map(PathBuf::from);
-    HOST.get_or_init(|| scpk_model::system::host_from(project_jdk(), scpk_model::system::own(), scpk_java))
+    HOST.get_or_init(|| scpk_runtime::system::host_from(project_jdk(), scpk_runtime::system::own(), scpk_java))
 }
 
 /// The compile worker's JDK must be the host system's: macros and compiler plugins run inside
@@ -411,11 +411,11 @@ pub fn host() -> &'static scpk_model::system::Host {
 pub fn check_worker() -> Result<(), String> {
     let host = host();
     let (Some(project), Some(worker)) = (&host.jdk, worker_jdk()) else { return Ok(()) };
-    scpk_model::system::check_worker_system(
+    scpk_runtime::system::check_worker_system(
         project,
         &host.system,
         &worker,
-        scpk_model::system::of_jdk(&worker).as_deref(),
+        scpk_runtime::system::of_jdk(&worker).as_deref(),
     )
 }
 
@@ -479,7 +479,7 @@ pub(crate) fn check_toolchain_jdk_with(
         return ToolchainJdkCheck::Ok;
     };
     let Some(expected_major) =
-        scpk_model::version::jdk_major(spec).and_then(|m| m.parse::<u32>().ok()).filter(|&m| m > 0)
+        scpk_runtime::system::jdk_major(spec).and_then(|m| m.parse::<u32>().ok()).filter(|&m| m > 0)
     else {
         return ToolchainJdkCheck::Ok;
     };

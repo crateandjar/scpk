@@ -3,6 +3,13 @@
 
 use std::path::{Path, PathBuf};
 
+/// `temurin:25.0.1` → `25`, `21` → `21`.
+pub fn jdk_major(id: &str) -> Option<String> {
+    let version = id.rsplit(':').next()?;
+    let major: String = version.chars().take_while(char::is_ascii_digit).collect();
+    (!major.is_empty()).then_some(major)
+}
+
 /// A system scpk knows the JVM properties for (design §5.2.1, "Resolution context").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KnownSystem {

@@ -34,10 +34,7 @@ priority = 100
 default-filter = '''
 kind(lib) | kind(bin)
   | binary(=architecture)
-  | (binary(=integration) & (
-      test(=cli::committed_schemas_are_up_to_date)
-      | test(=cli::committed_cli_contracts_are_up_to_date)
-    ))
+  | binary(=schemas)
 '''
 
 # Quick local iteration profile (`cargo nextest run -P fast`) that inherits the
