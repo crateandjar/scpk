@@ -1127,6 +1127,31 @@ fn dropped_cli_aliases_are_rejected_and_ide_bsp_warns_about_idea() {
 }
 
 #[test]
+fn plugin_excludes_idea_and_warns_for_shared_content_roots() {
+    if !java_available() {
+        return;
+    }
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    fs::write(root.join("scpk-workspace.yaml"), "modules: ['.', one, two]\nrepositories: []\n").unwrap();
+    fs::write(root.join("scpk.yaml"), "name: example\nscala: none\n").unwrap();
+    for name in ["one", "two"] {
+        fs::create_dir(root.join(name)).unwrap();
+        fs::write(root.join(name).join("scpk.yaml"), "scala: none\nsources: [../shared]\n").unwrap();
+    }
+    let model = run_json(root, &["ide", "model"]);
+    let main = model["modules"].as_array().unwrap().iter().find(|m| m["dir"] == ".").unwrap();
+    assert!(main["excludes"].as_array().unwrap().iter().any(|dir| dir == ".idea"));
+    assert!(
+        model["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str().unwrap().contains("shared is already a content root"))
+    );
+}
+
+#[test]
 fn plugin_import_is_scoped_and_reversible() {
     if !java_available() {
         return;

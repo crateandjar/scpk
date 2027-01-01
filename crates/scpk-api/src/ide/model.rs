@@ -9,9 +9,9 @@ use indexmap::IndexMap;
 use schemars::JsonSchema;
 use scpk_build::sources::{SourcesOptions, is_jar, sources_jars, sources_module};
 use scpk_build::toolchain::{Toolchain, compiler_options};
-use scpk_fs::fs_util::{sha256_hex, without_verbatim_prefix};
+use scpk_fs::fs_util::{sha256_file, sha256_hex, without_verbatim_prefix};
 use scpk_ide::ide::idea::{self, LINK_MARKER_CONTENTS};
-use scpk_model::lockfile::{ClasspathEntry, ClasspathKind};
+use scpk_model::lockfile::{ClasspathEntry, ClasspathKind, LOCK_FILE};
 use scpk_model::out_layout::VariantOut;
 use scpk_model::workspace::{self, Scope};
 use serde::Serialize;
@@ -31,7 +31,8 @@ pub struct Model {
     jdk: Option<String>,
     manifests: BTreeSet<PathBuf>,
     module_globs: Vec<String>,
-    lock_stamp: Option<(u64, u64)>,
+    lock_digest: String,
+    source_dirs: Vec<PathBuf>,
     variants: Vec<Target>,
     edges: Vec<Edge>,
     modules: Vec<Module>,
@@ -171,6 +172,7 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
     warnings.extend(installed.summary.warnings);
     let primaries = ws.modules.iter().map(|m| (m.name.as_str(), m.primary_variant())).collect();
     let mut modules = vec![];
+    let mut claimed = BTreeMap::new();
     let mut libraries = BTreeMap::new();
     let mut sdks = BTreeMap::new();
     let mut keys = BTreeSet::new();
@@ -179,6 +181,7 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
     for m in &ws.modules {
         manifests.insert(workspace::module_file(m));
         let v = m.primary_variant();
+        idea::claim_content_roots(&ws.root, v, &ws.root.join(&m.dir), &mut claimed, &mut warnings);
         let deps = idea::dependencies(&tc, v, &primaries, &mut warnings).map_err(InstallError::from)?;
         let opts = compiler_options(&tc, v, false).map_err(compile_error)?;
         let scala = v.scala.as_ref().map(|s| s.full.clone());
@@ -244,7 +247,7 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
             resources: v.all_resources(),
             test_resources: v.all_test_resources(),
             generated: v.generators.iter().map(|g| g.output_dir.clone()).collect(),
-            excludes: if m.dir == "." { ws.ide_root_excludes().iter().map(PathBuf::from).collect() } else { vec![] },
+            excludes: if m.dir == "." { idea::root_excludes(ws).map(PathBuf::from).collect() } else { vec![] },
             outputs: [out.classes(), out.test_classes()].map(without_verbatim_prefix),
             ide_outputs: [ide.classes(), ide.test_classes()].map(without_verbatim_prefix),
             classpaths,
@@ -297,9 +300,9 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
         jdk: idea::project_jdk(&tc),
         manifests,
         module_globs: ws.config.modules.clone(),
-        lock_stamp: installed
-            .lock_stamp
-            .and_then(|(mtime, len)| Some((mtime.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64, len))),
+        lock_digest: sha256_file(&ws.root.join(LOCK_FILE))
+            .map_err(|e| CommandError::new(format!("cannot read {LOCK_FILE}: {e}")).in_file(LOCK_FILE))?,
+        source_dirs: ide_paths(project::source_dir_paths(ws)),
         variants,
         edges,
         modules,

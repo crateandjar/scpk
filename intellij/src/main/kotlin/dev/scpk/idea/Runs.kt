@@ -106,20 +106,33 @@ internal fun launch(project: Project, root: Path, args: List<String>, save: Bool
     }
 }
 
-internal fun taskArguments(snapshot: Snapshot?, target: Target, index: Int): List<String>? {
-    val command = listOf("compile", "compile-tests", "test", "run", "package", "package", "package").getOrNull(index)
-        ?: return null
-    if (snapshot == null || snapshot.capabilities?.contains(command) == false) return null
-    if (command == "package" && target.platform != "jvm") return null
-    return when (index) {
-        1 -> listOf("compile", "--tests", target.id)
-        5 -> listOf("package", "--app", target.id)
-        6 -> listOf("package", "--assembly", target.id)
-        else -> listOf(command, target.id)
+internal enum class Task(private val label: String, private val command: String, private val flag: String? = null) {
+    COMPILE("Compile", "compile"),
+    COMPILE_TESTS("Compile tests", "compile", "--tests"),
+    TEST("Test", "test"),
+    RUN("Run", "run"),
+    JAR("Package JAR", "package"),
+    APPLICATION("Package application", "package", "--app"),
+    ASSEMBLY("Package assembly", "package", "--assembly");
+
+    override fun toString() = label
+
+    fun supported(target: Target, capabilities: List<String>?): Boolean {
+        val capability = if (this == COMPILE_TESTS) "compile-tests" else command
+        if (capabilities != null && capability !in capabilities) return false
+        if (command == "package" && target.platform != "jvm") return false
+        return when (this) {
+            TEST -> target.hasTests
+            RUN, APPLICATION -> target.mainClass != null
+            else -> true
+        }
     }
+
+    fun arguments(snapshot: Snapshot, target: Target) =
+        if (supported(target, snapshot.capabilities)) listOfNotNull(command, flag, target.id) else null
 }
 
-abstract class FileTask(private val index: Int) : com.intellij.openapi.project.DumbAwareAction() {
+abstract class FileTask internal constructor(private val task: Task) : com.intellij.openapi.project.DumbAwareAction() {
     override fun getActionUpdateThread() = com.intellij.openapi.actionSystem.ActionUpdateThread.BGT
 
     private fun invocation(event: com.intellij.openapi.actionSystem.AnActionEvent): Pair<Path, List<String>>? {
@@ -132,7 +145,7 @@ abstract class FileTask(private val index: Int) : com.intellij.openapi.project.D
         val base = service.reload.inputs?.base ?: return null
         val id = snapshot.owningVariant(base, file.toNioPath()) ?: return null
         val target = snapshot.variants.firstOrNull { it.id == id } ?: return null
-        return base to (taskArguments(snapshot, target, index) ?: return null)
+        return base to (task.arguments(snapshot, target) ?: return null)
     }
     override fun update(e: com.intellij.openapi.actionSystem.AnActionEvent) {
         val args = invocation(e)?.second
@@ -144,7 +157,7 @@ abstract class FileTask(private val index: Int) : com.intellij.openapi.project.D
         launch(e.project ?: return, root, args, false)
     }
 }
-class CompileFile : FileTask(0)
-class CompileTests : FileTask(1)
-class TestFile : FileTask(2)
-class RunFile : FileTask(3)
+class CompileFile : FileTask(Task.COMPILE)
+class CompileTests : FileTask(Task.COMPILE_TESTS)
+class TestFile : FileTask(Task.TEST)
+class RunFile : FileTask(Task.RUN)

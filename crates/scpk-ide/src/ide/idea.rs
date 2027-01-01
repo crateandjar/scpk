@@ -388,6 +388,40 @@ struct ModuleXml<'a> {
     taken: BTreeSet<PathBuf>,
 }
 
+/// IDEA permits a shared source directory in only one module. Both importers use
+/// workspace order to choose the owner and report the loss to the other modules.
+pub fn claim_content_roots(
+    root: &Path,
+    v: &Variant,
+    module_dir: &Path,
+    claimed: &mut BTreeMap<PathBuf, String>,
+    warnings: &mut Vec<String>,
+) -> BTreeSet<PathBuf> {
+    let mut taken = BTreeSet::new();
+    for (dir, _) in source_folders(root, v).into_iter().filter(|(d, _)| !d.starts_with(module_dir)) {
+        match claimed.get(&dir) {
+            Some(owner) if owner != &v.module => {
+                warnings.push(format!(
+                        "{}: {} is already a content root of IntelliJ module `{owner}`; IntelliJ allows a directory in one module only, so `{}` doesn't get it",
+                        v.module,
+                        slash_path(dir.strip_prefix(root).unwrap_or(&dir)),
+                        v.module
+                    ));
+                taken.insert(dir);
+            }
+            Some(_) => {}
+            None => {
+                claimed.insert(dir, v.module.clone());
+            }
+        }
+    }
+    taken
+}
+
+pub fn root_excludes(ws: &scpk_model::workspace::Workspace) -> impl Iterator<Item = &'static str> {
+    ws.ide_root_excludes().iter().copied().chain([".idea"])
+}
+
 /// A variant's source and resource directories, absolute, with their `sourceFolder` attributes.
 fn source_folders(root: &Path, v: &Variant) -> Vec<(PathBuf, &'static str)> {
     use scpk_model::config::GeneratorOutputKind;
@@ -680,24 +714,7 @@ pub fn generate(tc: &Toolchain, opts: &Options) -> Result<Summary, IdeError> {
     for m in &ws.modules {
         let v = m.primary_variant();
         let module_dir = root.join(&m.dir);
-        let mut taken = BTreeSet::new();
-        for (dir, _) in source_folders(root, v).into_iter().filter(|(d, _)| !d.starts_with(&module_dir)) {
-            match claimed.get(&dir) {
-                Some(owner) if owner != &m.name => {
-                    summary.warnings.push(format!(
-                        "{}: {} is already a content root of IntelliJ module `{owner}`; IntelliJ allows a directory in one module only, so `{}` doesn't get it",
-                        m.name,
-                        slash_path(dir.strip_prefix(root).unwrap_or(&dir)),
-                        m.name
-                    ));
-                    taken.insert(dir);
-                }
-                Some(_) => {}
-                None => {
-                    claimed.insert(dir, m.name.clone());
-                }
-            }
-        }
+        let taken = claim_content_roots(root, v, &module_dir, &mut claimed, &mut summary.warnings);
         let Dependencies { libraries, modules, module_libraries } =
             dependencies(tc, v, &primaries, &mut summary.warnings)?;
         let opts = compiler_options(tc, v, false)?;
@@ -715,11 +732,7 @@ pub fn generate(tc: &Toolchain, opts: &Options) -> Result<Summary, IdeError> {
         if !extra_javac.is_empty() {
             javac_options.push((m.name.clone(), join_javac_options(extra_javac)));
         }
-        let excludes = if m.dir == "." {
-            ws.ide_root_excludes().iter().copied().chain([".idea"]).map(|d| root.join(d)).collect()
-        } else {
-            Vec::new()
-        };
+        let excludes = if m.dir == "." { root_excludes(ws).map(|d| root.join(d)).collect() } else { Vec::new() };
         // The Java target scpk compiles for (`release`, else the toolchain JDK) when it differs
         // from the project JDK, so IntelliJ rejects what `scpk compile` would.
         let custom_release = opts.release.as_ref().filter(|r| Some(*r) != project_jdk.as_ref());

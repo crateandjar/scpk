@@ -13,7 +13,7 @@ cd intellij
 ./gradlew test buildPlugin verifyPluginProjectConfiguration verifyPlugin
 ```
 
-Gradle downloads the platform and Scala plugin by default. To reuse local installations, set these variables before starting Gradle. Adjust both paths to your installation.
+Gradle downloads IDEA 2026.3.2 and the Marketplace Scala plugin 2026.3.34 by default. To reuse local installations, set these variables before starting Gradle. Adjust both paths to your installation.
 
 ```sh
 export IDEA_HOME="$HOME/Applications/IntelliJ IDEA.app/Contents"
@@ -26,13 +26,13 @@ Use `./gradlew runIde` for a sandbox. The platform test imports a temporary copy
 
 1. In IDEA, open **Settings → Plugins → ⚙ → Install Plugin from Disk** and select the ZIP in `intellij/build/distributions/`. Leave it zipped.
 2. Open a trusted checkout containing `scpk-workspace.yaml` or a standalone `scpk.yaml`. Start with a fresh project to avoid overlapping BSP or generated XML imports.
-3. Open **View → Tool Windows → scpk**. Use **CLI…** to choose the absolute path to the matching executable, for example `target/debug/scpk` under this repository. The default is `scpk` on IDEA's PATH. The executable and **Frozen lock** setting belong to this IDEA project. A GUI launch can inherit a different PATH from a terminal.
+3. Open **View → Tool Windows → scpk**. Use **CLI…** to choose the absolute path to the matching executable, for example `/path/to/scpk/target/debug/scpk`. The default is `scpk` on IDEA's PATH. The executable and **Frozen lock** setting belong to this IDEA project. A GUI launch can inherit a different PATH from a terminal.
 4. Choose **Link project**. Select **Frozen lock** first to reject missing or stale locks. The initial sync can update the lock and download dependencies. If IDEA cannot match the JDK, choose a configured project SDK in Project Structure.
 5. Select a variant, then **Settings** to inspect its configuration. Select a setting to follow its source chain or use **Compare** to show two variants side by side. **Follow editor** tracks the indexed variant for the active file. Turn it off to pin the current selection. Choose a command and **Execute**, **Save** or **Copy**. Find Action and the editor context menu offer the same compile, test and run actions for the indexed variant. Saved configurations accept custom CLI arguments, environment variables and a project-relative working directory. Keep credentials out of shared run configurations.
 
 The Dependencies tab shows direct upstream and downstream variants and the indexed libraries. Runtime shows shared worker metrics on demand and opens IDEA's worktree UI when its action is present. Worker history can include other repositories. Open the native Git worktree view to see every checkout.
 
-The plugin watches saved manifests, includes, module membership, test directories and the lock through IDEA’s virtual file system. Use **Reload** to retry an import or after external edits that IDEA has yet to detect. A failed resolution retains the last successful snapshot. Only the primary variant is indexed per module. Run other variants with scpk. Import uses cached source JARs and does not run generators.
+The plugin watches saved manifests, includes, module membership, version-specific source directories, test directories and the lock through IDEA’s virtual file system. Use **Reload** to retry an import or after external edits that IDEA has yet to detect. A failed resolution retains the last successful snapshot. Only the primary variant is indexed per module. Run other variants with scpk. Import uses cached source JARs and does not run generators.
 
 Use **Unlink** before returning to generated XML. If the plugin is unavailable, disable it and run `scpk ide unlink` in the affected checkout. This removes the scpk link marker and leaves existing IDE files in place. See [IntelliJ integration](../docs/ide/intellij.md) and [the roadmap](../internal-docs/intellij.md) for scope and ownership.
 

@@ -26,10 +26,10 @@ class RestoreLinks : ProjectActivity {
 
 /** Track saved inputs and directory membership, including paths which did not exist at import. */
 internal class Inputs(val base: Path, model: Snapshot) {
-    private val lock = base.resolve("scpk-lock.yaml")
-    private val revision = model.lockStamp
+    val lock = base.resolve("scpk-lock.yaml")
+    private val revision = model.lockDigest
     private val files = model.manifests.map { model.path(base, it) }.toSet() + setOf(base.resolve("scpk-workspace.yaml"))
-    private val dirs = model.variants.flatMap { it.testDirs }.map { model.path(base, it) }.toSet()
+    private val dirs = model.sourceDirs.map { model.path(base, it) }.toSet()
     private val patterns = model.moduleGlobs.mapNotNull { glob ->
         // Fall back to checking any new manifest if Java doesn't understand a Rust glob.
         val pattern = glob.removePrefix("!").removePrefix("./").trimEnd('/')
@@ -37,9 +37,19 @@ internal class Inputs(val base: Path, model: Snapshot) {
     }
     private val fallback = patterns.size != model.moduleGlobs.size
 
-    fun changed(file: Path, directory: Boolean, stamp: Long?, size: Long?): Boolean {
+    // Compare bytes off the event thread. A lock rewrite can preserve both length and mtime.
+    fun lockChanged(): Boolean = try {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        java.security.DigestInputStream(java.nio.file.Files.newInputStream(lock), digest).use {
+            it.transferTo(java.io.OutputStream.nullOutputStream())
+        }
+        java.util.HexFormat.of().formatHex(digest.digest()) != revision
+    } catch (_: java.io.IOException) {
+        true
+    }
+
+    fun changed(file: Path, directory: Boolean): Boolean {
         if (!file.startsWith(base) || file == base) return false
-        if (file == lock) return revision == null || revision.getOrNull(0) != stamp || revision.getOrNull(1) != size
         if (file in files) return true
         val relative = base.relativize(file)
         if (relative.any { it.toString() in setOf(".scpk", ".idea", ".git") }) return false
@@ -62,18 +72,32 @@ internal class Reload(private val project: Project, private val owner: Workspace
 
     override fun after(events: List<VFileEvent>) {
         val watch = inputs ?: return
-        if (events.none { event ->
-                if (event.fileSystem.protocol != "file") return@none false
-                val file = event.file
-                val directory = file?.isDirectory == true
-                fun affected(path: String) = watch.changed(Path.of(path), directory, file?.timeStamp, file?.length)
-                affected(event.path) || when (event) {
-                    is VFileMoveEvent -> affected(event.oldPath) || affected(event.newPath)
-                    is VFilePropertyChangeEvent -> event.isRename && (affected(event.oldPath) || affected(event.newPath))
-                    else -> false
+        var lockEvent = false
+        val reload = events.any { event ->
+            if (event.fileSystem.protocol != "file") return@any false
+            val file = event.file
+            val directory = file?.isDirectory == true
+            fun affected(path: String): Boolean {
+                val candidate = Path.of(path)
+                if (candidate != watch.lock) return watch.changed(candidate, directory)
+                lockEvent = true
+                return false
+            }
+            affected(event.path) || when (event) {
+                is VFileMoveEvent -> affected(event.oldPath) || affected(event.newPath)
+                is VFilePropertyChangeEvent -> event.isRename && (affected(event.oldPath) || affected(event.newPath))
+                else -> false
+            }
+        }
+        if (reload) schedule(watch.base)
+        else if (lockEvent) {
+            val app = ApplicationManager.getApplication()
+            app.executeOnPooledThread {
+                if (watch.lockChanged()) app.invokeLater {
+                    if (!project.isDisposed && inputs === watch) schedule(watch.base)
                 }
-            }) return
-        schedule(watch.base)
+            }
+        }
     }
 
     fun schedule(root: Path) {

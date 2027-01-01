@@ -27,7 +27,7 @@ data class Snapshot(
     val snapshot: String, val cliVersion: String, val root: String, val system: String,
     val javaHome: String?, val jdk: String?, val manifests: List<String>, val variants: List<Target>,
     val capabilities: List<String>?, val automaticIdeaXml: Boolean,
-    val moduleGlobs: List<String>, val lockStamp: List<Long>?,
+    val moduleGlobs: List<String>, val lockDigest: String, val sourceDirs: List<String>,
     val edges: List<Edge>, val modules: List<IdeModule>, val libraries: Map<String, Library>,
     val sdks: Map<String, Sdk>, val warnings: List<String>
 ) {
@@ -51,7 +51,7 @@ data class Snapshot(
                 .getOrNull() ?: error("Invalid JSON from scpk ide model. Check the CLI path.")
             val version = obj.get("schemaVersion")?.asInt
             require(version == 1) { "Unsupported scpk ide model schema $version. Check the CLI and plugin versions." }
-            require(listOf("snapshot", "cliVersion", "root", "modules", "variants", "moduleGlobs", "manifests",
+            require(listOf("snapshot", "cliVersion", "root", "modules", "variants", "moduleGlobs", "manifests", "lockDigest", "sourceDirs",
                 "edges", "libraries", "sdks", "warnings", "system").all { obj.get(it)?.isJsonNull == false }) {
                 "Incomplete scpk import. Select the matching CLI build."
             }

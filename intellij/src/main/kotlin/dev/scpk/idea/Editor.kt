@@ -37,6 +37,10 @@ internal fun schemaFor(file: VirtualFile, project: Project? = null): String? {
     return when (file.name) {
         "scpk-workspace.yaml" -> "workspace"
         "scpk.yaml" -> {
+            if (project != null && !project.isDefault) {
+                val context = contextFor(file, project)
+                if (context != null && file.toNioPath() in context.includes) return "workspace"
+            }
             val dirs = generateSequence(file.parent) { it.parent }
             if (dirs.any { it.findChild("scpk-workspace.yaml") != null }) "module" else "single-module"
         }
@@ -61,9 +65,16 @@ private val platforms = listOf("jvm", "js", "native")
 
 internal class Declarations(val model: Snapshot, val base: Path, val project: Project) {
     val paths by lazy { model.manifests.map { model.path(base, it) } }
+    private val rootManifest by lazy {
+        base.resolve("scpk-workspace.yaml").takeIf { it in paths } ?: base.resolve("scpk.yaml")
+    }
+    // A delegated file may itself be named scpk.yaml outside the module directories.
+    val includes by lazy {
+        val modules = model.modules.mapTo(hashSetOf()) { model.path(base, it.dir).resolve("scpk.yaml") }
+        paths.filter { it != rootManifest && it !in modules }
+    }
     private val roots by lazy {
-        paths.filter { it.parent == base || it.fileName.toString() != "scpk.yaml" }
-            .mapNotNull { yamlFile(project, it)?.rootMapping() }
+        (listOf(rootManifest) + includes).mapNotNull { yamlFile(project, it)?.rootMapping() }
     }
 
     private fun groups(section: String) =
@@ -94,7 +105,7 @@ internal class Declarations(val model: Snapshot, val base: Path, val project: Pr
 
     private fun includedFile(key: String): YAMLFile? {
         val relative = key.removePrefix("./")
-        val path = paths.find { base.relativize(it).joinToString("/") == relative } ?: return null
+        val path = includes.find { base.relativize(it).joinToString("/") == relative } ?: return null
         return yamlFile(project, path)
     }
 
@@ -105,7 +116,7 @@ internal class Declarations(val model: Snapshot, val base: Path, val project: Pr
             val anchor = entry.key ?: return null
             if (parent?.keyText == "use") return YamlLink(anchor, "settings group", lookup("settings", key))
             if (parent?.keyText == "include") {
-                return includedFile(key)?.let { YamlLink(anchor, "included manifest", it) }
+                return YamlLink(anchor, "included manifest", includedFile(key))
             }
             return null
         }

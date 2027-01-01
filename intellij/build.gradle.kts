@@ -22,7 +22,7 @@ dependencies {
         bundledPlugin("org.jetbrains.plugins.yaml")
         bundledPlugin("com.intellij.modules.json")
         val scala = providers.environmentVariable("SCALA_PLUGIN")
-        if (scala.isPresent) localPlugin(scala.get()) else plugin("org.intellij.scala", "2026.3.845")
+        if (scala.isPresent) localPlugin(scala.get()) else plugin("org.intellij.scala", "2026.3.34")
     }
     testImplementation("junit:junit:4.13.2")
 }

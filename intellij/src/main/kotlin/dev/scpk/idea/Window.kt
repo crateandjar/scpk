@@ -72,7 +72,7 @@ internal class Browser(private val project: Project, private val base: Path) :
     private val diagnostic = button("Open error") { openError() }
     private val follow = JBCheckBox("Follow editor")
     private val unlink = button("Unlink") { detach() }
-    private val actions = JComboBox(arrayOf("Compile", "Compile tests", "Test", "Run", "Package JAR", "Package application", "Package assembly"))
+    private val actions = JComboBox<Task>()
     private val execute = button("Execute") { runSelected(false) }
     private val save = button("Save") { runSelected(true) }
     private val copy = button("Copy") {
@@ -128,7 +128,6 @@ internal class Browser(private val project: Project, private val base: Path) :
         search.document.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(event: DocumentEvent) = rebuildTree()
         })
-        actions.addActionListener { showSelection() }
         tree.addTreeSelectionListener { showSelection() }
         project.messageBus.connect(this).subscribe(com.intellij.openapi.fileEditor.FileEditorManagerListener.FILE_EDITOR_MANAGER,
             object : com.intellij.openapi.fileEditor.FileEditorManagerListener {
@@ -214,8 +213,15 @@ internal class Browser(private val project: Project, private val base: Path) :
     private fun showSelection() {
         val model = workspace.model
         val t = current
-        actions.isEnabled = t != null && workspace.error == null && !workspace.busy
-        listOf(execute, save, copy).forEach { it.isEnabled = actions.isEnabled && arguments() != null }
+        if (model != null && t != null) {
+            val previous = actions.selectedItem as? Task
+            val available = Task.entries.filter { it.supported(t, model.capabilities) }
+            actions.model = DefaultComboBoxModel(available.toTypedArray()).apply {
+                if (previous != null && previous in available) selectedItem = previous
+            }
+        }
+        actions.isEnabled = workspace.error == null && !workspace.busy && arguments() != null
+        listOf(execute, save, copy).forEach { it.isEnabled = actions.isEnabled }
         if (model == null || t == null) {
             details.text = workspace.error ?: if (model == null) "Link this workspace to load its targets." else "Select a variant"
             dependencies.text = "Select a workspace variant first."
@@ -259,7 +265,10 @@ internal class Browser(private val project: Project, private val base: Path) :
         dependencies.caretPosition = 0
     }
 
-    private fun arguments() = current?.let { taskArguments(workspace.model, it, actions.selectedIndex) }
+    private fun arguments(): List<String>? {
+        val task = actions.selectedItem as? Task ?: return null
+        return task.arguments(workspace.model ?: return null, current ?: return null)
+    }
 
     private fun errorLocation() = workspace.error?.let { Regex("""(?m)^(.+?\.ya?ml):(\d+):(\d+)""").find(it) }
 

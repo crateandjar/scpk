@@ -27,6 +27,8 @@ import com.intellij.openapi.projectRoots.ProjectJdkTable
 import com.intellij.openapi.util.Pair
 import com.intellij.util.Function
 import com.intellij.util.messages.Topic
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
@@ -115,15 +117,21 @@ class Workspace(private val project: Project) : Disposable {
     init {
         project.service<Settings>().subscribe(object : LinkListener {
             override fun onProjectsUnlinked(linkedProjectPaths: Set<String>) {
-                val root = reload.inputs?.base ?: return
-                if (root.toString() !in linkedProjectPaths) return
+                // Restored links can be removed before the first successful import.
+                val paths = linkedProjectPaths.map { Path.of(it) }
+                val root = reload.inputs?.base ?: paths.singleOrNull() ?: return
+                if (!root.isAbsolute || root !in paths) return
                 reload.inputs = null
                 model = null
-                if (busy) cancel()
+                if (busy && error == null) cancel()
                 update()
                 if (project.isDisposed || !TrustedProjects.isProjectTrusted(project)) return
                 ApplicationManager.getApplication().executeOnPooledThread {
                     try {
+                        // A tool-window unlink already removed this marker. Never let the
+                        // CLI walk up from a stale member path and unlink its parent.
+                        if (!Files.isRegularFile(root.resolve(".scpk/intellij-linked"), LinkOption.NOFOLLOW_LINKS)) return@executeOnPooledThread
+                        if (project.isDisposed || project.service<Settings>().getLinkedProjectSettings(root.toString()) != null) return@executeOnPooledThread
                         val handler = CapturingProcessHandler(command(project, root, listOf("ide", "unlink", "--json")))
                         val result = handler.runProcess(15000)
                         check(result.exitCode == 0 && !result.isTimeout) { failure(result.stdout, result.stderr) }
@@ -137,6 +145,16 @@ class Workspace(private val project: Project) : Disposable {
     }
 
     internal fun superseded() = pending || cancelled || project.isDisposed
+
+    internal fun startSyncProcess(commandLine: GeneralCommandLine): CapturingProcessHandler {
+        if (superseded()) throw ProcessCanceledException()
+        val handler = CapturingProcessHandler(commandLine)
+        active = handler
+        // Cancel may have run while the process was starting and active was null.
+        // runProcess() delivers queued destruction when the handler starts notifying.
+        if (superseded()) handler.destroyProcess()
+        return handler
+    }
 
     fun sync(base: Path) {
         checkTrusted(project)
@@ -180,8 +198,7 @@ class Workspace(private val project: Project) : Disposable {
                 app.executeOnPooledThread {
                     try {
                         if (!superseded()) {
-                            val link = CapturingProcessHandler(command(project, base, listOf("ide", "link", "--json")))
-                            active = link
+                            val link = startSyncProcess(command(project, base, listOf("ide", "link", "--json")))
                             val result = link.runProcess(15000)
                             check(!result.isTimeout && result.exitCode == 0) { failure(result.stdout, result.stderr) }
                             check(JsonParser.parseString(result.stdout).asJsonObject["linked"]?.asBoolean == true) {
@@ -251,8 +268,7 @@ class Resolver : ExternalSystemProjectResolver<ExternalSystemExecutionSettings> 
         try {
             val args = mutableListOf("ide", "model", "--json")
             if (workspace.frozen) args.add("--frozen")
-            val handler = CapturingProcessHandler(command(project, base, args))
-            workspace.active = handler
+            val handler = workspace.startSyncProcess(command(project, base, args))
             processes[id] = handler
             val output = handler.runProcess()
             if (processes.remove(id) == null || workspace.superseded()) throw ProcessCanceledException()

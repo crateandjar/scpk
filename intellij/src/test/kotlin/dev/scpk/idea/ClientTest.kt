@@ -5,6 +5,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ClientTest {
+    @Test fun commandsMatchTargetAndCliCapabilities() {
+        val library = Target("lib@jvm-3", "lib", "jvm", "3", true, false, null, emptyList())
+        val commands = listOf("compile", "compile-tests", "test", "run", "package")
+        assertEquals(listOf(Task.COMPILE, Task.COMPILE_TESTS, Task.JAR, Task.ASSEMBLY),
+            Task.entries.filter { it.supported(library, commands) })
+        val app = library.copy(hasTests = true, mainClass = "app.Main")
+        assertTrue(Task.entries.all { it.supported(app, commands) })
+        assertFalse(Task.APPLICATION.supported(app.copy(platform = "js"), commands))
+        assertFalse(Task.COMPILE_TESTS.supported(app, listOf("compile")))
+        assertFalse(Task.TEST.supported(app, commands - "test"))
+    }
+
     @Test fun rejectedModelsAndDiagnostics() {
         listOf("oops", "{}", """{"schemaVersion":1}""", """{"schemaVersion":2}""").forEach { input ->
             assertThrows(Exception::class.java) { Snapshot.parse(input) }

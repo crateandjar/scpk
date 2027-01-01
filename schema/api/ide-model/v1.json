@@ -39,25 +39,8 @@
         "$ref": "#/$defs/Library"
       }
     },
-    "lockStamp": {
-      "type": [
-        "array",
-        "null"
-      ],
-      "maxItems": 2,
-      "minItems": 2,
-      "prefixItems": [
-        {
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
-        },
-        {
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
-        }
-      ]
+    "lockDigest": {
+      "type": "string"
     },
     "manifests": {
       "type": "array",
@@ -96,6 +79,12 @@
     "snapshot": {
       "type": "string"
     },
+    "sourceDirs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "system": {
       "type": "string"
     },
@@ -124,7 +113,8 @@
     "jdk",
     "manifests",
     "moduleGlobs",
-    "lockStamp",
+    "lockDigest",
+    "sourceDirs",
     "variants",
     "edges",
     "modules",

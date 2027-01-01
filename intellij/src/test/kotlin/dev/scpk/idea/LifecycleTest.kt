@@ -1,12 +1,67 @@
 package dev.scpk.idea
 
+import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.openapi.components.service
+import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskId
+import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskNotificationListener
+import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskType
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.testFramework.PlatformTestUtil.waitWithEventsDispatching
 import java.io.File
 
 class LifecycleTest : HeavyPlatformTestCase() {
+    fun testCancelledQueuedImportNeverStartsTheCli() {
+        val dir = createTempDir("scpk queued")
+        val cli = dir.resolve("unexpected scpk")
+        cli.writeText("#!/bin/sh\ntouch started\nexit 1\n")
+        check(cli.setExecutable(true))
+        val workspace = project.service<Workspace>()
+        workspace.executable = cli.path
+        workspace.cancel()
+        val id = ExternalSystemTaskId.create(SYSTEM, ExternalSystemTaskType.RESOLVE_PROJECT, project)
+        val failure = runCatching {
+            Resolver().resolveProjectInfo(id, dir.path, false, null, ExternalSystemTaskNotificationListener.NULL_OBJECT)
+        }.exceptionOrNull()
+        assertTrue(failure.toString(), failure is ProcessCanceledException)
+        assertFalse(dir.resolve("started").exists())
+        assertNull(workspace.active)
+    }
+
+    fun testCancelDuringProcessCreation() {
+        val workspace = project.service<Workspace>()
+        val cli = object : GeneralCommandLine("sh", "-c", "exec sleep 60") {
+            override fun createProcess(): Process = super.createProcess().also {
+                // Cancel after the child starts, before a handler can be published.
+                workspace.cancel()
+            }
+        }
+        val result = com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread(
+            java.util.concurrent.Callable { workspace.startSyncProcess(cli).runProcess(5000) }
+        )
+        waitWithEventsDispatching("Cancel during startup", { result.isDone }, 15)
+        assertTrue(workspace.cancelled)
+        assertFalse("Cancel must stop the process before timeout", result.get().isTimeout)
+    }
+
+    fun testExternalUnlinkBeforeFirstImport() {
+        val dir = createTempDir("scpk restored")
+        dir.resolve("scpk.yaml").writeText("name: restored\n")
+        val workspace = project.service<Workspace>()
+        workspace.executable = System.getProperty("scpk.bin")
+        val claim = ProcessBuilder(workspace.executable, "ide", "link", "--json").directory(dir).start()
+        assertEquals(0, claim.waitFor())
+        val marker = dir.resolve(".scpk/intellij-linked")
+        assertTrue(marker.isFile)
+        val settings = project.service<Settings>()
+        settings.linkProject(Link().apply { externalProjectPath = dir.path })
+        assertNull(workspace.reload.inputs)
+        settings.unlinkExternalProject(dir.path)
+        waitWithEventsDispatching("Clear restored ownership", { !marker.exists() }, 20)
+        assertNull(workspace.model)
+    }
+
     fun testTrustCancellationAndRetry() {
         val dir = createTempDir("scpk lifecycle")
         File(System.getProperty("scpk.fixture")).copyRecursively(dir)

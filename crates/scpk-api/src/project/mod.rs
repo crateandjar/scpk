@@ -218,24 +218,7 @@ impl Project {
     }
 
     pub fn source_dir_paths(&self) -> Vec<PathBuf> {
-        let ws = &self.ws;
-        // A test target exists only while its test source directories do (`has_test_target`).
-        let mut files: Vec<PathBuf> =
-            ws.variants().flat_map(|v| v.test_sources.iter().map(|d| ws.root.join(d))).collect();
-        // Version- and platform-specific source directories (`src/main/scala-3`, …) are only
-        // included while they exist, so watch every candidate: creating one must reload.
-        for m in &ws.modules {
-            for v in &m.variants {
-                for suffix in workspace::source_suffixes(v.platform, v.scala.as_ref()) {
-                    for scope in ["main", "test"] {
-                        files.push(ws.root.join(&m.dir).join(format!("src/{scope}/scala-{suffix}")));
-                    }
-                }
-            }
-        }
-        files.sort();
-        files.dedup();
-        files
+        source_dir_paths(&self.ws)
     }
 
     /// Offline fixture for frontend tests. Never resolves or writes a lock.
@@ -255,6 +238,25 @@ impl Project {
         let lock = lock.project("linux-x86_64").unwrap();
         Self { ws, graph, lock }
     }
+}
+
+pub(crate) fn source_dir_paths(ws: &Workspace) -> Vec<PathBuf> {
+    // A test target exists only while its test source directories do (`has_test_target`).
+    let mut files: Vec<PathBuf> = ws.variants().flat_map(|v| v.test_sources.iter().map(|d| ws.root.join(d))).collect();
+    // Version- and platform-specific source directories (`src/main/scala-3`, …) are only
+    // included while they exist, so watch every candidate: creating one must reload.
+    for m in &ws.modules {
+        for v in &m.variants {
+            for suffix in workspace::source_suffixes(v.platform, v.scala.as_ref()) {
+                for scope in ["main", "test"] {
+                    files.push(ws.root.join(&m.dir).join(format!("src/{scope}/scala-{suffix}")));
+                }
+            }
+        }
+    }
+    files.sort();
+    files.dedup();
+    files
 }
 
 pub(crate) fn has_test_target(ws: &Workspace, v: &Variant, observed: &mut HashMap<PathBuf, bool>) -> bool {
