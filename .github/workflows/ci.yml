@@ -66,7 +66,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           # The warm attempts model source-only PRs against the seeded checkout.
-          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then BASE=HEAD; fi
+          BASE=HEAD
           if git rev-parse -q --verify "$BASE^{commit}" >/dev/null &&
              git diff --quiet --no-renames "$BASE" HEAD -- \
                ':(glob)**/Cargo.toml' ':(glob)**/Cargo.lock' ':(glob)**/.cargo/**' \
@@ -122,15 +122,17 @@ jobs:
       - name: Simulate the same source change in both jobs
         run: |
           case "$GITHUB_RUN_ATTEMPT" in
-            1) ;;
-            2) echo '// Benchmark CLI edit' >> crates/scpk/src/main.rs ;;
-            *) echo '// Benchmark shared edit' >> crates/scpk-fs/src/lib.rs ;;
+            1) sed -i 's/missing pin for {key}/missing artifact pin for {key}/' crates/scpk-build/src/package.rs ;;
+            2) ;;
+            *) sed -i 's/"code": code, "message": message/"message": message, "code": code/' crates/scpk-fs/src/lib.rs ;;
           esac
+          if [[ "$GITHUB_RUN_ATTEMPT" != 2 ]] && git diff --quiet; then
+            exit 1
+          fi
       - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
-          cache-generation: scpk-probe-${{ github.run_id }}-lint-${{ matrix.mode }}
+          cache-generation: scpk-probe-53075843801-lint-${{ matrix.mode }}
           incremental: ${{ matrix.mode == 'incremental' }}
-          save-on-pull-request: ${{ github.run_attempt == '1' }}
           cache-key-suffix: ${{ matrix.mode == 'daily' && 'day1' || '' }}
       - run: cargo fmt --check
       # Check the CLI without the extra dependency features enabled by tests.
@@ -167,21 +169,19 @@ jobs:
       - name: Simulate the same source change in both jobs
         run: |
           case "$GITHUB_RUN_ATTEMPT" in
-            1) ;;
-            2) echo '// Benchmark CLI edit' >> crates/scpk/src/main.rs ;;
-            *) echo '// Benchmark shared edit' >> crates/scpk-fs/src/lib.rs ;;
+            1) sed -i 's/missing pin for {key}/missing artifact pin for {key}/' crates/scpk-build/src/package.rs ;;
+            2) ;;
+            *) sed -i 's/"code": code, "message": message/"message": message, "code": code/' crates/scpk-fs/src/lib.rs ;;
           esac
+          if [[ "$GITHUB_RUN_ATTEMPT" != 2 ]] && git diff --quiet; then
+            exit 1
+          fi
       - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
-          cache-generation: scpk-probe-${{ github.run_id }}-test-${{ matrix.mode }}
+          cache-generation: scpk-probe-53075843801-test-${{ matrix.mode }}
           incremental: ${{ matrix.mode == 'incremental' }}
-          save-on-pull-request: ${{ github.run_attempt == '1' }}
           cache-key-suffix: ${{ matrix.mode == 'daily' && 'day1' || '' }}
-      - name: Compile the full suite to seed the main cache
-        if: github.run_attempt == '1'
-        run: cargo nextest run --locked -P ci --no-run
       - run: mise run --skip-tools test-pr
-        if: github.run_attempt != '1'
 
   # Main runs the full suite, including the unit tests. Hashing keeps expensive
   # integration tests on stable shards as the suite grows.
