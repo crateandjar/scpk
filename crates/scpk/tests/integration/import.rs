@@ -548,6 +548,10 @@ fn live_sbt_e2e_import() {
     fs::create_dir_all(root.join("app/src/main/scala")).unwrap();
 
     fs::write(root.join("project/build.properties"), "sbt.version=2.0.11\n").unwrap();
+    if std::env::var_os("CI").is_some_and(|v| !v.is_empty()) {
+        // Limit JIT work in this one-shot sbt process while other tests share the runner.
+        fs::write(root.join(".jvmopts"), "-XX:TieredStopAtLevel=1\n").unwrap();
+    }
     fs::write(
         root.join("build.sbt"),
         r#"ThisBuild / organization := "com.example"
