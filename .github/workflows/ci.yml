@@ -116,7 +116,7 @@ jobs:
           test -s "$RUNNER_TEMP/THIRD-PARTY-LICENSES"
 
   # PRs need only the Rust toolchain. Reuse the test artifacts populated on main.
-  unit:
+  pr-tests:
     needs: contracts
     if: github.event_name == 'pull_request' && needs.contracts.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04-arm
@@ -132,7 +132,7 @@ jobs:
         with:
           cache-generation: scpk-test-v2
           incremental: false
-      - run: mise run test-unit
+      - run: mise run test-pr
 
   # Main runs the full suite, including the unit tests. Hashing keeps expensive
   # integration tests on stable shards as the suite grows.

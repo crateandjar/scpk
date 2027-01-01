@@ -158,8 +158,9 @@ mise run test
 mise exec -- cargo run -- -C crates/scpk/tests/fixtures/basic ls
 ```
 
-Pull requests run `mise run test-unit` for Rust library and binary unit tests.
-This task needs no JVM helpers. After preparing the helpers as above, use
+Pull requests run `mise run test-pr` for Rust unit tests and the schema and
+architecture checks. Use `mise run test-unit` for just the library and binary
+unit tests. Neither task needs JVM helpers. After preparing the helpers, use
 `mise run test-integration` for all Rust integration targets or `mise run test`
 for both suites. Pushes to `main` run the full Rust suite across three shards
 along with JVM helper tests and packaging smoke checks. Documentation-only

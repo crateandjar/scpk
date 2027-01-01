@@ -37,8 +37,12 @@ description = "Run full nextest suite"
 run = "cargo nextest run --no-fail-fast --status-level pass"
 
 [tasks.test-unit]
-description = "Run Rust library and binary unit tests, as on pull requests"
+description = "Run Rust library and binary unit tests"
 run = "cargo nextest run --locked --workspace --lib --bins --no-fail-fast"
+
+[tasks.test-pr]
+description = "Run unit tests plus schema and architecture checks"
+run = "cargo nextest run --locked --workspace --lib --bins --test architecture --test integration -P pr --no-fail-fast"
 
 [tasks.test-integration]
 description = "Run all Rust integration test targets across the workspace"

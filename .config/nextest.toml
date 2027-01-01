@@ -29,6 +29,17 @@ binary(integration) & (
 '''
 priority = 100
 
+# Keep PRs independent of Java, sbt, Coursier and the worker JARs.
+[profile.pr]
+default-filter = '''
+kind(lib) | kind(bin)
+  | binary(=architecture)
+  | (binary(=integration) & (
+      test(=cli::committed_schemas_are_up_to_date)
+      | test(=cli::committed_cli_contracts_are_up_to_date)
+    ))
+'''
+
 # Quick local iteration profile (`cargo nextest run -P fast`) that inherits the
 # `default` profile settings (including `jvm` throttling and pass output)
 # and skips the 15 slowest redundant E2E/stress variants while retaining core
