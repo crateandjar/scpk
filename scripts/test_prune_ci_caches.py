@@ -83,6 +83,19 @@ class Cleanup(unittest.TestCase):
         api.assert_called_with("--include", "--method", "DELETE", f"{prune.REPO}/actions/caches/1")
 
     @patch("prune_ci_caches.api")
+    def test_evicted_cache_is_excluded_from_totals(self, api):
+        entries = [cache(i, rust(i)) for i in range(5)]
+        api.side_effect = [
+            json.dumps([{"actions_caches": entries}]),
+            subprocess.CalledProcessError(1, "gh", output="HTTP/2.0 404 Not Found"),
+            "",
+            "",
+        ]
+        with patch("sys.argv", ["prune", "--apply"]), patch("builtins.print") as output:
+            prune.main()
+        output.assert_called_with("Deleted 2 caches (2 bytes)")
+
+    @patch("prune_ci_caches.api")
     def test_only_ignores_a_missing_cache_on_delete(self, api):
         api.side_effect = [
             subprocess.CalledProcessError(1, "gh", output="HTTP/2.0 404 Not Found"),

@@ -89,6 +89,8 @@ def delete_cache(cache_id):
         if not re.match(r"HTTP/\S+ 404\b", exc.stdout or ""):
             raise
         print(f"Cache {cache_id} already gone")
+        return False
+    return True
 
 
 def main():
@@ -99,13 +101,15 @@ def main():
     pages = json.loads(api(f"{REPO}/actions/caches?per_page=100", "--paginate", "--slurp"))
     entries = {c["id"]: c for page in pages for c in page["actions_caches"]}
     plan = list(candidates(entries.values(), is_closed, datetime.now(timezone.utc)))
+    count = size = 0
     for entry in plan:
         # PR authors control cache keys. Never print them as workflow commands.
         print(f"{entry['ref']} ID {entry['id']} ({entry['size_in_bytes']:,} bytes)")
-        if args.apply:
-            delete_cache(entry["id"])
-    size = sum(c["size_in_bytes"] for c in plan)
-    print(f"{'Cleared' if args.apply else 'Would delete'} {len(plan)} caches ({size:,} bytes)")
+        if args.apply and not delete_cache(entry["id"]):
+            continue
+        count += 1
+        size += entry["size_in_bytes"]
+    print(f"{'Deleted' if args.apply else 'Would delete'} {count} caches ({size:,} bytes)")
 
 
 if __name__ == "__main__":
