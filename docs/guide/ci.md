@@ -46,9 +46,13 @@ This Linux example runs a JVM-based Scalafmt check and `scpk ci` independently. 
 # mise.toml
 [tools]
 java = "25"
-coursier = "2.1.27"
+coursier = { version = "2.1.27", matching = "-sdk.zip" }
 "github:crateandjar/scpk" = { version = "0.0.2", libc = "musl" }
 ```
+
+The [`matching` filter](https://mise.jdx.dev/dev-tools/backends/github.html#matching) selects the native `cs` launcher on Linux and macOS (x64 and ARM64). On Linux x64 this avoids downloading a second JVM. The Scalafmt command below still uses the JDK.
+
+Coursier 2.1.27's native x64 builds require CPU features including AVX2. On Apple Silicon, run mise as ARM64 so it selects the native ARM64 build.
 
 Run `mise lock --platform linux-x64` (include any other systems you use) and commit `mise.lock` and `scpk-lock.yaml`. Match `SCALAFMT_VERSION` to the version in your `.scalafmt.conf`.
 

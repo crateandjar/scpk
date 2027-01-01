@@ -85,6 +85,9 @@ version = "2.1.27"
 backend = "github:coursier/coursier"
 specifiers = ["2.1.27"]
 
+[tools.coursier.options]
+matching = "-sdk.zip"
+
 [tools.coursier."platforms.linux-arm64"]
 checksum = "sha256:93111780e498c9dbaafb88a4f81430627ec4c19a4a2dfff7b63d174d681b62d0"
 url = "https://github.com/coursier/coursier/releases/download/v2.1.27/cs-aarch64-pc-linux-sdk.zip"
@@ -92,9 +95,9 @@ url_api = "https://api.github.com/repos/coursier/coursier/releases/assets/764402
 provenance = "github-attestations"
 
 [tools.coursier."platforms.linux-x64"]
-checksum = "sha256:2aec0f2f608e274ef9624a5832ebefee60a35d04f8484262a2f48b368ad3c8c7"
-url = "https://github.com/coursier/coursier/releases/download/v2.1.27/cs-x86_64-pc-linux-jvm.tar.gz"
-url_api = "https://api.github.com/repos/coursier/coursier/releases/assets/764403137"
+checksum = "sha256:ce1f1ff775d7f7c23d89c3d55fd739a3195be916136870336868f909f47e5ea7"
+url = "https://github.com/coursier/coursier/releases/download/v2.1.27/cs-x86_64-pc-linux-sdk.zip"
+url_api = "https://api.github.com/repos/coursier/coursier/releases/assets/764403361"
 provenance = "github-attestations"
 
 [tools.coursier."platforms.macos-arm64"]
