@@ -14,7 +14,7 @@ RUST = re.compile(
     r"-deps-[0-9a-f]{16}(?:-inc)?"
 )
 SIDECAR = re.compile(r"-(source-times|incremental-[0-9a-f]{40})$")
-FIXTURE = re.compile(r"(test-cache-v3-Linux-ARM64-[123])-[0-9a-f]{64}")
+FIXTURE = re.compile(r"(test-cache-v3-Linux-ARM64-[0-9]+)-[0-9a-f]{64}")
 MISE = re.compile(r"(scpk-mise-(?:rust|jvm|docs))-linux-arm64-.+")
 AOT = re.compile(r"(aot-Linux-ARM64)-[0-9a-f]{64}-[0-9a-f]{64}")
 
@@ -81,6 +81,16 @@ def is_closed(number):
     return api(f"{REPO}/pulls/{number}", "--jq", ".state").strip() == "closed"
 
 
+def delete_cache(cache_id):
+    try:
+        api("--include", "--method", "DELETE", f"{REPO}/actions/caches/{cache_id}")
+    except subprocess.CalledProcessError as exc:
+        # GitHub can evict an entry between listing it and deleting it.
+        if not re.match(r"HTTP/\S+ 404\b", exc.stdout or ""):
+            raise
+        print(f"Cache {cache_id} already gone")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
@@ -93,9 +103,9 @@ def main():
         # PR authors control cache keys. Never print them as workflow commands.
         print(f"{entry['ref']} ID {entry['id']} ({entry['size_in_bytes']:,} bytes)")
         if args.apply:
-            api("--method", "DELETE", f"{REPO}/actions/caches/{entry['id']}")
+            delete_cache(entry["id"])
     size = sum(c["size_in_bytes"] for c in plan)
-    print(f"{'Deleted' if args.apply else 'Would delete'} {len(plan)} caches ({size:,} bytes)")
+    print(f"{'Cleared' if args.apply else 'Would delete'} {len(plan)} caches ({size:,} bytes)")
 
 
 if __name__ == "__main__":

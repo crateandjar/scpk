@@ -80,7 +80,18 @@ class Cleanup(unittest.TestCase):
         self.assertEqual(api.call_count, 1)
         with patch("sys.argv", ["prune", "--apply"]), patch("builtins.print"):
             prune.main()
-        api.assert_called_with("--method", "DELETE", f"{prune.REPO}/actions/caches/1")
+        api.assert_called_with("--include", "--method", "DELETE", f"{prune.REPO}/actions/caches/1")
+
+    @patch("prune_ci_caches.api")
+    def test_only_ignores_a_missing_cache_on_delete(self, api):
+        api.side_effect = [
+            subprocess.CalledProcessError(1, "gh", output="HTTP/2.0 404 Not Found"),
+            subprocess.CalledProcessError(1, "gh", output="HTTP/2.0 403 Forbidden"),
+        ]
+        with patch("builtins.print"):
+            prune.delete_cache(1)
+        with self.assertRaises(subprocess.CalledProcessError):
+            prune.delete_cache(2)
 
     @patch("prune_ci_caches.api")
     def test_failed_pr_lookup_aborts_before_any_delete(self, api):
