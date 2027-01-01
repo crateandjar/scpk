@@ -616,8 +616,12 @@ lazy val app = (project in file("app"))
         .stdout
         .clone();
 
-    // The unsafe Test / scalacOptions in core must not suppress the same key in app.
     let export: SbtBuildExport = serde_json::from_slice(&fs::read(&exported_json).unwrap()).unwrap();
+    let core = export.projects.iter().find(|p| p.id == "core").unwrap();
+    let custom = core.custom_settings.iter().find(|s| s.key == "customCheck").unwrap();
+    assert_eq!(custom.file, "build.sbt");
+    assert!(custom.line > 0);
+    // The unsafe Test / scalacOptions in core must not suppress the same key in app.
     let app = export.projects.iter().find(|p| p.id == "app").unwrap();
     assert!(app.snapshots.iter().any(|s| s.test_scalac_options.iter().any(|opt| opt == "-feature")));
     assert!(root.join("scpk-workspace.yaml").is_file());

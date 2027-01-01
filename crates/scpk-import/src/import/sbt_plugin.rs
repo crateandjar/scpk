@@ -144,7 +144,10 @@ object ScpkImportExportPlugin extends AutoPlugin {
 
     // Resolving source paths is expensive. Classify settings once per export,
     // then apply the project and configuration checks for each task.
-    lazy val userDefinedSettings = structure.settings.filter(s => isUserFile(s.pos).isDefined)
+    val settingsWithSource: Seq[(Def.Setting[_], String, Int)] = structure.settings.flatMap { s =>
+      isUserFile(s.pos).map { case (file, line) => (s, file, line) }
+    }
+    val userDefinedSettings = settingsWithSource.map(_._1)
 
     def hasUserSetting(ref: ProjectRef, label: String): Boolean =
       userDefinedSettings.exists(s => s.key.key.label == label && scopeMatchesProject(s.key.scope, ref))
@@ -201,7 +204,7 @@ object ScpkImportExportPlugin extends AutoPlugin {
       Seq(proj, cfg, task).filter(_.nonEmpty).mkString(" / ")
     }
 
-    val buildCustomSettings = collectCustomSettings(structure.settings, None, isUserFile, formatScope)
+    val buildCustomSettings = collectCustomSettings(settingsWithSource, None, formatScope)
     val sbtVer = extracted.getOpt(ThisBuild / sbtVersion).getOrElse("")
     val buildOrg = extracted.getOpt(ThisBuild / organization).filter(_.nonEmpty)
     val buildScala = extracted.getOpt(ThisBuild / scalaVersion).filter(_.nonEmpty)
@@ -367,7 +370,7 @@ object ScpkImportExportPlugin extends AutoPlugin {
         "assemblyMainClass" -> assemblyMainCls.map(JStr).getOrElse(JNull)
       )
 
-      val customSettings = collectCustomSettings(structure.settings, Some(ref), isUserFile, formatScope)
+      val customSettings = collectCustomSettings(settingsWithSource, Some(ref), formatScope)
 
       val snapshotJsons = if (isNonJvm) Nil else scalaSnapshotsByProj(ref).map { svOpt =>
         val (snapState, noPluginState) = svOpt match {
@@ -457,13 +460,12 @@ object ScpkImportExportPlugin extends AutoPlugin {
   }
 
   private def collectCustomSettings(
-      settings: Seq[Def.Setting[_]],
+      settings: Seq[(Def.Setting[_], String, Int)],
       targetRef: Option[ProjectRef],
-      isUserFile: sbt.internal.util.SourcePosition => Option[(String, Int)],
       formatScope: Scope => String
   ): Seq[JVal] = {
     val seen = scala.collection.mutable.LinkedHashSet.empty[(String, String, String, Int, Boolean)]
-    settings.foreach { s =>
+    settings.foreach { case (s, file, line) =>
       val label = s.key.key.label
       val matchesTarget = (targetRef, s.key.scope.project) match {
         case (Some(ref), Select(p: ProjectRef)) => p.project == ref.project && p.build == ref.build
@@ -471,10 +473,8 @@ object ScpkImportExportPlugin extends AutoPlugin {
         case _ => false
       }
       if (matchesTarget && !HandledKeyLabels.contains(label)) {
-        isUserFile(s.pos).foreach { case (file, line) =>
-          val isTask = s.init.getClass.getName.contains("Task")
-          seen += ((label, formatScope(s.key.scope), file, line, isTask))
-        }
+        val isTask = s.init.getClass.getName.contains("Task")
+        seen += ((label, formatScope(s.key.scope), file, line, isTask))
       }
     }
     seen.toSeq.map { case (k, sc, f, l, t) =>
@@ -718,7 +718,10 @@ object ScpkImportExportPlugin extends AutoPlugin:
 
     // Resolving source paths is expensive. Classify settings once per export,
     // then apply the project and configuration checks for each task.
-    lazy val userDefinedSettings = structure.settings.filter(s => isUserFile(s.pos).isDefined)
+    val settingsWithSource: Seq[(Def.Setting[?], String, Int)] = structure.settings.flatMap { s =>
+      isUserFile(s.pos).map { (file, line) => (s, file, line) }
+    }
+    val userDefinedSettings = settingsWithSource.map(_._1)
 
     def hasUserSetting(ref: ProjectRef, label: String): Boolean =
       userDefinedSettings.exists(s => s.key.key.label == label && scopeMatchesProject(s.key.scope, ref))
@@ -768,7 +771,7 @@ object ScpkImportExportPlugin extends AutoPlugin:
       val task = sc.task.toOption.map(_.label).getOrElse("")
       Seq(proj, cfg, task).filter(_.nonEmpty).mkString(" / ")
 
-    val buildCustomSettings = collectCustomSettings(structure.settings, None, isUserFile, formatScope)
+    val buildCustomSettings = collectCustomSettings(settingsWithSource, None, formatScope)
     val sbtVer = extracted.getOpt(ThisBuild / sbtVersion).getOrElse("")
     val buildOrg = extracted.getOpt(ThisBuild / organization).filter(_.nonEmpty)
     val buildScala = extracted.getOpt(ThisBuild / scalaVersion).filter(_.nonEmpty)
@@ -930,7 +933,7 @@ object ScpkImportExportPlugin extends AutoPlugin:
         "assemblyMainClass" -> JNull
       )
 
-      val customSettings = collectCustomSettings(structure.settings, Some(ref), isUserFile, formatScope)
+      val customSettings = collectCustomSettings(settingsWithSource, Some(ref), formatScope)
 
       val snapshotJsons = if isNonJvm then Nil else scalaSnapshotsByProj(ref).map { svOpt =>
         val (snapState, noPluginState) = svOpt match
@@ -1019,23 +1022,20 @@ object ScpkImportExportPlugin extends AutoPlugin:
   }
 
   private def collectCustomSettings(
-      settings: Seq[Def.Setting[?]],
+      settings: Seq[(Def.Setting[?], String, Int)],
       targetRef: Option[ProjectRef],
-      isUserFile: sbt.internal.util.SourcePosition => Option[(String, Int)],
       formatScope: Scope => String
   ): Seq[JVal] =
     val seen = scala.collection.mutable.LinkedHashSet.empty[(String, String, String, Int, Boolean)]
-    settings.foreach { s =>
+    settings.foreach { (s, file, line) =>
       val label = s.key.key.label
       val matchesTarget = (targetRef, s.key.scope.project) match
         case (Some(ref), Select(p: ProjectRef)) => p.project == ref.project && p.build == ref.build
         case (None, Select(_: BuildRef) | This | Zero) => true
         case _ => false
       if matchesTarget && !HandledKeyLabels.contains(label) then
-        isUserFile(s.pos).foreach { (file, line) =>
-          val isTask = s.init.getClass.getName.contains("Task")
-          seen += ((label, formatScope(s.key.scope), file, line, isTask))
-        }
+        val isTask = s.init.getClass.getName.contains("Task")
+        seen += ((label, formatScope(s.key.scope), file, line, isTask))
     }
     seen.toSeq.map { (k, sc, f, l, t) =>
       JObj(
