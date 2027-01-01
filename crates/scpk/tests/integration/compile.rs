@@ -2600,7 +2600,9 @@ fn console_tests_flag_includes_test_classpath_and_handles_modules_without_tests(
     if !prerequisites() {
         return;
     }
-    let ws = locked_workspace();
+    let ws = compiled_app();
+    // Reuse the main classes, but require console --tests to compile MainSuite itself.
+    fs::remove_dir_all(ws.path().join(".scpk/out/app@jvm-3/test-classes")).unwrap();
     let home = tempfile::tempdir().unwrap();
     let home_opt = format!("-Duser.home={}", home.path().display());
 
