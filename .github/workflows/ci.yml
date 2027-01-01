@@ -115,11 +115,31 @@ jobs:
           cargo about generate --locked --fail -o "$RUNNER_TEMP/THIRD-PARTY-LICENSES" about.hbs
           test -s "$RUNNER_TEMP/THIRD-PARTY-LICENSES"
 
-  # Hashing keeps expensive integration tests on stable shards as the suite grows.
+  # PRs need only the Rust toolchain. Reuse the test artifacts populated on main.
+  unit:
+    needs: contracts
+    if: github.event_name == 'pull_request' && needs.contracts.outputs.docs_only != 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: rust mr-boxington aqua:nextest-rs/nextest/cargo-nextest
+      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
+        with:
+          cache-generation: scpk-test-v2
+          incremental: false
+      - run: mise run test-unit
+
+  # Main runs the full suite, including the unit tests. Hashing keeps expensive
+  # integration tests on stable shards as the suite grows.
   # Run packaging on shard 1 and the JVM suites on the lightest shard (3).
   test:
     needs: contracts
-    if: needs.contracts.outputs.docs_only != 'true'
+    if: github.event_name == 'push' && needs.contracts.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     strategy:
