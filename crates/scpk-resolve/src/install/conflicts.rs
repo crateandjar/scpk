@@ -305,7 +305,7 @@ pub fn simulate(
         &requests.iter().map(|(_, _, r)| r).collect::<Vec<_>>(),
         &labels,
         ctx,
-        true,
+        crate::resolver::Capture::Fetch,
         Some(budget),
         scpk_model::release_age::ReleaseAge::parse(&ws.config.policy).map_err(|d| InstallError::Workspace(d.into()))?,
     )?;

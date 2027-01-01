@@ -170,7 +170,7 @@ fn ide_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
 pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandError> {
     // Reject a nested link before import can update the lock or download artifacts.
     let requested_root = link.then(|| link_root(start)).transpose()?;
-    let current = project::prepare_import(start, frozen, &|_| {}).map_err(|error| match error {
+    let current = project::prepare_import(start, frozen, true, &|_| {}).map_err(|error| match error {
         ProjectError::Config(e) => CommandError::from(e),
         ProjectError::Install(e) => CommandError::from(e),
         ProjectError::Toolchain(e) => compile_error(*e),

@@ -93,6 +93,22 @@ internal class DependencySession(private val project: Project, private val works
         workspace.error != null -> workspace.failedAttempt?.second.orEmpty()
         else -> offline ?: workspace.model?.findings.orEmpty()
     }
+    private data class Hints(val source: List<Finding>) {
+        val risks = buildMap {
+            for (finding in source) if (finding.verdict == "incompatible") {
+                for (owner in finding.owners) putIfAbsent(owner.location to owner.current, finding)
+            }
+        }
+    }
+    @Volatile private var hints: Hints? = null
+
+    fun riskAt(location: Location, current: String): Finding? {
+        val source = conflicts
+        if (source.isEmpty()) return null
+        val index = hints?.takeIf { it.source === source } ?: Hints(source).also { hints = it }
+        return index.risks[location to current]
+    }
+
     val evidenceLabel get() = when {
         workspace.busy -> "Syncing…"
         workspace.error != null -> if (conflicts.isEmpty()) "Sync failed · no conflict evidence" else
@@ -150,6 +166,7 @@ internal class DependencySession(private val project: Project, private val works
         generation++
         handlers.forEach { it.destroyProcess() }
         report = null
+        hints = null
         offline = null
         inventory = null
         revision = null

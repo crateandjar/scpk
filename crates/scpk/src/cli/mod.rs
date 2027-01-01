@@ -138,7 +138,14 @@ fn run(cli: Cli) -> Result<(), Failure> {
             deps::install_cmd(
                 &start,
                 cli.json,
-                scpk_api::InstallRequest { lock_graphs, frozen, verify, systems, reset_systems },
+                scpk_api::InstallRequest {
+                    lock_graphs,
+                    explain_evictions: cli.json,
+                    frozen,
+                    verify,
+                    systems,
+                    reset_systems,
+                },
             )
         }
         Command::Ide { target } => build::ide(&start, cli.json, target),

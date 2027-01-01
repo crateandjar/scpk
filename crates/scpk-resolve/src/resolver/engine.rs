@@ -40,6 +40,7 @@ pub(crate) struct CacheSpec<'a> {
 pub(crate) enum Capture {
     Skip,
     Conflicts,
+    Violations,
     Fetch,
 }
 
@@ -748,8 +749,13 @@ async fn resolve_system(
     let evictions = evictions_of(result.resolution());
     // Plain installs do not require portable publication records. A missing diagnostic
     // must not change the install outcome or suppress policy enforcement via evictions.
-    let diagnostics = (matches!(capture, Capture::Conflicts) && !evictions.is_empty())
-        .then(|| LockedResolution::capture(result.resolution()).map_err(|error| error.to_string()));
+    let diagnostic_needed = match capture {
+        Capture::Conflicts => !evictions.is_empty(),
+        Capture::Violations => evictions.iter().any(|e| !e.compatible && !e.forced),
+        Capture::Fetch | Capture::Skip => false,
+    };
+    let diagnostics =
+        diagnostic_needed.then(|| LockedResolution::capture(result.resolution()).map_err(|error| error.to_string()));
     let evidence = if matches!(capture, Capture::Fetch) {
         Some(
             LockedFetch::capture(&result)

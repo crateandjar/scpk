@@ -102,9 +102,7 @@ private fun conflictHint(value: YAMLScalar): Finding? {
     if (chain.firstOrNull()?.value != value) return null
     val keys = chain.map { it.keyText }.asReversed().let { if (it.lastOrNull() == "version") it.dropLast(1) else it }
     val location = Location(root.relativize(file).joinToString("/"), keys)
-    return conflicts.firstOrNull { f ->
-        f.verdict == "incompatible" && f.owners.any { it.location == location && it.current == value.textValue }
-    }
+    return session.riskAt(location, value.textValue)
 }
 
 class YamlDiagnostics : Annotator, DumbAware {

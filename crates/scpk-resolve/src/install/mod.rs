@@ -53,6 +53,8 @@ pub(crate) const ZINC_VERSION: &str = "2.1.0";
 pub struct InstallOptions {
     /// Require dependency graph evidence and migrate legacy locks when writes are allowed.
     pub lock_graphs: bool,
+    /// Include all eviction explanations for structured clients, even without policy violations.
+    pub explain_evictions: bool,
     /// Validate existing evidence even when no graph is read or rewritten (explicit install).
     pub validate_graphs: bool,
     /// Fail instead of re-locking stale variants (the default when `CI=true`).
@@ -863,6 +865,18 @@ fn resolve_and_build_lock(
 
     let all: Vec<&ResolveRequest> =
         requests.values().chain(plugin_requests.values()).chain(boot_requests.values()).collect();
+    use crate::resolver::Capture;
+    let enforce =
+        env.ws.config.policy.version_conflicts.unwrap_or_default() != scpk_model::config::VersionConflictPolicy::Off;
+    let capture_mode = if capture {
+        Capture::Fetch
+    } else if env.opts.explain_evictions {
+        Capture::Conflicts
+    } else if enforce {
+        Capture::Violations
+    } else {
+        Capture::Skip
+    };
     let results = if all.is_empty() {
         Ok(HashMap::new())
     } else {
@@ -871,7 +885,7 @@ fn resolve_and_build_lock(
             &all,
             &labels,
             env.ctx,
-            capture,
+            capture_mode,
             None,
             scpk_model::release_age::ReleaseAge::parse(&env.ws.config.policy)
                 .map_err(|d| InstallError::Workspace(d.into()))?,
@@ -884,6 +898,9 @@ fn resolve_and_build_lock(
         requests.iter().map(|((id, k), r)| (id, Some(*k), r)).chain(plugin_requests.iter().map(|(id, r)| (id, None, r)))
     {
         let result = &results[req];
+        if !(env.opts.explain_evictions || enforce && result.evictions.iter().any(|e| !e.compatible && !e.forced)) {
+            continue;
+        }
         let graphs = result
             .evidence
             .iter()

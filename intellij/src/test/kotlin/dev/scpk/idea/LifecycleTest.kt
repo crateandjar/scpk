@@ -80,6 +80,9 @@ class LifecycleTest : HeavyPlatformTestCase() {
         assertEquals("org.fix:leaf", workspace.dependencies.conflicts.single().request.module)
         assertEquals(dir.toPath(), workspace.dependencies.conflictRoot)
         assertTrue(workspace.dependencies.evidenceLabel.startsWith("Failed sync"))
+        val pin = Location("scpk.yaml", listOf("catalog", "org.fix:parent"))
+        assertNotNull(workspace.dependencies.riskAt(pin, "1.0.0"))
+        assertNull(workspace.dependencies.riskAt(pin, "2.0.0"))
         Compatibility(project).focus("org.fix:leaf", Projection("app@jvm", "test-compile", "linux-aarch64"))
     }
 
