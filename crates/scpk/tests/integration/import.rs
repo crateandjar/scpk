@@ -554,6 +554,10 @@ fn live_sbt_e2e_import() {
     fs::create_dir_all(root.join("app/src/main/scala")).unwrap();
 
     fs::write(root.join("project/build.properties"), "sbt.version=2.0.11\n").unwrap();
+    if std::env::var_os("CI").is_some_and(|v| !v.is_empty()) {
+        // Limit JIT work in this one-shot sbt process while other tests share the runner.
+        fs::write(root.join(".jvmopts"), "-XX:TieredStopAtLevel=1\n").unwrap();
+    }
     fs::write(
         root.join("build.sbt"),
         r#"ThisBuild / organization := "com.example"
@@ -592,6 +596,7 @@ lazy val app = (project in file("app"))
   .settings(
     crossScalaVersions := Seq("3.9.0"),
     Compile / mainClass := Some("com.example.Main"),
+    Test / scalacOptions += "-feature",
     libraryDependencies += "org.typelevel" %% "cats-core" % "2.13.0"
   )
 "#,
@@ -617,7 +622,14 @@ lazy val app = (project in file("app"))
         .stdout
         .clone();
 
-    assert!(exported_json.is_file());
+    let export: SbtBuildExport = serde_json::from_slice(&fs::read(&exported_json).unwrap()).unwrap();
+    let core = export.projects.iter().find(|p| p.id == "core").unwrap();
+    let custom = core.custom_settings.iter().find(|s| s.key == "customCheck").unwrap();
+    assert_eq!(custom.file, "build.sbt");
+    assert!(custom.line > 0);
+    // The unsafe Test / scalacOptions in core must not suppress the same key in app.
+    let app = export.projects.iter().find(|p| p.id == "app").unwrap();
+    assert!(app.snapshots.iter().any(|s| s.test_scalac_options.iter().any(|opt| opt == "-feature")));
     assert!(root.join("scpk-workspace.yaml").is_file());
     assert!(root.join("core/scpk.yaml").is_file());
     assert!(root.join("java-util/scpk.yaml").is_file());
