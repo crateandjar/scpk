@@ -1,0 +1,69 @@
+name: Compare PR compilation
+on: pull_request
+permissions:
+  contents: read
+concurrency:
+  group: compile-benchmark-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    if: github.head_ref == 'codex/split-runtime-schemas'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        layout: [before, after]
+    env:
+      MBX_DISABLE: '1'
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '1'
+      CARGO_TERM_COLOR: never
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.layout == 'before' && github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          cache: false
+          install_args: rust mr-boxington
+      - name: Measure compilation on the runner
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          rustc --version
+          nproc
+          python3 - <<'PY'
+          import json, pathlib, subprocess, time, tomllib
+          root = pathlib.Path('crates')
+          command = tomllib.loads(pathlib.Path('mise.toml').read_text())['tasks']['test-pr']['run'].split()
+          assert command[:3] == ['cargo', 'nextest', 'run']
+          flags = command[3:command.index('-P')]
+          clean = ['cargo', 'clean']
+          for package in sorted(root.glob('scpk*/Cargo.toml')):
+              clean.extend(['-p', tomllib.loads(package.read_text())['package']['name']])
+
+          def build(case, trial):
+              start = time.perf_counter()
+              subprocess.run(['cargo', 'test', *flags, '--no-run', '--timings'], check=True)
+              seconds = time.perf_counter() - start
+              html = pathlib.Path('target/cargo-timings/cargo-timing.html').read_text()
+              units = json.JSONDecoder().raw_decode(html.split('const UNIT_DATA = ')[1])[0]
+              names = sorted({unit['name'] for unit in units})
+              print('MEASURE', case, trial, round(seconds, 3), len(units), ','.join(names), flush=True)
+
+          build('cold', 1)
+          for i in range(1, 4):
+              subprocess.run(clean, check=True)
+              build('workspace', i)
+          path = root / 'scpk-model/src/workspace/mod.rs'
+          original = path.read_text()
+          needle = 'unknown scope `{other}`'
+          assert original.count(needle) == 1
+          for i in range(1, 5):
+              path.write_text(original.replace(needle, f'unknown scope {i} `{{other}}`'))
+              build('edit', i)
+          PY
