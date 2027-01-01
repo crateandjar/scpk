@@ -20,18 +20,40 @@ export IDEA_HOME="$HOME/Applications/IntelliJ IDEA.app/Contents"
 export SCALA_PLUGIN="$HOME/Library/Application Support/JetBrains/IntelliJIdea2026.3/plugins/Scala"
 ```
 
-Use `./gradlew runIde` for a sandbox. The platform test imports a temporary copy of the app fixture with `../target/debug/scpk`, changes a shared version, checks the updated module classpath, breaks and repairs YAML, and checks navigation and saved run configurations. It uses an isolated daemon directory. Initial dependency resolution and verification can require network access.
+Use `./gradlew runIde` for a sandbox. The platform test imports a temporary copy of the [cross-build fixture](../crates/scpk/tests/fixtures/idea) with `../target/debug/scpk`, changes a shared version, checks the updated module classpath, breaks and repairs YAML, and checks navigation and saved run configurations. It uses an isolated daemon directory. Initial dependency resolution and verification can require network access.
 
 ## Try the plugin
 
 1. In IDEA, open **Settings → Plugins → ⚙ → Install Plugin from Disk** and select the ZIP in `intellij/build/distributions/`. Leave it zipped.
 2. Open a trusted checkout containing `scpk-workspace.yaml` or a standalone `scpk.yaml`. Start with a fresh project to avoid overlapping BSP or generated XML imports.
-3. Open **View → Tool Windows → scpk**. Use **CLI…** to choose the absolute path to the matching executable, for example `target/debug/scpk` under this repository. The default is `scpk` on IDEA's PATH. This setting applies across projects.
-4. Choose **Link project**. The initial sync can update the lock and download dependencies. If IDEA cannot match the JDK, choose a configured project SDK in Project Structure.
-5. Select a variant, then **Settings** to inspect its configuration. Use **Locate file** to select the indexed variant for the active file. Choose a command and **Execute**, **Save** or **Copy**. Saved configurations accept custom CLI arguments and a project-relative working directory.
+3. Open **View → Tool Windows → scpk**. Use **CLI…** to choose the absolute path to the matching executable, for example `target/debug/scpk` under this repository. The default is `scpk` on IDEA's PATH. The executable and **Frozen lock** setting belong to this IDEA project. A GUI launch can inherit a different PATH from a terminal.
+4. Choose **Link project**. Select **Frozen lock** first to reject missing or stale locks. The initial sync can update the lock and download dependencies. If IDEA cannot match the JDK, choose a configured project SDK in Project Structure.
+5. Select a variant, then **Settings** to inspect its configuration. Select a setting to follow its source chain or use **Compare** to show two variants side by side. **Follow editor** tracks the indexed variant for the active file. Turn it off to pin the current selection. Choose a command and **Execute**, **Save** or **Copy**. Find Action and the editor context menu offer the same compile, test and run actions for the indexed variant. Saved configurations accept custom CLI arguments, environment variables and a project-relative working directory. Keep credentials out of shared run configurations.
 
-The Dependencies tab shows direct upstream and downstream variants and the indexed libraries. Runtime shows shared worker metrics on demand and opens IDEA's worktree UI when its action is present. Worker history can include other repositories. It is not a Git worktree inventory.
+The Dependencies tab shows direct upstream and downstream variants and the indexed libraries. Runtime shows shared worker metrics on demand and opens IDEA's worktree UI when its action is present. Worker history can include other repositories. Open the native Git worktree view to see every checkout.
 
-The plugin registers manifests, includes and the lock with IDEA's external project reload tracker. Use **Reload** after changing membership, after repairing an error or if auto-reload is disabled. A failed resolution retains the last successful snapshot. Only the primary variant is indexed per module. Run other variants with scpk. Import uses cached source JARs and does not run generators.
+The plugin watches saved manifests, includes, module membership, test directories and the lock through IDEA’s virtual file system. Use **Reload** to retry an import or after external edits that IDEA has yet to detect. A failed resolution retains the last successful snapshot. Only the primary variant is indexed per module. Run other variants with scpk. Import uses cached source JARs and does not run generators.
 
 Use **Unlink** before returning to generated XML. If the plugin is unavailable, disable it and run `scpk ide unlink` in the affected checkout. This removes the scpk link marker and leaves existing IDE files in place. See [IntelliJ integration](../docs/ide/intellij.md) and [the roadmap](../internal-docs/intellij.md) for scope and ownership.
+
+## Troubleshooting
+
+- **Unknown command or schema**. The stock 0.0.3 CLI predates this import contract. Select the executable built from this branch. The CLI version alone cannot distinguish a development build. Confirm that `scpk ide model --help` and `scpk ide link --help` work.
+- **Failed sync**. Use **Open error** for a located YAML diagnostic. Fix and save the file. The last successful model stays visible while commands are disabled. Inspect the Build window for failures without a location.
+- **Overlapping imports**. Decline the link prompt to keep the existing setup. To migrate, unlink BSP first, back up hand-maintained IDEA files, then link scpk. Linking pauses automatic XML generation even with `ide.idea: true`. External installers must also use a CLI that honors the marker.
+- **Memory and indexing**. The Dependencies tab reports the exact four scpk classpaths for the indexed variant. A module can only have one IDEA analysis classpath. For independent main/test versions or non-primary siblings, use scpk commands for execution.
+- **Upgrade or rollback**. Unlink before switching importer or CLI. Install a different ZIP from disk or disable the plugin, then restore your chosen importer. Use `scpk ide idea` for a generated XML project. No plugin action deletes the project directory.
+
+## Preview release checklist
+
+- Run the separate IntelliJ workflow on the proposed commit. Retain its verified ZIP. The CLI release workflow does not publish this plugin.
+- Open a fresh copy of the fixture. Verify Scala SDK and bridge, sibling and Cats symbol navigation, **Compare**, and navigation from `release` through `shared` to `pins.yaml`.
+- Edit the Cats version in `pins.yaml`, verify automatic reindexing, break and repair the YAML, add and remove a module, switch branches, run a terminal install and reopen the project. Check for repeated syncs and preserved user configurations.
+- Run `util@jvm-2.13` tests. Cancel a long-running invocation while another checkout is active. Check safe mode, a missing executable, Maven disabled and an older CLI.
+- Record exact platform, Scala plugin and CLI builds, used heap and reload latency. Review the verifier report before widening the supported range. Publishing requires a separate release decision.
+
+## Verification record
+
+The local macOS ARM64 run used JDK 25, IDEA 2026.3.2 (IU-263.9005.84), Scala 2026.3.845 and the development CLI built from this branch. In a separate graphical IDEA sandbox, a temporary startup check opened the fixture, showed the tool window, resolved `util.Greeting` and `cats.Functor`, saved an included pin change from 2.13.0 to 2.12.0, and resolved the same symbols against the changed JAR. The saved edit to reindexed symbol check took 2.87 seconds with 895 MiB of used IDE heap at the end. This is a single observation with a warm artifact cache, not a performance threshold. The scpk run configuration then passed the non-indexed Scala 2.13 test suite.
+
+The sandbox had no POM. A read-only probe of `MavenIndicesManager.getCommonGavIndex().getVersions("org.typelevel", "cats-core_3")` returned an empty set even though the JAR was already available to scpk. The plugin does not depend on the Maven index. The automated IDEA tests run with Maven disabled. See the [XML importer comparison](../benchmarks/idea-libraries.md) for the earlier baseline.

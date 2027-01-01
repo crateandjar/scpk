@@ -1180,3 +1180,75 @@ fn plugin_unlink_preserves_unrecognized_marker() {
     scpk(root).args(["ide", "unlink"]).assert().failure();
     assert_eq!(fs::read_to_string(marker).unwrap(), "unknown");
 }
+
+#[test]
+fn plugin_link_is_explicit_root_only_and_scoped_to_one_checkout() {
+    let ws = copy_fixture("idea");
+    let root = ws.path();
+    let other = copy_fixture("idea");
+    let marker = root.join(".scpk/intellij-linked");
+    let nested = scpk(&root.join("modules/app")).args(["ide", "link", "--json"]).assert().code(2);
+    let response: Value = serde_json::from_slice(&nested.get_output().stdout).unwrap();
+    assert_eq!(response["error"]["kind"], "usage");
+    assert!(!marker.exists());
+
+    // No lock, JDK, or resolution required for the ownership operation itself.
+    for _ in 0..2 {
+        assert_eq!(run_json(root, &["ide", "link"]), serde_json::json!({"linked":true}));
+    }
+    assert!(marker.is_file());
+    assert!(!root.join("scpk-lock.yaml").exists());
+    assert!(!other.path().join(".scpk/intellij-linked").exists());
+    fs::remove_file(root.join("scpk-workspace.yaml")).unwrap();
+    assert_eq!(run_json(root, &["ide", "unlink"]), serde_json::json!({"linked":false}));
+    assert!(!marker.exists());
+}
+
+#[test]
+fn plugin_model_preserves_frozen_locks_and_waits_for_the_client_to_accept() {
+    if !java_available() {
+        return;
+    }
+    let ws = copy_fixture("idea");
+    let root = ws.path();
+    let lock = root.join("scpk-lock.yaml");
+    let marker = root.join(".scpk/intellij-linked");
+    scpk(root).args(["ide", "model", "--frozen", "--json"]).assert().failure();
+    assert!(!lock.exists());
+    let model = run_json(root, &["ide", "model"]);
+    support::cli_contract("ide-model/v1.json").validate(&model).unwrap();
+    assert!(!marker.exists(), "the client may reject the model");
+    assert!(model["manifests"].as_array().unwrap().iter().any(|path| path == "pins.yaml"));
+    let app = &model["modules"][0];
+    assert_eq!(app["release"], "17");
+    assert_eq!(app["siblings"]["util"], "COMPILE");
+    assert_eq!(app["generated"].as_array().unwrap().len(), 1);
+    assert!(!root.join(app["generated"][0].as_str().unwrap()).exists());
+    let saved = fs::read(&lock).unwrap();
+    let pins = root.join("pins.yaml");
+    fs::write(&pins, fs::read_to_string(&pins).unwrap().replace("2.13.0", "2.12.0")).unwrap();
+    scpk(root).args(["ide", "model", "--frozen", "--link", "--json"]).assert().failure();
+    assert_eq!(fs::read(lock).unwrap(), saved);
+    assert!(!marker.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn plugin_link_accepts_symlinked_roots_but_refuses_symlinked_markers() {
+    use std::os::unix::fs::symlink;
+    let ws = copy_fixture("idea");
+    let root = ws.path();
+    let outside = tempfile::tempdir().unwrap();
+    let alias = outside.path().join("linked project");
+    symlink(root, &alias).unwrap();
+    run_json(&alias, &["ide", "link"]);
+    let marker = root.join(".scpk/intellij-linked");
+    let moved = outside.path().join("user-file");
+    fs::rename(&marker, &moved).unwrap();
+    symlink(&moved, &marker).unwrap();
+    for action in ["link", "unlink"] {
+        scpk(&alias).args(["ide", action]).assert().failure();
+    }
+    assert!(marker.is_symlink());
+    assert!(moved.is_file());
+}

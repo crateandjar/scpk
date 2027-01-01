@@ -51,19 +51,7 @@ pub struct Import {
 
 /// Import for a live IDE. Avoid overwriting IntelliJ's active BSP import.
 pub fn import(start: &Path, warn: &dyn Fn(String)) -> Result<Import, ProjectError> {
-    let ws = workspace::load(start)?;
-    // On failure only the initial warnings are available. On success report
-    // just the warnings belonging to the snapshot returned under the guard.
-    let initial_warnings = ws.warnings.clone();
-    let graph = Graph::build(&ws).map_err(|e| {
-        initial_warnings.iter().for_each(|w| warn(w.clone()));
-        ProjectError::Config(e)
-    })?;
-    let install::InstalledWorkspace { workspace: ws, graph, installed } = toolchain::ensure_current(ws, graph)
-        .map_err(|e| {
-            initial_warnings.into_iter().for_each(warn);
-            crate::InstallError::from(e)
-        })?;
+    let install::InstalledWorkspace { workspace: ws, graph, installed } = prepare_import(start, false, warn)?;
     let install::Installed { lock, summary, lock_stamp: lock_seen, .. } = installed;
     ws.warnings.iter().for_each(|w| warn(w.clone()));
     summary.warnings.iter().for_each(|w| warn(w.clone()));
@@ -71,6 +59,26 @@ pub fn import(start: &Path, warn: &dyn Fn(String)) -> Result<Import, ProjectErro
         ide::refresh_during_bsp_import(&ws, &lock).warnings.into_iter().for_each(warn);
     }
     Ok(Import { project: Project { ws, graph, lock }, lock_stamp: lock_seen })
+}
+
+/// Resolution boundary shared by BSP and native import. Only the BSP caller refreshes IDE files.
+pub(crate) fn prepare_import(
+    start: &Path,
+    frozen: bool,
+    warn: &dyn Fn(String),
+) -> Result<install::InstalledWorkspace, ProjectError> {
+    let ws = workspace::load(start)?;
+    let initial_warnings = ws.warnings.clone();
+    let graph = Graph::build(&ws).map_err(|e| {
+        initial_warnings.iter().for_each(|w| warn(w.clone()));
+        ProjectError::Config(e)
+    })?;
+    let mut options = toolchain::install_options();
+    options.frozen = frozen || scpk_fs::fs_util::in_ci();
+    toolchain::install_current(ws, graph, options).map_err(|e| {
+        initial_warnings.into_iter().for_each(warn);
+        ProjectError::Install(crate::InstallError::from(e))
+    })
 }
 
 pub struct Description<'a> {
@@ -249,7 +257,7 @@ impl Project {
     }
 }
 
-fn has_test_target(ws: &Workspace, v: &Variant, observed: &mut HashMap<PathBuf, bool>) -> bool {
+pub(crate) fn has_test_target(ws: &Workspace, v: &Variant, observed: &mut HashMap<PathBuf, bool>) -> bool {
     let mut any = v.has_test_source_generator();
     for d in &v.test_sources {
         let dir = ws.root.join(d);

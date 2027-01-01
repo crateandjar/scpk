@@ -606,6 +606,8 @@ pub(super) enum IdeTarget {
         #[arg(long)]
         link: bool,
     },
+    /// Suspend IDEA XML generation at the workspace root after a successful plugin import.
+    Link,
     /// Allow IDEA XML generation again after unlinking the plugin in this checkout.
     Unlink,
     /// Write `.metals/mbt.json`, the build description Metals v2 reads.

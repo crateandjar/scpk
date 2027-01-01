@@ -3,14 +3,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::project::{self, ProjectError};
 use crate::{CommandError, InstallError, compile_error};
 use indexmap::IndexMap;
 use schemars::JsonSchema;
 use scpk_build::sources::{SourcesOptions, is_jar, sources_jars, sources_module};
-use scpk_build::toolchain::{self, Toolchain, compiler_options};
-use scpk_fs::fs_util::{in_ci, sha256_hex, without_verbatim_prefix};
+use scpk_build::toolchain::{Toolchain, compiler_options};
+use scpk_fs::fs_util::{sha256_hex, without_verbatim_prefix};
 use scpk_ide::ide::idea;
-use scpk_model::graph::Graph;
 use scpk_model::lockfile::{ClasspathEntry, ClasspathKind};
 use scpk_model::out_layout::VariantOut;
 use scpk_model::workspace::{self, Scope};
@@ -23,6 +23,8 @@ pub struct Model {
     schema_version: u32,
     cli_version: String,
     snapshot: String,
+    capabilities: Vec<String>,
+    automatic_idea_xml: bool,
     root: PathBuf,
     system: String,
     java_home: Option<PathBuf>,
@@ -96,29 +98,51 @@ struct Sdk {
     bridge: Option<PathBuf>,
 }
 
-const MARKER: &[u8] = b"scpk IntelliJ plugin v1\n";
+const MARKER: &str = "scpk IntelliJ plugin v1\n";
 
 fn set_link(root: &Path, linked: bool) -> Result<(), CommandError> {
     let path = idea::link_marker(root);
     let failed = |e| CommandError::new(format!("cannot update {}: {e}", path.display()));
-    let exists = match fs::read(&path) {
-        Ok(bytes) if bytes == MARKER => true,
-        Ok(_) => return Err(CommandError::new(format!("unrecognized IntelliJ link marker at {}", path.display()))),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+    if root.join(".scpk").is_symlink() {
+        return Err(CommandError::new(format!("refusing to follow a symlinked .scpk directory at {}", root.display())));
+    }
+    match fs::symlink_metadata(&path) {
+        Ok(meta) => {
+            if !meta.is_file()
+                || meta.len() != MARKER.len() as u64
+                || fs::read(&path).map_err(failed)? != MARKER.as_bytes()
+            {
+                return Err(CommandError::new(format!("unrecognized IntelliJ link marker at {}", path.display())));
+            }
+            if !linked {
+                fs::remove_file(&path).map_err(failed)?;
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if linked {
+                // Never replace a file that appeared between the check and creation.
+                scpk_fs::journal::Writer::default().write(&path, MARKER).map_err(|e| CommandError::new(e.0))?;
+            }
+        }
         Err(e) => return Err(failed(e)),
-    };
-    if linked == exists {
-        return Ok(());
     }
-    if linked {
-        fs::create_dir_all(root.join(".scpk")).map_err(failed)?;
-        scpk_fs::fs_util::atomic_write(&path, MARKER).map_err(failed)
-    } else {
-        fs::remove_file(&path).map_err(failed)
+    Ok(())
+}
+
+/// Record ownership only after IDEA has accepted the resolved snapshot.
+pub fn link(start: &Path) -> Result<(), CommandError> {
+    let (root, _) = workspace::find_root(start)?;
+    if start.canonicalize().map_err(|e| CommandError::new(e.to_string()))? != root {
+        return Err(CommandError::usage(format!("run `scpk ide link` from the workspace root at {}", root.display())));
     }
+    set_link(&root, true)
 }
 
 pub fn unlink(start: &Path) -> Result<(), CommandError> {
+    // A branch switch may remove all manifests while leaving the checkout marker in place.
+    if idea::link_marker(start).try_exists().map_err(|e| CommandError::new(e.to_string()))? {
+        return set_link(start, false);
+    }
     let (root, _) = workspace::find_root(start)?;
     set_link(&root, false)
 }
@@ -128,11 +152,12 @@ fn ide_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
 }
 
 pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandError> {
-    let ws = workspace::load(start)?;
-    let graph = Graph::build(&ws)?;
-    let mut options = toolchain::install_options();
-    options.frozen = frozen || in_ci();
-    let current = toolchain::install_current(ws, graph, options).map_err(InstallError::from)?;
+    let current = project::prepare_import(start, frozen, &|_| {}).map_err(|error| match error {
+        ProjectError::Config(e) => CommandError::from(e),
+        ProjectError::Install(e) => CommandError::from(e),
+        ProjectError::Toolchain(e) => compile_error(*e),
+        ProjectError::UnknownTarget(_) => CommandError::new(error.to_string()),
+    })?;
     let ws = &current.workspace;
     let installed = current.installed;
     let tc = Toolchain::new(ws, &installed.lock).map_err(compile_error)?;
@@ -168,6 +193,7 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
         let lock =
             tc.lock.variant(&v.id).ok_or_else(|| CommandError::new(format!("missing locked variant {}", v.id)))?;
         let mut classpaths = BTreeMap::new();
+        let mut versions = BTreeMap::<_, BTreeSet<_>>::new();
         for kind in ClasspathKind::ALL {
             let entries = kind.entries(lock);
             for entry in &entries {
@@ -175,9 +201,19 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
                     && is_jar(k)
                 {
                     keys.insert(k.clone());
+                    if let Some(gav) = sources_module(k)
+                        && let Some((ga, version)) = gav.rsplit_once(':')
+                    {
+                        versions.entry(ga.to_owned()).or_default().insert(version.to_owned());
+                    }
                 }
             }
             classpaths.insert(kind.name().to_owned(), entries.into_iter().cloned().collect());
+        }
+        for (ga, selected) in versions {
+            if selected.len() > 1 {
+                warnings.push(format!("{}: {ga} resolves to {} across classpaths. IDEA indexes them together. Use scpk for the exact build classpath.", v.id, selected.into_iter().collect::<Vec<_>>().join(", ")));
+            }
         }
         let scoped = |(name, scope): (String, Option<&str>)| (name, scope.unwrap_or("COMPILE").to_owned());
         let mut jars: IndexMap<_, _> = deps.libraries.into_iter().map(scoped).collect();
@@ -221,6 +257,7 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
             },
         );
     }
+    let mut observed = std::collections::HashMap::new();
     let variants = ws
         .variants()
         .map(|v| Target {
@@ -229,7 +266,7 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
             platform: v.platform.to_string(),
             scala: v.scala.as_ref().map(|s| s.full.clone()),
             primary: primaries[v.module.as_str()].id == v.id,
-            has_tests: v.has_test_source_generator() || v.test_sources.iter().any(|d| ws.root.join(d).is_dir()),
+            has_tests: project::has_test_target(ws, v, &mut observed),
             test_dirs: v.test_sources.clone(),
             main_class: v.main_class.clone(),
         })
@@ -244,6 +281,10 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
         schema_version: 1,
         cli_version: env!("CARGO_PKG_VERSION").into(),
         snapshot: String::new(),
+        capabilities: ["compile", "compile-tests", "test", "run", "package", "config", "frozen"]
+            .map(String::from)
+            .into(),
+        automatic_idea_xml: ws.config.ide.as_ref().and_then(|ide| ide.idea).unwrap_or(false),
         root: without_verbatim_prefix(ws.root.clone()),
         system: tc.lock.system().to_owned(),
         java_home: scpk_jvm::jdk::java_home().map(without_verbatim_prefix),

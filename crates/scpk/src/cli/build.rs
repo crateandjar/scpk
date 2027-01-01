@@ -120,10 +120,13 @@ pub(super) fn ide(start: &Path, json: bool, target: IdeTarget) -> Result<(), Fai
             render::print_json(&model)?;
             Ok(())
         }
-        IdeTarget::Unlink => {
-            ide::unlink(start).map_err(Failure::Report)?;
+        IdeTarget::Link | IdeTarget::Unlink => {
+            let linked = matches!(target, IdeTarget::Link);
+            if linked { ide::link(start) } else { ide::unlink(start) }.map_err(Failure::Report)?;
             if json {
-                render::print_json(&serde_json::json!({"linked":false}))?;
+                render::print_json(&serde_json::json!({"linked":linked}))?;
+            } else if linked {
+                println!("IntelliJ plugin linked");
             } else {
                 println!("IntelliJ plugin link removed");
             }

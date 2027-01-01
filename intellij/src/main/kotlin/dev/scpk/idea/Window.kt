@@ -64,7 +64,13 @@ internal class Browser(private val project: Project, private val base: Path) :
     private val details = output()
     private val runtime = output()
     private val dependencies = output()
-    private val link = button("Link project") { sync() }
+    private val link = button("Link project") { if (workspace.busy) workspace.cancel() else sync() }
+    private val frozen = JBCheckBox("Frozen lock", workspace.frozen).apply {
+        toolTipText = "Require a current lock. Missing artifacts can still be downloaded."
+        addActionListener { workspace.frozen = isSelected }
+    }
+    private val diagnostic = button("Open error") { openError() }
+    private val follow = JBCheckBox("Follow editor")
     private val unlink = button("Unlink") { detach() }
     private val actions = JComboBox(arrayOf("Compile", "Compile tests", "Test", "Run", "Package JAR", "Package application", "Package assembly"))
     private val execute = button("Execute") { runSelected(false) }
@@ -81,11 +87,12 @@ internal class Browser(private val project: Project, private val base: Path) :
     init {
         border = JBUI.Borders.empty(4)
         val configure = button("CLI…") {
-            Messages.showInputDialog(project, "Executable path or command name for this IDE", "scpk Executable",
-                null, workspace.executable, null)?.trim()?.takeIf { it.isNotEmpty() }?.let { workspace.executable = it }
+            Messages.showInputDialog(project, "Executable for this project. Use an absolute path if IDEA and your shell have different PATHs.", "scpk Executable",
+                null, workspace.executable, null)?.trim()?.takeIf { it.isNotEmpty() }?.let { workspace.executable = it; render() }
         }
         add(JPanel(BorderLayout()).apply {
             add(row(link, unlink, configure), BorderLayout.NORTH)
+            add(row(frozen, follow, diagnostic))
             add(status, BorderLayout.SOUTH)
         }, BorderLayout.NORTH)
         val split = JBSplitter(true, 0.5f)
@@ -98,7 +105,7 @@ internal class Browser(private val project: Project, private val base: Path) :
             add(JBScrollPane(tree))
         }
         split.secondComponent = JPanel(BorderLayout()).apply {
-            add(row(button("Manifest") { openManifest() }, button("Settings") { settingsForTarget() }), BorderLayout.NORTH)
+            add(row(button("Manifest") { openManifest() }, button("Settings") { settingsForTarget(false) }, button("Compare") { settingsForTarget(true) }), BorderLayout.NORTH)
             add(JBScrollPane(details))
         }
         val commands = JPanel(BorderLayout()).apply {
@@ -123,9 +130,16 @@ internal class Browser(private val project: Project, private val base: Path) :
         })
         actions.addActionListener { showSelection() }
         tree.addTreeSelectionListener { showSelection() }
+        project.messageBus.connect(this).subscribe(com.intellij.openapi.fileEditor.FileEditorManagerListener.FILE_EDITOR_MANAGER,
+            object : com.intellij.openapi.fileEditor.FileEditorManagerListener {
+                override fun selectionChanged(event: com.intellij.openapi.fileEditor.FileEditorManagerEvent) {
+                    if (follow.isSelected) locateFile()
+                }
+            })
+        follow.addActionListener { if (follow.isSelected) locateFile() }
         workspace.subscribers.add(listener)
         render()
-        if (linked && workspace.model == null && TrustedProjects.isProjectTrusted(project)) sync()
+        if (linked && !workspace.busy && workspace.model == null && TrustedProjects.isProjectTrusted(project)) sync()
     }
 
     private fun sync() {
@@ -138,9 +152,10 @@ internal class Browser(private val project: Project, private val base: Path) :
                 .filter { base.resolve(it).toFile().exists() }
             val caution = if (overlap.isEmpty()) "" else
                 "\n\nExisting project files: ${overlap.joinToString()}. Unlink any BSP import first. Existing XML files are retained."
+            val mode = if (workspace.frozen) "Require a current lock." else "Allow scpk to update the lock."
             if (Messages.showYesNoDialog(project,
-                "Use ${workspace.executable} to import $base? This can update the lock and download dependencies. " +
-                    "Linking suspends automatic IntelliJ XML generation for this checkout.$caution",
+                "Use ${workspace.executable} to import $base? $mode Missing artifacts may be downloaded. " +
+                    "Linking suspends XML generation even with ide.idea enabled. Choose No to keep the current setup.$caution",
                 "Link scpk Project", Messages.getQuestionIcon()) != Messages.YES) return
         }
         status.text = "Importing…"
@@ -152,6 +167,7 @@ internal class Browser(private val project: Project, private val base: Path) :
                 "Unlink scpk", Messages.getQuestionIcon()) != Messages.YES) return
         query(listOf("ide", "unlink"), status::setText) {
             settings.unlinkExternalProject(base.toString())
+            workspace.reload.inputs = null
             workspace.model = null
             workspace.error = null
             render()
@@ -159,9 +175,11 @@ internal class Browser(private val project: Project, private val base: Path) :
     }
 
     private fun render() {
-        link.text = if (linked) "Reload" else "Link project"
-        unlink.isEnabled = linked || base.resolve(".scpk/intellij-linked").toFile().exists()
-        status.text = workspace.error?.let {
+        link.text = if (workspace.busy) "Cancel" else if (linked) "Reload" else "Link project"
+        unlink.isEnabled = !workspace.busy && (linked || base.resolve(".scpk/intellij-linked").toFile().exists())
+        frozen.isEnabled = !workspace.busy
+        diagnostic.isVisible = errorLocation() != null
+        status.text = if (workspace.busy) "Syncing…" else workspace.error?.let {
             if (workspace.model == null) "Link failed · check the CLI and manifest" else "Sync failed · last model retained"
         }
             ?: workspace.model?.let { "scpk ${it.cliVersion}  ·  ${it.system}  ·  ${it.variants.size} variants" }
@@ -196,8 +214,8 @@ internal class Browser(private val project: Project, private val base: Path) :
     private fun showSelection() {
         val model = workspace.model
         val t = current
-        actions.isEnabled = t != null && workspace.error == null
-        listOf(execute, save, copy).forEach { it.isEnabled = actions.isEnabled && (actions.selectedIndex < 4 || t?.platform == "jvm") }
+        actions.isEnabled = t != null && workspace.error == null && !workspace.busy
+        listOf(execute, save, copy).forEach { it.isEnabled = actions.isEnabled && arguments() != null }
         if (model == null || t == null) {
             details.text = workspace.error ?: if (model == null) "Link this workspace to load its targets." else "Select a variant"
             dependencies.text = "Select a workspace variant first."
@@ -207,13 +225,18 @@ internal class Browser(private val project: Project, private val base: Path) :
         details.text = buildString {
             workspace.error?.let { appendLine(it); appendLine() }
             appendLine(t.id)
+            appendLine("CLI  ${workspace.executable}")
+            appendLine("Java  ${model.javaHome ?: "Check JAVA_HOME in IDEA"}")
+            appendLine(if (workspace.frozen) "Frozen lock" else "Lock prepared on sync")
+            workspace.lastBuild?.let { appendLine(it) }
+            if (model.automaticIdeaXml) appendLine("ide.idea is suspended while linked")
             appendLine("JDK ${model.jdk ?: "default"}  ·  ${t.scala?.let { "Scala $it" } ?: "Java"}")
             if (t.primary) {
                 appendLine("Release  ${module.release ?: "default"}")
                 appendLine("Sources  " + module.sources.joinToString())
                 appendLine("Tests  " + module.testSources.joinToString())
                 if (module.generated.isNotEmpty()) appendLine("Generated  " + module.generated.joinToString())
-                appendLine((module.scalac + module.javac).joinToString(" "))
+                appendLine(safeMessage((module.scalac + module.javac).joinToString(" ")))
             } else appendLine("Indexed as ${module.variant}. Use Settings for this variant.")
             model.warnings.forEach { appendLine(it) }
         }
@@ -225,6 +248,10 @@ internal class Browser(private val project: Project, private val base: Path) :
             appendLine("\nUsed by")
             model.edges.filter { it.to == t.id }.forEach { appendLine("← ${it.from}  ·  ${it.scope}") }
             if (t.primary) {
+                module.classpaths.forEach { (name, entries) ->
+                    appendLine("\n$name")
+                    entries.forEach { appendLine(if (it.isJsonPrimitive) it.asString else it.toString()) }
+                }
                 appendLine("\nIndexed libraries")
                 module.libraries.forEach { (name, scope) -> appendLine("$scope  ${name.removePrefix("scpk: ")}") }
             }
@@ -232,15 +259,16 @@ internal class Browser(private val project: Project, private val base: Path) :
         dependencies.caretPosition = 0
     }
 
-    private fun arguments(): List<String>? = current?.let {
-        when (actions.selectedIndex) {
-            0 -> listOf("compile", it.id)
-            1 -> listOf("compile", "--tests", it.id)
-            2 -> listOf("test", it.id)
-            3 -> listOf("run", it.id)
-            4 -> listOf("package", it.id)
-            5 -> listOf("package", "--app", it.id)
-            else -> listOf("package", "--assembly", it.id)
+    private fun arguments() = current?.let { taskArguments(workspace.model, it, actions.selectedIndex) }
+
+    private fun errorLocation() = workspace.error?.let { Regex("""(?m)^(.+?\.ya?ml):(\d+):(\d+)""").find(it) }
+
+    private fun openError() {
+        val match = errorLocation()?.groupValues ?: return
+        val path = base.resolve(match[1]).normalize()
+        if (!path.startsWith(base)) return
+        LocalFileSystem.getInstance().findFileByNioFile(path)?.let {
+            OpenFileDescriptor(project, it, match[2].toInt() - 1, match[3].toInt() - 1).navigate(true)
         }
     }
 
@@ -270,19 +298,19 @@ internal class Browser(private val project: Project, private val base: Path) :
         LocalFileSystem.getInstance().findFileByNioFile(file)?.let { OpenFileDescriptor(project, it).navigate(true) }
     }
 
-    private fun settingsForTarget() {
+    private fun settingsForTarget(compare: Boolean) {
         val target = current ?: return
-        query(listOf("config", target.id), details::setText) {
-            if (target != current) return@query
-            val values = JsonParser.parseString(it).asJsonArray.first().asJsonObject
-            details.text = buildString {
-                appendLine(target.id)
-                for (key in listOf("release", "scalacOptions", "javacOptions", "testWorkingDir", "testParallelism",
-                    "sources", "resources", "testSources", "testResources", "settingSources")) {
-                    values[key]?.let { v -> appendLine("\n$key\n$v") }
-                }
-            }
-            details.caretPosition = 0
+        val model = workspace.model ?: return
+        val other = if (compare) {
+            val options = model.variants.filter { it != target }.sortedBy { it.module != target.module }.map { it.id }
+            if (options.isEmpty()) return
+            JOptionPane.showInputDialog(this, "Compare ${target.id} with", "Compare Variants",
+                JOptionPane.QUESTION_MESSAGE, null, options.toTypedArray(), options.first()) as? String ?: return
+        } else null
+        query(listOfNotNull("config", target.id, other), details::setText) {
+            if (target != current || workspace.model !== model || workspace.busy) return@query
+            val rows = configurations(it).associateBy { config -> config.id }
+            Comparison(project, base, model, rows.getValue(target.id), other?.let(rows::getValue)).show()
         }
     }
 
@@ -324,7 +352,7 @@ internal class Browser(private val project: Project, private val base: Path) :
             }
             app.invokeLater {
                 if (!closed && !project.isDisposed) {
-                    runCatching { done(result.getOrThrow()) }.onFailure { failed(it.message ?: "scpk failed") }
+                    runCatching { done(result.getOrThrow()) }.onFailure { failed(safeMessage(it.message ?: "scpk failed")) }
                 }
             }
         }

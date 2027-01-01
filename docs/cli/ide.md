@@ -8,7 +8,9 @@ See [Metals](/ide/metals), [Build Server Protocol (BSP)](/ide/bsp), and [Intelli
 
 `scpk ide model --json` resolves the workspace and returns a versioned [import snapshot](/cli/#versioned-json-contracts) with all variants and the primary IDE classpaths. It uses cached sources and skips generators and IDE file writers. Normal resolution can update the lock. Use `--frozen` to require a current lock.
 
-The plugin passes `--link` to suspend generated IDEA XML in this checkout. Use the plugin's **Unlink** action to resume XML generation. If the plugin is unavailable, `scpk ide unlink` removes only the CLI marker.
+After IDEA imports the model, the plugin runs `scpk ide link --json` from the workspace root. It returns `{"linked":true}` and records ownership in `.scpk/intellij-linked` without another install. This suspends generated IDEA XML only in this checkout. Scripts can combine resolution and marker creation with `scpk ide model --link --json` when they do not need to validate the result first.
+
+Use the plugin's **Unlink** action to resume XML generation. If the plugin is unavailable, run `scpk ide unlink --json` in the affected checkout. It removes only scpk's own marker and returns `{"linked":false}`, even if a branch switch removed the manifests while the marker was present.
 
 ## Examples
 
@@ -34,6 +36,7 @@ Usage: scpk ide [OPTIONS] <COMMAND>
 
 Commands:
   model      Print the versioned project model for native IntelliJ import as JSON
+  link       Suspend IDEA XML generation at the workspace root after a successful plugin import
   unlink     Allow IDEA XML generation again after unlinking the plugin in this checkout
   metals-v2  Write `.metals/mbt.json`, the build description Metals v2 reads
   bsp        Write `.bsp/scpk.json` (pointing at this scpk binary), so Metals v1, IntelliJ BSP, and other BSP clients find `scpk`. A non-frozen `scpk install` keeps it up to date afterwards
@@ -116,6 +119,21 @@ Options:
       --frozen             Require a current lock. Missing locked artifacts may still be downloaded
       --json               Machine-readable JSON output (including errors)
       --link               Link this checkout to the plugin after successful model preparation, suppressing IDEA XML generation
+      --no-daemon          Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)
+  -F, --filter <SELECTOR>  Select modules/variants with pnpm-style selectors (repeatable): `core`, `core...`, `...core`, `core@jvm-3`, `./modules/**`, `[origin/main]`, `!core`
+  -h, --help               Print help
+```
+
+### `scpk ide link --help`
+
+```text
+Suspend IDEA XML generation at the workspace root after a successful plugin import
+
+Usage: scpk ide link [OPTIONS]
+
+Options:
+  -C, --dir <DIR>          Run as if started in this directory
+      --json               Machine-readable JSON output (including errors)
       --no-daemon          Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)
   -F, --filter <SELECTOR>  Select modules/variants with pnpm-style selectors (repeatable): `core`, `core...`, `...core`, `core@jvm-3`, `./modules/**`, `[origin/main]`, `!core`
   -h, --help               Print help

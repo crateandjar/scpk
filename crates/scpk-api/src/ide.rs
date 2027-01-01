@@ -99,4 +99,4 @@ pub fn idea(
 }
 
 mod model;
-pub use model::{Model, model, unlink};
+pub use model::{Model, link, model, unlink};

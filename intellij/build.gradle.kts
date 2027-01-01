@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "dev.scpk"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 repositories {
     mavenCentral()
     intellijPlatform { defaultRepositories() }
@@ -47,9 +47,14 @@ tasks.processResources {
 
 tasks.test {
     inputs.file("../target/debug/scpk")
-    inputs.dir("../crates/scpk/tests/fixtures/app")
+    inputs.dir("../crates/scpk/tests/fixtures/idea")
     environment.remove("CI")
     systemProperty("scpk.bin", file("../target/debug/scpk").absolutePath)
-    systemProperty("scpk.fixture", file("../crates/scpk/tests/fixtures/app").absolutePath)
+    systemProperty("scpk.fixture", file("../crates/scpk/tests/fixtures/idea").absolutePath)
     environment("SCPK_DAEMON_DIR", temporaryDir.resolve("daemon"))
+}
+
+// The importer must work in POM-free projects without the bundled Maven plugin.
+tasks.named<org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask>("prepareTestSandbox") {
+    disabledPlugins.add("org.jetbrains.idea.maven")
 }

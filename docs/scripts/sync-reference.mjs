@@ -248,7 +248,7 @@ const CLI_PAGES = [
   { file: 'cli/why.md', marker: 'CLI:why', calls: [['why']] },
   { file: 'cli/classpath.md', marker: 'CLI:classpath', calls: [['classpath']] },
   { file: 'cli/schema.md', marker: 'CLI:schema', calls: [['schema']] },
-  { file: 'cli/ide.md', marker: 'CLI:ide', calls: [['ide'], ['ide', 'metals-v2'], ['ide', 'bsp'], ['ide', 'idea'], ['ide', 'model'], ['ide', 'unlink']] },
+  { file: 'cli/ide.md', marker: 'CLI:ide', calls: [['ide'], ['ide', 'metals-v2'], ['ide', 'bsp'], ['ide', 'idea'], ['ide', 'model'], ['ide', 'link'], ['ide', 'unlink']] },
   { file: 'cli/doctor.md', marker: 'CLI:doctor', calls: [['doctor']] },
   { file: 'cli/worktree.md', marker: 'CLI:worktree', calls: [['worktree'], ['worktree', 'add'], ['worktree', 'prune']] },
   { file: 'cli/add.md', marker: 'CLI:add', calls: [['add']] },

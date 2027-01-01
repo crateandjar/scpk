@@ -19,12 +19,15 @@ data class IdeModule(
     val scalac: List<String>, val javac: List<String>, val plugins: List<String>,
     val sources: List<String>, val resources: List<String>, val testSources: List<String>,
     val testResources: List<String>, val generated: List<String>, val excludes: List<String>,
+    val classpaths: Map<String, List<com.google.gson.JsonElement>>,
     val ideOutputs: List<String>, val siblings: Map<String, String>, val libraries: Map<String, String>
 )
 
 data class Snapshot(
     val snapshot: String, val cliVersion: String, val root: String, val system: String,
     val javaHome: String?, val jdk: String?, val manifests: List<String>, val variants: List<Target>,
+    val capabilities: List<String>?, val automaticIdeaXml: Boolean,
+    val moduleGlobs: List<String>, val lockStamp: List<Long>?,
     val edges: List<Edge>, val modules: List<IdeModule>, val libraries: Map<String, Library>,
     val sdks: Map<String, Sdk>, val warnings: List<String>
 ) {
@@ -44,9 +47,14 @@ data class Snapshot(
 
     companion object {
         fun parse(json: String): Snapshot {
-            val obj = JsonParser.parseString(json).asJsonObject
+            val obj = runCatching { JsonParser.parseString(json).asJsonObject }
+                .getOrNull() ?: error("Invalid JSON from scpk ide model. Check the CLI path.")
             val version = obj.get("schemaVersion")?.asInt
             require(version == 1) { "Unsupported scpk ide model schema $version. Check the CLI and plugin versions." }
+            require(listOf("snapshot", "cliVersion", "root", "modules", "variants", "moduleGlobs", "manifests",
+                "edges", "libraries", "sdks", "warnings", "system").all { obj.get(it)?.isJsonNull == false }) {
+                "Incomplete scpk import. Select the matching CLI build."
+            }
             val model = Gson().fromJson(obj, Snapshot::class.java)
             require(model.modules.isNotEmpty() && model.variants.isNotEmpty()) { "Empty scpk workspace" }
             return model
