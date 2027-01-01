@@ -248,9 +248,16 @@ jobs:
       - name: Point Cargo at the mounted target and registry
         if: matrix.platform == 'disk'
         run: |
+          mkdir -p "$CARGO_HOME"
+          for name in registry git; do
+            mkdir -p "$HOME/.scpk-probe/$name"
+            if [[ -e "$CARGO_HOME/$name" ]]; then
+              mv "$CARGO_HOME/$name" "$RUNNER_TEMP/probe-original-$name"
+            fi
+            ln -s "$HOME/.scpk-probe/$name" "$CARGO_HOME/$name"
+          done
           {
             echo "CARGO_TARGET_DIR=$HOME/.scpk-probe/target"
-            echo "CARGO_HOME=$HOME/.scpk-probe/cargo"
             echo "CARGO_INCREMENTAL=0"
             echo "MBX_DISABLE=1"
           } >> "$GITHUB_ENV"
