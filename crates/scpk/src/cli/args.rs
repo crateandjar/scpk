@@ -645,6 +645,11 @@ pub(super) enum IdeTarget {
         #[arg(long)]
         link: bool,
     },
+    /// Read one variant's effective settings, overrides and locked classpaths offline as JSON.
+    Snapshot {
+        /// Exact variant ID, e.g. `app@jvm-3`. Run from the workspace root.
+        variant: String,
+    },
     /// Preview affected test variants from a JSON changelist without installing or building.
     Affected {
         /// JSON file with workspace-relative paths and previous build definitions.

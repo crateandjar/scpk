@@ -5,8 +5,9 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.nio.file.Path
 
-internal fun contract(json: String): JsonObject {
-    val obj = JsonParser.parseString(json).asJsonObject
+internal fun contract(json: String) = contract(JsonParser.parseString(json).asJsonObject)
+
+internal fun contract(obj: JsonObject): JsonObject {
     require(obj["schemaVersion"]?.asInt == 1 && obj["ok"]?.asBoolean == true) {
         "Unsupported scpk dependency response. Check the CLI version."
     }
@@ -90,8 +91,10 @@ internal class Inventory private constructor(
     }
 
     companion object {
-        fun parse(json: String): Inventory {
-            val obj = contract(json)
+        fun parse(json: String): Inventory = parse(JsonParser.parseString(json).asJsonObject)
+
+        fun parse(obj: JsonObject): Inventory {
+            contract(obj)
             val gson = Gson()
             val res = obj["resolution"].asJsonObject
             val status = res["status"].asString

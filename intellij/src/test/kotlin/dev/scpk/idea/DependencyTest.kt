@@ -38,6 +38,22 @@ class DependencyTest {
     private val inventory = Inventory.parse(fixture)
     private val target = Target("lib@jvm-3", "lib", "jvm", "3.9.0", true, true, null, emptyList())
 
+    @Test fun compareScopedRequestsAndOpaqueArtifactKeys() {
+        val inventory = com.google.gson.JsonParser.parseString(fixture).asJsonObject
+        val pins = inventory["dependencies"].asJsonArray
+        pins[1].asJsonObject["consumers"].asJsonArray.add(pins[0].asJsonObject["consumers"].asJsonArray[0])
+        inventory.add("workspaceDependencies", com.google.gson.JsonObject())
+        val root = Path.of("/tmp")
+        val json = """{"schemaVersion":1,"ok":true,"root":"/tmp","variant":"lib@jvm-3",
+            "target":{"settings":{"id":"lib@jvm-3"},"overrides":{},"inventory":$inventory}}"""
+        val side = CheckoutTarget.parse(TreeInfo(root, "main", null, false), root, "lib@jvm-3", json)
+        assertEquals(mapOf("dependencies · org:lib_3" to "1.0, 1.1"), side.settings.values)
+        val ordered = WorktreeComparison(side, side).ordered("compile", linux.system)
+        assertTrue(ordered.contains("1   org:lib_3:1.2"))
+        assertTrue(ordered.contains("2   org:util:2.0"))
+        assertTrue(ordered.contains("3   workspace · core (tests)"))
+    }
+
     @Test fun contextAndOccurrenceIdentity() {
         val graph = inventory.graph(linux)!!
         assertEquals(listOf(3), graph.parents[0])
