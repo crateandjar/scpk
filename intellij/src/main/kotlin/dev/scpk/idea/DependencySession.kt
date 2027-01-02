@@ -348,7 +348,6 @@ internal class DependencySession(private val project: Project, private val works
                 savedForRepair(base) && chosen in conflicts) { "Save build inputs and refresh before simulating a repair." }
         }
         updateResult = ""
-        appliedRepair = null
         query("Simulating both resolutions…", { root ->
             validate()
             repairPreview(invoke(root, args), chosen, change)
@@ -359,6 +358,7 @@ internal class DependencySession(private val project: Project, private val works
                 confirmation == null) return@query
             validate()
             check(!working && !applying)
+            appliedRepair = null
             applying = true
             workspace.update()
             query("Revalidating repair…", { root ->
