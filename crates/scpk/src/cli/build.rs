@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use super::args::{DaemonAction, IdeTarget, WorktreeAction};
 use super::{Failure, render};
 use scpk_api::build::Mode;
-use scpk_api::build::{self, Execution, Message, Operation, TestPreview, TestRequest};
+use scpk_api::build::{self, Message, Operation, TestPreview, TestRequest};
 use scpk_api::{CommandError, daemon, ide, launch, worktree};
 
 fn show_messages(json: bool, message: Message<'_>) {
@@ -44,10 +44,10 @@ pub(super) fn execute(
     selectors: &[String],
     json: bool,
     operation: Operation,
-    use_daemon: bool,
+    invocation: super::events::Invocation,
 ) -> Result<(), Failure> {
     let show = |message: Message<'_>| show_messages(json, message);
-    let mut execution = Execution::standalone(Mode::detect(json), use_daemon);
+    let mut execution = invocation.execution(Mode::detect(json));
     execution.messages = Some(&show);
     execution.no_match_message = "no tests matched --suite / --test";
     let report = build::execute(start, selectors, operation, execution).map_err(|e| build_failure(json, e))?;
@@ -64,10 +64,10 @@ pub(super) fn preview_test(
     selectors: &[String],
     json: bool,
     test: TestRequest,
-    use_daemon: bool,
+    invocation: super::events::Invocation,
 ) -> Result<(), Failure> {
     let show = |message: Message<'_>| show_messages(json, message);
-    let mut execution = Execution::standalone(Mode::Text, use_daemon);
+    let mut execution = invocation.execution(Mode::Text);
     execution.messages = Some(&show);
     match build::preview_test(start, selectors, test, execution).map_err(|e| build_failure(json, e))? {
         TestPreview::Ready { namespace, command, stdin } => {
@@ -88,14 +88,15 @@ pub(super) fn launch(
     json: bool,
     program: launch::Program,
     request: launch::Request,
-    use_daemon: bool,
+    invocation: super::events::Invocation,
 ) -> Result<(), Failure> {
     let show = |message: Message<'_>| show_messages(json, message);
     // Only the child or the preview may write to stdout.
-    let mut execution = Execution::standalone(Mode::Text, use_daemon);
+    let mut execution = invocation.execution(Mode::Text);
     execution.messages = Some(&show);
     let preview = request.preview;
     let report = launch::prepare(start, filters, program, request, execution).map_err(|e| build_failure(json, e))?;
+    invocation.shutdown();
     match report.outcome {
         launch::Outcome::Ready(launch) if preview => {
             render::print_launch_command(json, &launch.namespace, "main", &launch.command, None)

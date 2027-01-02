@@ -21,6 +21,8 @@ pub(super) struct Cli {
     /// `...core`, `core@jvm-3`, `./modules/**`, `[origin/main]`, `!core`.
     #[arg(short = 'F', long = "filter", global = true, value_name = "SELECTOR")]
     pub(super) filter: Vec<String>,
+    #[arg(long, hide = true, global = true)]
+    pub(super) ide_events_v1: Option<PathBuf>,
     #[command(subcommand)]
     pub(super) command: Command,
 }
@@ -98,6 +100,10 @@ pub(super) struct TestArgs {
     /// Extra arguments passed through to the test framework (after `--`, e.g. `-- -o '*pattern*'`).
     #[arg(last = true, value_name = "ARG")]
     pub(super) framework_args: Vec<String>,
+    #[arg(long, hide = true, num_args = 3, allow_hyphen_values = true, conflicts_with = "print_command")]
+    pub(super) ide_case: Vec<String>,
+    #[arg(long, hide = true, conflicts_with_all = ["debug", "print_command"], value_parser = clap::value_parser!(u16).range(1..))]
+    pub(super) ide_debug_connect: Option<u16>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -122,6 +128,8 @@ pub(super) struct RunArgs {
     /// Arguments for the program (after `--`).
     #[arg(last = true)]
     pub(super) args: Vec<String>,
+    #[arg(long, hide = true, conflicts_with_all = ["debug", "print_command"], value_parser = clap::value_parser!(u16).range(1..))]
+    pub(super) ide_debug_connect: Option<u16>,
 }
 
 #[derive(Debug, clap::Args)]

@@ -180,7 +180,9 @@ impl Request<'_> {
             Operation::Run(_) | Operation::Rejected { command: Command::Run, .. } => "run",
         };
         let flag = &self.active.flag;
-        let Some(mut session) = self.executor.worker.session(&project.ws.root, title, flag)? else {
+        let Some(mut session) =
+            self.executor.worker.session(&project.ws.root, title, crate::build::Mode::Quiet, flag)?
+        else {
             return Ok(Outcome::Cancelled);
         };
         let observe = listener.clone();

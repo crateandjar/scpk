@@ -206,7 +206,7 @@ Every event has `t` (type), `requestId`, and `target`.
  "rendered": "...",                    // the compiler's own rendering, if available
  "actions": [{"title": "...", "edits": [{"file": "...", "range": {...}, "newText": "..."}]}]}
 
-// test lifecycle
+// test lifecycle (also forwarded to the build reporter with task = <variant>#test)
 {"t": "test.suite.start", "requestId": 1, "target": "core@jvm-3", "suite": "a.b.FooSuite"}
 {"t": "test.case", "requestId": 1, "target": "core@jvm-3", "suite": "a.b.FooSuite", "name": "parses",
  "status": "passed",                   // passed | failed | error | skipped | ignored | canceled | pending

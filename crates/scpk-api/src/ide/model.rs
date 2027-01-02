@@ -52,6 +52,8 @@ struct Target {
     scala: Option<String>,
     primary: bool,
     test_dirs: Vec<PathBuf>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    main_dirs: Vec<PathBuf>,
     has_tests: bool,
     has_boms: bool,
     main_class: Option<String>,
@@ -192,6 +194,12 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
     for m in &ws.modules {
         manifests.insert(workspace::module_file(m));
         let v = m.primary_variant();
+        if m.variants.len() > 1 {
+            warnings.push(format!(
+                "{} indexes and builds {} by default. Select other variants explicitly in scpk.",
+                m.name, v.id
+            ));
+        }
         idea::claim_content_roots(&ws.root, v, &ws.root.join(&m.dir), &mut claimed, &mut warnings);
         let deps = idea::dependencies(&tc, v, &primaries, &mut warnings).map_err(InstallError::from)?;
         let opts = compiler_options(&tc, v, false).map_err(compile_error)?;
@@ -288,7 +296,8 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
             primary: primaries[v.module.as_str()].id == v.id,
             has_tests: project::has_test_target(ws, v, &mut observed),
             has_boms: !v.boms.is_empty(),
-            test_dirs: v.test_sources.clone(),
+            test_dirs: v.all_test_sources(),
+            main_dirs: v.all_sources(),
             main_class: v.main_class.clone(),
         })
         .collect();
@@ -321,7 +330,7 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
         schema_version: 1,
         cli_version: env!("CARGO_PKG_VERSION").into(),
         snapshot: String::new(),
-        capabilities: ["compile", "compile-tests", "test", "run", "package", "config", "frozen"]
+        capabilities: ["compile", "compile-tests", "test", "run", "package", "config", "frozen", "events-v1"]
             .map(String::from)
             .into(),
         automatic_idea_xml: ws.config.ide.as_ref().and_then(|ide| ide.idea).unwrap_or(false),

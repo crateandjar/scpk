@@ -4,6 +4,7 @@ mod args;
 mod build;
 mod cache;
 mod deps;
+mod events;
 mod monitor;
 mod query;
 mod render;
@@ -115,6 +116,15 @@ impl From<scpk_api::deps::DepsError> for Failure {
 fn run(cli: Cli) -> Result<(), Failure> {
     use scpk_api::build::{Operation, TestRequest};
     let use_daemon = !cli.no_daemon && scpk_api::daemon::enabled();
+    if cli.ide_events_v1.is_some()
+        && !matches!(
+            &cli.command,
+            Command::Compile { .. } | Command::Test(_) | Command::Package { .. } | Command::Run(_)
+        )
+    {
+        return Err(Failure::usage("IDE events support compile, test, package and run".into()));
+    }
+    let invocation = || events::Invocation::new(use_daemon, cli.ide_events_v1.as_deref());
     let cwd = std::env::current_dir().map_err(|e| Failure::usage(e.to_string()))?;
     let start = match &cli.dir {
         Some(d) => cwd.join(d),
@@ -152,7 +162,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
         Command::Compile { targets, tests, frozen } => {
             let mut selectors = cli.filter;
             selectors.extend(targets);
-            build::execute(&start, &selectors, cli.json, Operation::Compile { tests, frozen }, use_daemon)
+            build::execute(&start, &selectors, cli.json, Operation::Compile { tests, frozen }, invocation()?)
         }
         Command::Package {
             mut targets,
@@ -196,29 +206,42 @@ fn run(cli: Cli) -> Result<(), Failure> {
                 None
             };
             let options = scpk_api::build::PackageOptions { sources, main, output, output_dir, runtime };
-            build::execute(&start, &selectors, cli.json, Operation::Package { options, frozen }, use_daemon)
+            build::execute(&start, &selectors, cli.json, Operation::Package { options, frozen }, invocation()?)
         }
         Command::Test(args) => {
             let mut selectors = cli.filter;
             selectors.extend(args.targets);
+            let (exact_target, suites, tests) = match args.ide_case.as_slice() {
+                [] => (None, args.suites, args.tests),
+                [target, suite, name]
+                    if !target.is_empty() && !suite.is_empty() && !suite.contains(['*', '?']) && !name.is_empty() =>
+                {
+                    (Some(target.clone()), vec![suite.clone()], vec![name.clone()])
+                }
+                _ => return Err(Failure::usage("expected an exact target, suite and case".into())),
+            };
             let test = TestRequest {
-                suites: args.suites,
-                tests: args.tests,
+                exact_target,
+                suites,
+                tests,
                 suite_parallelism: args.suite_parallelism.map(u64::from),
                 timeout_seconds: args.timeout,
                 jvm_options: args.jvm_opts,
-                debug_port: args.debug,
+                debug: args
+                    .debug
+                    .map(launch::DebugConnection::Listen)
+                    .or(args.ide_debug_connect.map(launch::DebugConnection::Connect)),
                 frozen: args.frozen,
                 framework_args: args.framework_args,
             };
             if args.print_command {
-                build::preview_test(&start, &selectors, cli.json, test, use_daemon)
+                build::preview_test(&start, &selectors, cli.json, test, invocation()?)
             } else {
-                build::execute(&start, &selectors, cli.json, Operation::Test(test), use_daemon)
+                build::execute(&start, &selectors, cli.json, Operation::Test(test), invocation()?)
             }
         }
         Command::Ci { timeout } => {
-            build::execute(&start, &cli.filter, cli.json, Operation::Ci { timeout_seconds: timeout }, use_daemon)
+            build::execute(&start, &cli.filter, cli.json, Operation::Ci { timeout_seconds: timeout }, invocation()?)
         }
         Command::Run(args) => build::launch(
             &start,
@@ -228,12 +251,15 @@ fn run(cli: Cli) -> Result<(), Failure> {
             launch::Request {
                 target: args.target,
                 jvm_options: args.jvm_opts,
-                debug_port: args.debug,
+                debug: args
+                    .debug
+                    .map(launch::DebugConnection::Listen)
+                    .or(args.ide_debug_connect.map(launch::DebugConnection::Connect)),
                 frozen: args.frozen,
                 args: args.args,
                 preview: args.print_command,
             },
-            use_daemon,
+            invocation()?,
         ),
         Command::Console(args) => build::launch(
             &start,
@@ -243,12 +269,12 @@ fn run(cli: Cli) -> Result<(), Failure> {
             launch::Request {
                 target: args.target,
                 jvm_options: args.jvm_opts,
-                debug_port: args.debug,
+                debug: args.debug.map(launch::DebugConnection::Listen),
                 frozen: args.frozen,
                 args: args.args,
                 preview: false,
             },
-            use_daemon,
+            invocation()?,
         ),
         Command::Cache { action } => cache::run(&start, &cli.filter, cli.json, action),
         Command::Daemon { action } => build::daemon(cli.json, action),

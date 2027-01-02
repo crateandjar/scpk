@@ -40,6 +40,7 @@ impl<'a> BuildSession<'a> {
     pub fn shared(
         root: &Path,
         command: &'a str,
+        mode: Mode,
         slot: &'a WorkerSlot,
         cancelled: &'a AtomicBool,
     ) -> Result<Option<Self>, CompileError> {
@@ -49,7 +50,7 @@ impl<'a> BuildSession<'a> {
         if cancelled.load(Ordering::SeqCst) {
             return Ok(None);
         }
-        Ok(Some(Self::begin(root, command, Mode::Quiet, guard, Workers::Shared { slot, cancelled })))
+        Ok(Some(Self::begin(root, command, mode, guard, Workers::Shared { slot, cancelled })))
     }
 
     fn begin(root: &Path, command: &'a str, mode: Mode, guard: File, workers: Workers<'a>) -> Self {

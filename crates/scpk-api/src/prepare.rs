@@ -122,6 +122,12 @@ impl<'a> BuildPlan<'a> {
         &self.selected
     }
 
+    /// Intersect a failed-case rerun with the original CLI filters.
+    pub(crate) fn restrict(&mut self, target: &str) -> bool {
+        self.selected.retain(|id| id == target);
+        !self.selected.is_empty()
+    }
+
     pub fn prepare(&self, cancelled: Option<&AtomicBool>) -> Result<PreparedBuild<'_>, PreparationError> {
         let request = self.request;
         let ws = &self.workspace;

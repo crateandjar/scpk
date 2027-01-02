@@ -51,7 +51,8 @@ pub struct TestRequest {
     /// Zero disables the timeout. A debugger disables the default timeout only.
     pub timeout_seconds: Option<u64>,
     pub jvm_options: Vec<String>,
-    pub debug_port: Option<u16>,
+    pub debug: Option<crate::launch::DebugConnection>,
+    pub exact_target: Option<String>,
 }
 
 impl TestRequest {
@@ -64,11 +65,11 @@ impl TestRequest {
             Some(n) => Some(n as u32),
             None => None,
         };
-        let extra_jvm_options = crate::launch::jvm_options(self.jvm_options, self.debug_port);
+        let extra_jvm_options = crate::launch::jvm_options(self.jvm_options, self.debug);
         let timeout = match self.timeout_seconds {
             Some(0) => None,
             Some(secs) => Some(Duration::from_secs(secs)),
-            None if self.debug_port.is_some() => None,
+            None if self.debug.is_some() => None,
             None => Some(Duration::from_secs(DEFAULT_TEST_TIMEOUT_SECS)),
         };
         Ok(testing::TestOptions {
@@ -78,7 +79,7 @@ impl TestRequest {
             suite_parallelism,
             timeout,
             extra_jvm_options,
-            debug: self.debug_port.is_some(),
+            debug: self.debug.is_some(),
             report_name: None,
         })
     }
@@ -104,9 +105,10 @@ impl BuildServer {
         &'a self,
         root: &Path,
         command: &'a str,
+        mode: Mode,
         cancelled: &'a AtomicBool,
     ) -> Result<Option<BuildSession<'a>>, CommandError> {
-        BuildSession::shared(root, command, &self.0, cancelled).map_err(compile_error)
+        BuildSession::shared(root, command, mode, &self.0, cancelled).map_err(compile_error)
     }
 
     pub fn reset_cancel(&self) {
@@ -163,6 +165,12 @@ impl<'a> Execution<'a> {
         Self { shared: Some(Shared { server, cancelled, test_cancel }), ..Self::default() }
     }
 
+    /// A CLI invocation with private cancellation handles still renders its normal output.
+    pub fn with_mode(mut self, mode: Mode) -> Self {
+        self.mode = mode;
+        self
+    }
+
     pub(crate) fn emit(&self, message: Message<'_>) {
         if let Some(send) = self.messages {
             send(message);
@@ -205,9 +213,10 @@ impl<'a> Execution<'a> {
 
     fn begin(&mut self, root: &Path, command: &'static str, ci: bool) -> Result<BuildSession<'a>, Failure> {
         let session = match &self.shared {
-            Some(shared) if !ci => {
-                shared.server.session(root, command, shared.cancelled)?.ok_or_else(|| CommandError::new("cancelled"))?
-            }
+            Some(shared) if !ci => shared
+                .server
+                .session(root, command, self.mode, shared.cancelled)?
+                .ok_or_else(|| CommandError::new("cancelled"))?,
             // CI must use a foreground worker even on hosts without CI=true.
             _ => BuildSession::start(root, command, self.mode, self.use_daemon && !ci)?,
         };
@@ -274,12 +283,16 @@ pub fn execute<'a>(
     operation: Operation,
     mut execution: Execution<'a>,
 ) -> Result<Report<'a>, Failure> {
+    let mut exact_target = None;
+    let mut single_debug = false;
     let (request, test_options, package_options) = match operation {
         Operation::Compile { tests, frozen } => (BuildRequest::Compile { tests, frozen }, None, None),
         Operation::Package { ref options, frozen } => {
             (BuildRequest::Package { frozen, runtime: options.runtime.as_ref() }, None, Some(options))
         }
-        Operation::Test(test) => {
+        Operation::Test(mut test) => {
+            single_debug = matches!(test.debug, Some(crate::launch::DebugConnection::Connect(_)));
+            exact_target = test.exact_target.take();
             (BuildRequest::Test { preview: false, frozen: test.frozen }, Some(test.options()?), None)
         }
         Operation::Ci { timeout_seconds } => (
@@ -292,7 +305,22 @@ pub fn execute<'a>(
     if ci && execution.shared.is_some() {
         return Err(CommandError::usage("CI requires a standalone execution").into());
     }
-    let plan = BuildPlan::select(start, selectors, request)?;
+    let mut plan = BuildPlan::select(start, selectors, request)?;
+    if let Some(target) = exact_target
+        && !plan.restrict(&target)
+    {
+        return Err(CommandError::usage(format!("test target {target} missing or excluded")).into());
+    }
+    if single_debug {
+        for id in plan.selected() {
+            if let Some(v) = plan.workspace().variant(id) {
+                crate::launch::require_jvm(v)?;
+            }
+        }
+    }
+    if single_debug && plan.selected().len() != 1 {
+        return Err(CommandError::usage("select exactly one JVM variant to debug").into());
+    }
     let packages =
         package_options.map(|opts| package::Plan::new(start, plan.workspace(), plan.selected(), opts)).transpose()?;
     let started = Instant::now();

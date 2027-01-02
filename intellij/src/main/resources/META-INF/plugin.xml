@@ -9,11 +9,13 @@
     <module name="dev.scpk.idea.git"/>
   </content>
   <depends>com.intellij.java</depends>
+  <depends>com.intellij.platform.testRunner</depends>
   <depends>org.intellij.scala</depends>
   <depends>org.jetbrains.plugins.yaml</depends>
   <depends>com.intellij.modules.json</depends>
   <extensions defaultExtensionNs="com.intellij">
     <notificationGroup id="scpk Worktrees" displayType="BALLOON"/>
+    <notificationGroup id="scpk Builds" displayType="BALLOON"/>
     <postStartupActivity implementation="dev.scpk.idea.RestoreLinks"/>
     <registryKey key="SCPK.system.in.process" defaultValue="true" description="Resolve scpk projects in IDEA using the local scpk CLI"/>
     <externalSystemManager implementation="dev.scpk.idea.Manager"/>
@@ -22,6 +24,10 @@
     <externalProjectDataService implementation="dev.scpk.idea.ScalaImport"/>
     <fileEditorProvider implementation="dev.scpk.idea.GraphProvider"/>
     <configurationType implementation="dev.scpk.idea.ScpkType"/>
+    <programRunner implementation="dev.scpk.idea.DebugRunner"/>
+    <projectTaskRunner implementation="dev.scpk.idea.Delegate" order="first"/>
+    <codeInsight.lineMarkerProvider language="JAVA" implementationClass="dev.scpk.idea.Gutter"/>
+    <codeInsight.lineMarkerProvider language="Scala" implementationClass="dev.scpk.idea.Gutter"/>
     <gotoDeclarationHandler implementation="dev.scpk.idea.DeclarationsHandler"/>
     <psi.referenceContributor language="yaml" implementation="dev.scpk.idea.YamlReferences"/>
     <referencesSearch implementation="dev.scpk.idea.YamlUsages"/>

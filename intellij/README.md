@@ -1,6 +1,6 @@
 # scpk for IntelliJ IDEA
 
-This local preview pairs the plugin with the scpk binary from the same checkout. It targets IntelliJ IDEA 2026.3 (build 263). The tested pair is IDEA 2026.3.2 with the Scala plugin 2026.3.845. Enable Java, Scala, YAML and JSON support. Maven and Git integrations are optional.
+This local preview pairs the plugin with the scpk binary from the same checkout. It targets IntelliJ IDEA 2026.3 (build 263). The tested pair is IDEA 2026.3.2 with the Scala plugin 2026.3.845. Enable Java, Scala, the bundled Test Runner, YAML and JSON support. Maven and Git integrations are optional.
 
 ## Build and test
 
@@ -30,6 +30,8 @@ Use `./gradlew runIde` for a sandbox. The platform test imports a temporary copy
 3. Open **View → Tool Windows → scpk**. Use **CLI…** to choose the absolute path to the matching executable, for example `/path/to/scpk/target/debug/scpk`. The default is `scpk` on IDEA's PATH. The executable and **Frozen lock** setting belong to this IDEA project. A GUI launch can inherit a different PATH from a terminal.
 4. Choose **Link project**. Select **Frozen lock** first to reject missing or stale locks. The initial sync can update the lock and download dependencies. If IDEA cannot match the JDK, choose a configured project SDK in Project Structure.
 5. Select a variant, then **Settings** to inspect its configuration. Select a setting to follow its source chain or use **Compare** to show two variants side by side. **Follow editor** tracks the indexed variant for the active file. Turn it off to pin the current selection. Choose a command and **Execute**, **Save** or **Copy**. Find Action and the editor context menu offer the same compile, test and run actions for the indexed variant. Saved configurations accept custom CLI arguments, environment variables and a project-relative working directory. Keep credentials out of shared run configurations.
+
+See [Build, test and debug](../docs/ide/intellij.md#build-test-and-debug) for source actions and delegated builds. `LaunchTest` imports a mixed Java and Scala project, builds a module through IDEA and hits a Java breakpoint from both a main and a forked MUnit case. It needs the matching worker JARs and local loopback sockets.
 
 In **Dependencies**, choose **Open graph** to browse scoped workspace paths and locked artifacts. The graph also opens from the editor's scpk menu. Select **Updates** for on-demand checks and shared-pin previews. See [dependency workflows](../docs/ide/intellij.md#explore-dependencies). Open **Runtime** for [shared worker history and Git worktrees](../docs/ide/intellij.md#runtime-and-worktrees). The optional Git module registers a build reuse checkbox in IDEA's creation dialog. **Reuse outputs…** also works after opening an existing trusted checkout.
 

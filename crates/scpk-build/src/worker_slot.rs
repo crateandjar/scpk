@@ -435,12 +435,14 @@ mod tests {
         let slot = WorkerSlot::new(false);
         let cancel = AtomicBool::new(false);
         {
-            let mut session = BuildSession::shared(root, "compile", &slot, &cancel).unwrap().unwrap();
+            let mut session =
+                BuildSession::shared(root, "compile", crate::report::Mode::Quiet, &slot, &cancel).unwrap().unwrap();
             let _worker = session.worker(&tc);
             assert!(scpk_fs::lock(&slot.route).reporter.is_some());
         }
         assert!(scpk_fs::lock(&slot.route).reporter.is_none());
-        let mut session = BuildSession::shared(root, "test", &slot, &cancel).unwrap().unwrap();
+        let mut session =
+            BuildSession::shared(root, "test", crate::report::Mode::Quiet, &slot, &cancel).unwrap().unwrap();
         let reporter = session.reporter().clone();
         let worker = session.worker(&tc);
         assert!(Arc::ptr_eq(scpk_fs::lock(&slot.route).reporter.as_ref().unwrap(), &reporter));

@@ -13,6 +13,9 @@ class ClientTest {
         val app = library.copy(hasTests = true, mainClass = "app.Main")
         assertTrue(Task.entries.all { it.supported(app, commands) })
         assertFalse(Task.APPLICATION.supported(app.copy(platform = "js"), commands))
+        for (platform in listOf("js", "native")) {
+            assertTrue(Task.entries.none { it.supported(app.copy(platform = platform), commands) })
+        }
         assertFalse(Task.COMPILE_TESTS.supported(app, listOf("compile")))
         assertFalse(Task.TEST.supported(app, commands - "test"))
     }

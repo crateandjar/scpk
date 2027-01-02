@@ -1147,8 +1147,10 @@ Every run writes `.scpk/runs/<run-id>.ndjson` and streams the same events to rep
 {"t":"diagnostic","task":"core@jvm-3#compile","severity":"error","file":"modules/core/src/Foo.scala",
  "range":{"start":{"line":41,"col":7},"end":{"line":41,"col":19}},"code":"E007","category":"type-mismatch",
  "message":"Found: Int\nRequired: String","rendered":"…ansi…","actions":[{"title":"Insert .toString","edit":…}]}
+{"t":"test.suite.start","task":"core@jvm-3#test","suite":"FooSuite"}
 {"t":"test.case","task":"core@jvm-3#test","suite":"FooSuite","name":"parses","status":"failed","durationMs":12,
  "failure":{"message":"…","file":"…","line":88}}
+{"t":"test.suite.end","task":"core@jvm-3#test","suite":"FooSuite","durationMs":40}
 {"t":"dependency.fact","module":"core@jvm-3","coord":"io.circe:circe-core_3:0.14.14","scope":"compile","direct":true}
 {"t":"task.end","task":"core@jvm-3#compile","status":"failed","durationMs":2140}
 {"t":"run.end","status":"failed","summary":{…}}
