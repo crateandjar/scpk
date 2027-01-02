@@ -20,6 +20,8 @@ class LaunchTest : HeavyPlatformTestCase() {
             public class Probe {
               public static void main(String[] args) {
                 System.out.println("break here");
+                if (args.length > 0 && args[0].equals("link"))
+                  throw new NoSuchMethodError("int scala.Option.greet(int)");
                 if (args.length > 0) {
                   Runtime.getRuntime().addShutdownHook(new Thread(() -> new java.io.File("stopped").mkdir()));
                   new java.io.File("started").mkdir();
@@ -38,6 +40,7 @@ class LaunchTest : HeavyPlatformTestCase() {
                 val ignored = "body literal"
                 fail("selected failure")
               }
+              test("linkage") { Probe.main(Array("link")) }
         """.trimIndent())
         synchronizeTempDirVfs(dir.toPath())
         val workspace = project.service<Workspace>()
@@ -75,6 +78,33 @@ class LaunchTest : HeavyPlatformTestCase() {
                 assertTrue("Shutdown hook ran", dir.resolve("stopped").isDirectory)
             } finally {
                 if (!process.isProcessTerminated) process.killProcess()
+            }
+        }
+        // Exercise both real event transports. The artificial exception identifies a class
+        // on the locked classpath, but there is no call to greet in Probe.
+        for (args in listOf(listOf("run", id, "--", "link"), listOf("test", "--ide-case", id, "ProbeSuite", "linkage"))) {
+            val mainRun = args.first() == "run"
+            val capture = LinkageRun(mainRun)
+            val feed = BuildFeed(project, dir.toPath(), "Linkage", linkage = capture)
+            val process = LiveProcess.start(command(project, dir.toPath(), args), feed)
+            process.startNotify()
+            try {
+                waitWithEventsDispatching("Collect linkage evidence", { process.isProcessTerminated }, 60)
+                val observation = capture.observations().single()
+                assertEquals(if (mainRun) "runtime" else "test-runtime", observation.trace.scope)
+                assertEquals(id, observation.trace.variant)
+                assertEquals("Probe", observation.error.caller)
+                val session = workspace.dependencies
+                waitWithEventsDispatching("Dependency inventory", { !session.working }, 20)
+                session.inspect(observation)
+                waitWithEventsDispatching("Inspect class ownership", { !session.working }, 20)
+                val report = session.linkage ?: error(session.message)
+                assertEquals(observation, report.observation)
+                assertTrue(report.text.contains("No matching direct invocation"))
+                assertTrue(report.key.orEmpty().startsWith("org.scala-lang:scala-library:"))
+            } finally {
+                if (!process.isProcessTerminated) process.killProcess()
+                workspace.lastBuild = null
             }
         }
         val debugger = XDebuggerManager.getInstance(project)

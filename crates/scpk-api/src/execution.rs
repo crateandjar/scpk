@@ -296,8 +296,8 @@ impl Active {
                 if !compile(&tc, &[v.id.clone()].into(), false, true, &session.worker(&tc))? {
                     return Ok(Next::Failed);
                 }
-                let mut command =
-                    testing::main_command(&tc, v, &spec.main, &spec.jvm_options, &spec.args).map_err(compile_error)?;
+                let mut command = testing::main_command(&tc, v, &spec.main, &spec.jvm_options, &spec.args, None)
+                    .map_err(compile_error)?;
                 command.envs(spec.env).current_dir(spec.cwd);
                 Ok(Next::Launch(Box::new(Program { command, task: format!("{}#run", v.id), main: spec.main })))
             }

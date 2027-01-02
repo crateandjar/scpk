@@ -112,7 +112,14 @@ pub fn prepare<'a>(
     }
     let jvm_options = jvm_options(request.jvm_options, request.debug);
     let command = match main {
-        Some(main) => testing::main_command(&tc, variant, main, &jvm_options, &request.args)?,
+        Some(main) => testing::main_command(
+            &tc,
+            variant,
+            main,
+            &jvm_options,
+            &request.args,
+            execution.launch_observer.as_ref().filter(|_| !request.preview),
+        )?,
         None => {
             let options = console::ConsoleOptions { tests, extra_jvm_options: &jvm_options, args: &request.args };
             console::console_command(&tc, variant, &options)?

@@ -50,7 +50,9 @@ internal class ScpkState(private val run: ScpkRun, env: ExecutionEnvironment) : 
     private val verb = args.verb()
     private val live = workspace.model?.capabilities?.contains("events-v1") == true &&
         verb in listOf("compile", "test", "run", "package")
-    private val tests = if (live && verb == "test" && "--print-command" !in args.takeWhile { it != "--" })
+    private val linkage = if (live && verb in listOf("test", "run") && "--print-command" !in args.takeWhile { it != "--" })
+        LinkageRun(verb == "run") else null
+    private val tests = if (linkage != null && verb == "test")
         TestTree(run, env.executor, workspace.reload.inputs?.base ?: root) else null
     init {
         addConsoleFilters(RegexpFilter(project, "${RegexpFilter.FILE_PATH_MACROS}:${RegexpFilter.LINE_MACROS}:${RegexpFilter.COLUMN_MACROS}"))
@@ -59,7 +61,8 @@ internal class ScpkState(private val run: ScpkRun, env: ExecutionEnvironment) : 
         tests?.let { SMTestRunnerConnectionUtil.createConsole(it) } ?: super.createConsole(executor)
 
     override fun createActions(console: ConsoleView?, process: ProcessHandler, environment: Executor): Array<AnAction> {
-        val actions = super.createActions(console, process, environment)
+        val standard = super.createActions(console, process, environment)
+        val actions = if (linkage != null) standard + linkage.action(project, process) else standard
         val tree = tests ?: return actions
         return actions + object : DumbAwareAction("Rerun Failed scpk Cases", null, AllIcons.RunConfigurations.RerunFailedTests) {
             override fun getActionUpdateThread() = ActionUpdateThread.BGT
@@ -86,7 +89,7 @@ internal class ScpkState(private val run: ScpkRun, env: ExecutionEnvironment) : 
         val cli = command(project, root, arguments).withEnvironment(run.variables.envs)
         if (!run.variables.isPassParentEnvs) cli.withParentEnvironmentType(GeneralCommandLine.ParentEnvironmentType.NONE)
         val label = "scpk ${verb.orEmpty()}"
-        val handler = if (live) LiveProcess.start(cli, BuildFeed(project, workspace.reload.inputs?.base ?: root, label, tests))
+        val handler = if (live) LiveProcess.start(cli, BuildFeed(project, workspace.reload.inputs?.base ?: root, label, tests, linkage))
             else KillableColoredProcessHandler(cli)
         handler.addProcessListener(object : ProcessListener {
             override fun processTerminated(event: ProcessEvent) {

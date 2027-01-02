@@ -447,6 +447,9 @@ fn fork_runner(
     cancel: &CancelToken,
 ) -> Result<(TaskStatus, Option<String>), CompileError> {
     let plan = TestLaunchPlan::new(tc, v, runner_cp, opts)?;
+    if let Some(observer) = reporter.launch_observer.get() {
+        crate::launch_trace::record(tc, &v.id, &plan.classpath, true, observer);
+    }
     let on_event = {
         let reporter = reporter.clone();
         let cases = cases.clone();
@@ -644,8 +647,12 @@ pub fn main_command(
     main: &str,
     extra_jvm_options: &[String],
     args: &[String],
+    observer: Option<&crate::launch_trace::Observer>,
 ) -> Result<Command, CompileError> {
     let classpath = runtime_classpath(tc, v, false)?;
+    if let Some(observer) = observer {
+        crate::launch_trace::record(tc, &v.id, &classpath, false, observer);
+    }
     let java = worker::java()?;
     let joined = std::env::join_paths(&classpath).map_err(|e| CompileError::Setup(e.to_string()))?;
     let mut cmd = Command::new(&java.path);

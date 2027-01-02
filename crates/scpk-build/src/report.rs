@@ -235,6 +235,7 @@ pub struct Reporter {
     repo_prefix: String,
     /// Observer of every event (the MCP server sends progress notifications from it).
     listener: Mutex<Option<Listener>>,
+    pub launch_observer: std::sync::OnceLock<crate::launch_trace::Observer>,
     /// Print task output immediately rather than per task at its end.
     stream_logs: std::sync::atomic::AtomicBool,
 }
@@ -320,6 +321,7 @@ impl Reporter {
             color: mode == Mode::Text && io::stderr().is_terminal(),
             repo_prefix: repo_prefix(root),
             listener: Mutex::new(None),
+            launch_observer: Default::default(),
             stream_logs: std::sync::atomic::AtomicBool::new(false),
         };
         reporter.emit(Event::RunStart { run, command: command.into() });

@@ -7,6 +7,7 @@
 pub mod compile;
 pub mod console;
 mod generators;
+pub mod launch_trace;
 pub mod output;
 pub mod package;
 pub mod report;

@@ -52,6 +52,16 @@ Choose **Artifacts** for the selected variant, classpath and system. The [offlin
 
 A current v1 lock provides lists only. To record graph edges, run `scpk install --lock-graphs` and reload. A missing or stale lock provides declarations only. **Read lock** refreshes this view offline. Normal project sync can still restore dependencies.
 
+### Investigate a JVM linkage error
+
+After a JVM run or forked test reports `NoSuchMethodError` or `NoClassDefFoundError`, choose **Show in Dependency Graph** in the run console. If several test cases failed, choose one. The matching CLI records the launch classpath privately for that invocation. JAR inspection starts when you choose the action.
+
+The graph selects the class owner on the ordered classpath for that variant and system. Compare the reported error with the selected method declarations and direct calls in the first stack frame. **Compare JAR…** checks which declarations from a local copy of the requested JAR are absent in the selected class. You supply the baseline. IDEA does not verify its provenance or download an evicted dependency.
+
+Check the requesting paths separately. A version warning alone cannot establish which code failed. For a recorded eviction, open **Compatibility**, select an owner, then use **Open pin** or **Simulate…** to preview a change. Rerun the failure to verify a fix.
+
+A changed lock, missing files or multiple definitions prevent reliable attribution. Reload and reproduce with the same classpath. For a class that failed to initialize, look for the original initializer exception. A scan can miss inherited methods, reflective calls or changes in class loading.
+
 ### Complete and update versions
 
 In a linked manifest, invoke completion on a dependency key or its version. Suggestions come from the workspace, catalogs, locked artifacts and, if available, IDEA's existing local Maven index. Completion never starts a repository search. A local suggestion can be unavailable for another consumer or system.

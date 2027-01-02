@@ -95,6 +95,13 @@ internal class PathsTree : Tree() {
     private fun branch(item: Item) = Node(item).apply {
         if (expandable(item)) add(Node())
     }
+    fun selectArtifact(key: String) {
+        val child = root.children().asSequence().filterIsInstance<Node>().firstOrNull {
+            (it.userObject as? Item)?.key == key
+        } ?: return
+        selectionPath = TreePath(child.path)
+        scrollPathToVisible(selectionPath)
+    }
     fun display(roots: List<Item>, hasChildren: (Item) -> Boolean = { false }, children: (Item) -> List<Item>) {
         expandable = hasChildren
         neighbors = children
@@ -125,6 +132,13 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
         val module = inventory?.artifacts?.get(tree.current?.key)?.module ?: return@button
         showCompatibility(project, module, projection())
     }
+    private var shown: LinkReport? = null
+    private val baseline = button("Compare JAR…") {
+        val observation = shown?.observation ?: return@button
+        val picker = JFileChooser().apply { dialogTitle = "Choose the requested JAR for local comparison" }
+        if (picker.showOpenDialog(view) == JFileChooser.APPROVE_OPTION)
+            session.inspect(observation, picker.selectedFile.toPath())
+    }
     private val why = button("Why offline?") {
         val p = projection() ?: return@button
         val module = inventory?.artifacts?.get(tree.current?.key)?.module ?: return@button
@@ -141,7 +155,7 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
         val header = JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
             add(row(variant, mode, scope, system))
-            add(row(search, reverse, jump, affected, compare, why, diagnose))
+            add(row(search, reverse, jump, affected, compare, why, diagnose, baseline))
             add(status)
         }
         view.add(header, BorderLayout.NORTH)
@@ -153,7 +167,7 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
         listOf(mode, scope, system).forEach { it.addActionListener { if (!changing) render() } }
         reverse.addActionListener { render() }
         search.document.addDocumentListener(object : DocumentAdapter() {
-            override fun textChanged(event: DocumentEvent) { render() }
+            override fun textChanged(event: DocumentEvent) { if (!changing) render() }
         })
         tree.addTreeSelectionListener { describe() }
         tree.registerKeyboardAction({ jump.doClick() }, KeyStroke.getKeyStroke("ENTER"), JComponent.WHEN_FOCUSED)
@@ -179,6 +193,19 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
             system.selectedItem = listOf(old, snapshot?.system).firstOrNull { it in systems } ?: systems.firstOrNull()
             changing = false
             render()
+        }
+        if (shown !== session.linkage) {
+            shown = session.linkage
+            shown?.let { report ->
+                changing = true
+                mode.selectedIndex = 2
+                scope.selectedItem = report.observation.trace.scope
+                system.selectedItem = report.observation.trace.system
+                search.text = ""
+                changing = false
+                render()
+                report.key?.let(tree::selectArtifact)
+            }
         }
         status.text = listOfNotNull(workspace.error?.let { "Sync failed · last import" },
             session.message.takeIf { it.isNotBlank() }?.lineSequence()?.first(),
@@ -273,7 +300,11 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
         affected.isEnabled = item?.id != null && workspace.error == null && !workspace.busy && !session.applying
         diagnose.isEnabled = artifact != null && !workspace.busy
         why.isEnabled = artifact != null && projection()?.let { it.scope == "test-runtime" && data.graph(it) != null } == true && !session.working
+        val report = shown?.takeIf { it.key == item?.key && it.observation.trace.projection == projection() }
+        baseline.isVisible = report != null
+        baseline.isEnabled = !session.working
         details.text = buildString {
+            if (report != null) appendLine(report.text)
             if (item == null) { append("No matches in this view."); return@buildString }
             appendLine(item)
             if (artifact != null) {
