@@ -28,7 +28,7 @@ class MissingDependencyTest : HeavyPlatformTestCase() {
         source("dependent/scpk.yaml", "dependencies:\n  app: workspace:*\n")
         source("dependent/src/main/scala/Cycle.scala", "package example\nclass Cycle")
         val java = source("app/src/main/java/Use.java", "import example.Widget;\nimport example.Cycle;\nimport example.*;\nclass Use {}")
-        val scala = source("app/src/test/scala/Spec.scala", "import munit.FunSuite\nimport munit.*\nclass Spec")
+        val scala = source("app/src/test/scala/Spec.scala", "import munit.FunSuite\nimport munit.*\nimport scala.concurrent.Future\nclass Spec")
         synchronizeTempDirVfs(root)
         val ws = project.service<Workspace>()
         val session = ws.dependencies
@@ -45,6 +45,7 @@ class MissingDependencyTest : HeavyPlatformTestCase() {
         }
         assertNull(unresolved(java, "*"))
         assertNull(unresolved(scala, "*"))
+        assertNull(unresolved(scala, "Future"))
         assertEquals("example.Widget", unresolved(java, "Widget"))
         assertEquals("munit.FunSuite", unresolved(scala, "FunSuite"))
         val factory = com.intellij.openapi.editor.EditorFactory.getInstance()
@@ -65,6 +66,14 @@ class MissingDependencyTest : HeavyPlatformTestCase() {
         assertTrue(unavailable.options.isEmpty())
         assertNull(project.getService(LocalIndex::class.java))
         val catalogs = Declarations(model, root, project).catalogEntries()
+        val nested = test.copy(name = "org.junit.Test.None")
+        assertEquals("junit:junit:4.13.2", model.providers(root, data, nested, null, catalogs).options.single().key)
+        val helper = root.resolve("modules/first/src/test/java/Helper.java")
+        val edge = Edge(test.target.id, "first@jvm", "test", false)
+        fun helperOptions(edge: Edge) = model.copy(edges = listOf(edge))
+            .providers(root, data, test.copy(name = "example.Helper"), listOf(helper), emptyList()).options
+        assertEquals("workspace:test", helperOptions(edge).single().spec)
+        assertTrue(helperOptions(edge.copy(targetTest = true)).isEmpty())
         val candidate = model.providers(root, data, test, null, catalogs).options.single()
         assertEquals("org.scalameta:munit_3:1.2.1", candidate.key)
         assertEquals(listOf("add", "-F", "app", "--test", "org.scalameta::munit:catalog"), candidate.args(test))

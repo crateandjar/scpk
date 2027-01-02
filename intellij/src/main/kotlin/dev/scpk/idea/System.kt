@@ -273,6 +273,11 @@ internal fun failure(output: String, stderr: String): String {
     val detail = runCatching {
         JsonParser.parseString(output).asJsonObject["error"].asJsonObject["message"].asString
     }.getOrNull() ?: stderr.trim().ifBlank { "scpk failed. Check the executable and JDK." }
+    // scpk appends rollback failures after the original error, which can span pages.
+    val rollback = detail.lastIndexOf("\nincomplete rollback:")
+    if (rollback >= 0 && detail.length > 3000) {
+        return safeMessage(detail).take(1400) + "\n…" + safeMessage(detail.substring(rollback)).take(1500)
+    }
     if ("unrecognized subcommand" in detail || "unexpected argument" in detail)
         return "This CLI lacks the requested scpk command. Select the matching build with CLI…"
     return safeMessage(detail)

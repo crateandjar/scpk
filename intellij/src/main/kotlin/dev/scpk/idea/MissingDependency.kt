@@ -38,7 +38,7 @@ internal fun unresolvedImport(element: PsiElement): String? {
     val name = expr.text.removePrefix("_root_.")
     if (!qualified.matches(name) || expr.hasWildcardSelector() || expr.hasGivenSelector()) return null
     val ref = expr.reference()
-    return name.takeIf { ref.isDefined && ref.get().resolve() == null }
+    return name.takeIf { ref.isDefined && ref.get().multiResolve(false).isEmpty() }
 }
 
 private data class Source(val target: Target, val test: Boolean)
@@ -162,9 +162,12 @@ internal fun Snapshot.providers(base: Path, data: Inventory, site: ImportSite,
         } ?: return@mapNotNull null
         val roots = if (hit.test) provider.testDirs else provider.mainDirs.orEmpty()
         if (roots.none { file.startsWith(path(base, it)) }) return@mapNotNull null
-        if (edges.any { it.from == target.id && it.to == provider.id &&
-                (it.scope == "compile" && !hit.test || site.test && it.scope == "test") }) return@mapNotNull null
-        AddCandidate(provider.module, if (hit.test) "workspace:test" else "workspace:*", "Sibling · ${provider.id}")
+        val existing = edges.filter { it.from == target.id && it.to == provider.id }
+        if (!hit.test && existing.any { it.scope == "compile" }) return@mapNotNull null
+        val tests = existing.filter { it.scope == "test" }
+        if (site.test && tests.any { it.targetTest || !hit.test }) return@mapNotNull null
+        val change = if (hit.test && tests.isNotEmpty()) " · replace workspace:* in test scope" else ""
+        AddCandidate(provider.module, if (hit.test) "workspace:test" else "workspace:*", "Sibling · ${provider.id}$change")
     }
     val shared = mutableListOf<AddCandidate>()
     val declared = mutableListOf<AddCandidate>()
@@ -179,7 +182,7 @@ internal fun Snapshot.providers(base: Path, data: Inventory, site: ImportSite,
         val jar = libraries["scpk: $key"]?.binaries?.singleOrNull() ?: continue
         if (!jar.endsWith(".jar")) continue
         ProgressManager.checkCanceled()
-        val found = try { LinkageProbe.read(path(base, jar), site.name) != null }
+        val found = try { LinkageProbe.definesImport(path(base, jar), site.name) }
             catch (_: java.io.IOException) { unavailable++; false }
             catch (_: IllegalArgumentException) { unavailable++; false }
         if (!found) continue
