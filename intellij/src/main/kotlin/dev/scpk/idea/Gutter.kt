@@ -47,7 +47,7 @@ class Gutter : LineMarkerProvider {
         val base = workspace.reload.inputs?.base ?: return null
         val file = element.containingFile.virtualFile?.takeIf { it.isInLocalFileSystem }?.toNioPath() ?: return null
         val clazz = PsiTreeUtil.getParentOfType(element, PsiClass::class.java)
-        var owner = clazz?.qualifiedName
+        var owner = clazz?.let { com.intellij.psi.util.ClassUtil.getJVMClassName(it) }
         var case: String? = null
         var main = false
         when (declaration) {

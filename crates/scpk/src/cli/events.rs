@@ -66,7 +66,7 @@ impl Invocation {
             return Execution::standalone(mode, self.use_daemon);
         };
         let ctrl = &stream.control;
-        let mut execution = Execution::shared(&ctrl.worker, &ctrl.cancelled, &ctrl.tests).for_ide(mode);
+        let mut execution = Execution::shared(&ctrl.worker, &ctrl.cancelled, &ctrl.tests).with_mode(mode);
         let file = stream.file.clone();
         // Reporter serializes callbacks. A disconnected view must never fail the build.
         execution.progress = Some(Box::new(move |event| {

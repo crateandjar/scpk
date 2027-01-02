@@ -26,7 +26,7 @@ The test console groups cases by target and suite. Double-click a failure with a
 
 | Operation | JVM | Scala.js and Scala Native |
 | --- | --- | --- |
-| Inspect targets and settings | Yes | Yes, when present in the model |
+| Load projects and inspect targets | Yes | Rejected at manifest load pending [#46](https://github.com/crateandjar/scpk/issues/46) |
 | Compile, test, debug, run and package through the plugin | Yes | Disabled |
 | Index sources | Primary variant | No dedicated JS or Native toolchain |
 

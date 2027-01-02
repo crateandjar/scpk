@@ -28,7 +28,10 @@ class LaunchTest : HeavyPlatformTestCase() {
         suite.writeText("""
             class ProbeSuite extends munit.FunSuite:
               test("probe") { Probe.main(Array.empty[String]) }
-              test("other") { fail("should not run") }
+              test("other") {
+                Probe.main(Array.empty[String])
+                fail("selected failure")
+              }
         """.trimIndent())
         synchronizeTempDirVfs(dir.toPath())
         val workspace = project.service<Workspace>()
@@ -59,7 +62,8 @@ class LaunchTest : HeavyPlatformTestCase() {
         }
         try {
             val test = listOf("test", "--ide-case", id, "ProbeSuite", "probe", "--timeout", "60")
-            for (args in listOf(listOf("run", id, "--main", "Probe"), test)) {
+            val failing = FailedCase(id, "ProbeSuite", "other").arguments(test)
+            for (args in listOf(listOf("run", id, "--main", "Probe"), test, failing)) {
                 launch(project, dir.toPath(), args, false, debug = true)
                 waitWithEventsDispatching("Hit breakpoint in $args, last build ${workspace.lastBuild}", {
                     debugger.debugSessions.any { it.isSuspended } || workspace.lastBuild != null
@@ -70,14 +74,22 @@ class LaunchTest : HeavyPlatformTestCase() {
                 val console = session.runContentDescriptor.executionConsole
                 session.resume()
                 waitWithEventsDispatching("Exit debug process", { handler.isProcessTerminated }, 30)
-                assertEquals(0, handler.exitCode)
-                if (args == test) {
+                assertEquals(if (args == failing) 1 else 0, handler.exitCode)
+                if (args.first() == "test") {
+                    val name = args[4]
                     val tree = (console as SMTRunnerConsoleView).resultsViewer.testsRootNode
-                    waitWithEventsDispatching("Populate test tree", { tree.allTests.any { it.name == "probe" } }, 10)
-                    val leaf = tree.allTests.single { it.name == "probe" }
+                    waitWithEventsDispatching("Populate test tree", { tree.allTests.any { it.name == name } }, 10)
+                    val leaf = tree.allTests.single { it.name == name }
                     assertEquals("ProbeSuite", leaf.parent.name)
                     assertEquals(id, leaf.parent.parent.name)
-                    assertTrue(leaf.isPassed)
+                    if (args == failing) {
+                        assertTrue(leaf.isDefect)
+                        val location = leaf.getLocation(project, com.intellij.psi.search.GlobalSearchScope.projectScope(project))
+                            ?: error("Unresolved test location ${leaf.locationUrl}")
+                        val source = location.psiElement
+                        assertEquals(suite.canonicalPath, source.containingFile.virtualFile.canonicalPath)
+                        assertEquals(4, source.containingFile.viewProvider.document!!.getLineNumber(source.textOffset))
+                    } else assertTrue(leaf.isPassed)
                 }
                 workspace.lastBuild = null
             }

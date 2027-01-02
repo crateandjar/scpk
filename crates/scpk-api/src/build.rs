@@ -143,7 +143,6 @@ type Listener = Box<dyn Fn(&Event) + Send + Sync>;
 pub struct Execution<'a> {
     mode: Mode,
     use_daemon: bool,
-    pub(crate) jvm_only: bool,
     shared: Option<Shared<'a>>,
     pub messages: Option<&'a dyn Fn(Message<'_>)>,
     pub progress: Option<Listener>,
@@ -159,15 +158,7 @@ impl Default for Execution<'_> {
 
 impl<'a> Execution<'a> {
     pub fn standalone(mode: Mode, use_daemon: bool) -> Self {
-        Self {
-            mode,
-            use_daemon,
-            jvm_only: false,
-            shared: None,
-            messages: None,
-            progress: None,
-            no_match_message: "no tests matched",
-        }
+        Self { mode, use_daemon, shared: None, messages: None, progress: None, no_match_message: "no tests matched" }
     }
 
     pub fn shared(server: &'a BuildServer, cancelled: &'a AtomicBool, test_cancel: &'a CancelToken) -> Self {
@@ -175,8 +166,7 @@ impl<'a> Execution<'a> {
     }
 
     /// A CLI invocation with private cancellation handles still renders its normal output.
-    pub fn for_ide(mut self, mode: Mode) -> Self {
-        self.jvm_only = true;
+    pub fn with_mode(mut self, mode: Mode) -> Self {
         self.mode = mode;
         self
     }
@@ -321,7 +311,7 @@ pub fn execute<'a>(
     {
         return Err(CommandError::usage(format!("test target {target} missing or excluded")).into());
     }
-    if execution.jvm_only || single_debug {
+    if single_debug {
         for id in plan.selected() {
             if let Some(v) = plan.workspace().variant(id) {
                 crate::launch::require_jvm(v)?;

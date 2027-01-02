@@ -93,7 +93,7 @@ pub fn prepare<'a>(
     let id = query::select_single_variant(&ws, &graph, request.target, filters, start, verb)
         .map_err(|error| setup.failure(error))?;
     let variant = ws.variant(&id).expect("selected ids exist");
-    if execution.jvm_only || matches!(request.debug, Some(DebugConnection::Connect(_))) {
+    if matches!(request.debug, Some(DebugConnection::Connect(_))) {
         require_jvm(variant)?;
     }
     let usage = |error| setup.failure(InstallError::Usage(error));

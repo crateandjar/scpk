@@ -3,8 +3,8 @@ package dev.scpk.idea
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.build.*
-import com.intellij.build.events.BuildEvent
-import com.intellij.build.events.BuildEvents
+import com.intellij.build.progress.BuildProgress
+import com.intellij.build.progress.BuildProgressDescriptor
 import com.intellij.build.events.MessageEvent
 import com.intellij.build.events.impl.*
 import com.intellij.execution.configurations.GeneralCommandLine
@@ -52,15 +52,11 @@ internal class Tail(private val file: Path, private val accept: (JsonObject) -> 
 
 internal class BuildFeed(private val project: Project, private val root: Path, private val title: String,
                         private val tests: TestTree? = null) : ProcessListener {
-    private val events = BuildEvents.getInstance()
-    private val id = Any()
-    private val tasks = mutableMapOf<String, Any>()
-    private fun send(event: BuildEvent) {
-        if (!project.isDisposed) project.getService(BuildViewManager::class.java).onEvent(id, event)
-    }
+    private val build = BuildViewManager.createBuildProgress(project)
+    private val tasks = mutableMapOf<String, BuildProgress<BuildProgressDescriptor>>()
 
     override fun startNotified(event: ProcessEvent) {
-        val descriptor = DefaultBuildDescriptor(id, title, root.toString(), System.currentTimeMillis())
+        val descriptor = DefaultBuildDescriptor(Any(), title, root.toString(), System.currentTimeMillis())
             .withAction(object : DumbAwareAction("Stop scpk", null, AllIcons.Actions.Suspend) {
                 override fun actionPerformed(e: AnActionEvent) = event.processHandler.destroyProcess()
                 override fun getActionUpdateThread() = ActionUpdateThread.BGT
@@ -68,25 +64,25 @@ internal class BuildFeed(private val project: Project, private val root: Path, p
                     e.presentation.isEnabled = !event.processHandler.isProcessTerminated && !event.processHandler.isProcessTerminating
                 }
             })
-        send(events.startBuild(title, descriptor).build())
+        build.start(object : BuildProgressDescriptor {
+            override fun getTitle() = descriptor.title
+            override fun getBuildDescriptor() = descriptor
+        })
     }
 
     override fun onTextAvailable(event: ProcessEvent, outputType: Key<*>) {
         // The handler's initial SYSTEM line can contain private program arguments.
-        if (outputType != ProcessOutputTypes.SYSTEM) send(events.output(event.text)
-            .withParentId(id).withOutputType(outputType as? ProcessOutputType ?: ProcessOutputType.STDOUT).build())
+        if (!project.isDisposed && outputType != ProcessOutputTypes.SYSTEM) {
+            build.output(event.text, outputType as? ProcessOutputType ?: ProcessOutputType.STDOUT)
+        }
     }
 
     fun accept(e: JsonObject) {
         val task = e.str("task") ?: return
-        val owner = tasks[task] ?: id
-        val now = System.currentTimeMillis()
+        if (project.isDisposed) return
+        val owner = tasks[task] ?: build
         when (e.str("t")) {
-            "task.start" -> {
-                val node = Any()
-                tasks[task] = node
-                send(events.start(node, task).withParentId(id).withTime(now).build())
-            }
+            "task.start" -> tasks[task] = build.startChildProgress(task)
             "task.end" -> {
                 val status = e.str("status")
                 val result = when (status) {
@@ -95,11 +91,9 @@ internal class BuildFeed(private val project: Project, private val root: Path, p
                     else -> FailureResultImpl(e.str("message") ?: status ?: task)
                 }
                 val duration = e.str("durationMs")?.toLongOrNull() ?: 0
-                val node = tasks.remove(task) ?: Any().also {
-                    // Fingerprint hits skip the worker and only report task.end.
-                    send(events.start(it, task).withParentId(id).withTime(now - duration).build())
-                }
-                send(events.finish(node, "$task · $status · $duration ms", result).withParentId(id).withTime(now).build())
+                // Fingerprint hits skip the worker and only report task.end.
+                val node = tasks.remove(task) ?: build.startChildProgress(task)
+                node.finish("$task · $status · $duration ms", result)
             }
             "diagnostic" -> {
                 val kind = when (e.str("severity")) {
@@ -111,11 +105,10 @@ internal class BuildFeed(private val project: Project, private val root: Path, p
                 val file = e.str("file")
                 val start = e.getAsJsonObject("range")?.getAsJsonObject("start")
                 fun index(key: String) = ((start?.get(key)?.asInt ?: 1) - 1).coerceAtLeast(0)
-                val builder = events.message(message, kind).withParentId(owner).withGroup("scpk")
-                if (file != null) builder.withFilePosition(FilePosition(root.resolve(file), index("line"), index("col")))
-                send(builder.build())
+                if (file == null) owner.message(message, message, kind, null)
+                else owner.fileMessage(message, message, kind, FilePosition(root.resolve(file), index("line"), index("col")))
             }
-            "log" -> if (owner != id) send(events.output(e.str("message").orEmpty() + "\n").withParentId(owner).build())
+            "log" -> if (owner !== build) owner.output(e.str("message").orEmpty() + "\n", ProcessOutputType.STDOUT)
         }
         tests?.accept(task, e)
     }
@@ -128,7 +121,7 @@ internal class BuildFeed(private val project: Project, private val root: Path, p
             else -> FailureResultImpl("scpk exited with code ${event.exitCode}")
         }
         val summary = if (cancelled) "cancelled" else "exit ${event.exitCode}"
-        send(events.finishBuild(id, "$title · $summary", result).build())
+        if (!project.isDisposed) build.finish("$title · $summary", result)
     }
 }
 
