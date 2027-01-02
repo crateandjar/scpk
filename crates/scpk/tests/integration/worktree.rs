@@ -646,6 +646,9 @@ fn explicit_seed_preserves_checkout_state_and_refuses_foreign_or_busy_sources() 
     let run = |args: &[&str]| {
         let cmd = scpk_plain(&root, daemon.path()).args(["--json", "worktree"]).args(args).assert().success();
         let json: Value = serde_json::from_slice(&cmd.get_output().stdout).unwrap();
+        if args[0] == "seed" && json["outcome"] != "seeded" {
+            assert!(json["seed"].get("source").is_none(), "{json}");
+        }
         support::cli_contract(if args[0] == "ls" { "worktree-ls/v1.json" } else { "worktree-seed/v1.json" })
             .validate(&json)
             .unwrap();
@@ -654,6 +657,9 @@ fn explicit_seed_preserves_checkout_state_and_refuses_foreign_or_busy_sources() 
     let list = run(&["ls"]);
     assert_eq!(list["worktrees"].as_array().unwrap().len(), 2);
     assert!(!root.join(".scpk").exists());
+    for action in ["ls", "seed"] {
+        scpk_plain(&root, daemon.path()).args(["--json", "-F", "lib", "worktree", action]).assert().code(2);
+    }
     for bad in [&other, &target, &source.join("nested")] {
         scpk_plain(&root, daemon.path()).args(["--json", "worktree", "seed", "--from"]).arg(bad).assert().code(2);
     }
@@ -661,6 +667,7 @@ fn explicit_seed_preserves_checkout_state_and_refuses_foreign_or_busy_sources() 
     scpk_plain(&root.join("child"), daemon.path()).args(["worktree", "seed", "--require-root"]).assert().code(2);
     assert!(!root.join(".scpk").exists());
     assert_eq!(run(&["seed"])["outcome"], "noOutputs");
+    assert_eq!(run(&["seed", "--from", source.to_str().unwrap()])["outcome"], "noOutputs");
     let src = source.join("nested");
     let variant = src.join(".scpk/out/lib@jvm");
     fs::create_dir_all(variant.join("classes")).unwrap();
@@ -703,6 +710,13 @@ fn explicit_seed_preserves_checkout_state_and_refuses_foreign_or_busy_sources() 
     fs::write(dest.join("classes/A.class"), "my build").unwrap();
     assert_eq!(run(&args)["outcome"], "alreadyBuilt");
     assert_eq!(fs::read(dest.join("classes/A.class")).unwrap(), b"my build");
+    let listing = scpk_plain(&root, daemon.path()).args(["worktree", "ls"]).assert().success();
+    let text = String::from_utf8_lossy(&listing.get_output().stdout);
+    assert!(
+        text.contains(result["seed"]["source"].as_str().unwrap())
+            && text.contains(result["seed"]["mode"].as_str().unwrap()),
+        "{text}"
+    );
     let list = run(&["ls"]);
     assert!(
         list["worktrees"]

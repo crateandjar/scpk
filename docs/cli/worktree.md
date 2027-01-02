@@ -6,13 +6,15 @@ For `worktree add` with [application packages](/cli/package#runnable-application
 
 ## Existing checkouts
 
+Both `ls` and `seed` operate on checkouts and reject module filters (`-F`).
+
 Use `scpk worktree ls --json` to [list checkouts](https://github.com/crateandjar/scpk/blob/main/schema/api/worktree-ls/v1.json) including branches, detached commits, missing entries and available seed records. Seed metadata records the last known source for a path. It can be absent for worktrees created by Git or IDEA.
 
 From a checkout created by Git or IDEA, run `scpk worktree seed` to reuse outputs from the closest built sibling by Git commit distance. Use `--from` with the root of another registered worktree of the same repository to choose a source. Both worktrees must contain the workspace at the same relative path. Only reuse builds from sources you trust. Clients can pass `--require-root` to refuse any enclosing workspace if the destination manifest disappears.
 
 The command takes both workspace locks without waiting. The destination `.scpk/out` must be empty apart from its lock. The command stages compiler products, resources, fingerprints, cached compiler diagnostics and Zinc analysis, using copy-on-write when possible. It leaves packages, IDE markers, Git branches and other checkout state alone. It never creates or removes a worktree.
 
-The [JSON result](https://github.com/crateandjar/scpk/blob/main/schema/api/worktree-seed/v1.json) includes the workspace, worktree and `seed` details. Check `outcome` before assuming files were reused. Only `seeded` transferred files. `alreadyBuilt` and `noOutputs` need no action. Retry `sourceBusy` or `destinationBusy` after the build finishes. You can always compile normally.
+The [JSON result](https://github.com/crateandjar/scpk/blob/main/schema/api/worktree-seed/v1.json) includes the workspace, worktree and `seed` details. Check `outcome` before assuming files were reused. Only `seeded` transferred files and reports a `seed.source`. `alreadyBuilt` and `noOutputs` need no action. Retry `sourceBusy` or `destinationBusy` after the build finishes. You can always compile normally.
 
 ## Examples
 

@@ -1,11 +1,16 @@
 package dev.scpk.idea
 
+import com.google.gson.Gson
+import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.extensions.ExtensionPointName
+import com.intellij.openapi.util.SystemInfo
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.testFramework.PlatformTestUtil.waitWithEventsDispatching
+import java.nio.file.Files
+import java.nio.file.Path
 
 class RuntimeSandboxTest : HeavyPlatformTestCase() {
     fun testNativeRegistrationAndDisabledGitFallback() {
@@ -29,12 +34,18 @@ class RuntimeSandboxTest : HeavyPlatformTestCase() {
 
     fun testAliasAndNestedCheckoutUseOnlyTheOpenedInventory() {
         val tmp = createTempDir("nested runtime").toPath().toRealPath()
-        val nested = java.nio.file.Files.createDirectory(tmp.resolve("repo"))
-        val alias = java.nio.file.Files.createSymbolicLink(tmp.resolve("alias"), nested)
-        fun report(path: java.nio.file.Path) = """{"schemaVersion":1,"current":"$path",
-            "worktrees":[{"path":"$path","branch":"main","stale":false}]}"""
+        val nested = Files.createDirectory(tmp.resolve("repo"))
+        // Windows can require elevated privileges to create a directory symlink.
+        val alias = if (SystemInfo.isWindows) nested.resolve("..").resolve("repo")
+            else Files.createSymbolicLink(tmp.resolve("alias"), nested)
+        fun report(path: Path): String {
+            val encoded = Gson().toJson(path.toString())
+            return """{"schemaVersion":1,"current":$encoded,
+                "worktrees":[{"path":$encoded,"branch":"main","stale":false}]}"""
+        }
         val view = runtimeTrees(alias, setOf(tmp, nested)) { report(it) }
         assertEquals(nested, view.current?.path)
+        assertTrue(view.sources.isEmpty()) // A different repository is never a seed source.
         assertEquals(2, view.rows.size)
         val failed = runtimeTrees(alias, setOf(tmp)) {
             if (it == nested) error("not available")
@@ -45,21 +56,20 @@ class RuntimeSandboxTest : HeavyPlatformTestCase() {
     }
 
     fun testTwoVisibleObserversShareOneProcessUntilHidden() {
-        val dir = createTempDir("shared runtime")
-        val cli = dir.resolve("scpk test")
-        sampleFile("shared").copyTo(dir.resolve("shared.json"))
-        cli.writeText("#!/bin/sh\necho sample >> calls\ncat shared.json\n")
-        check(cli.setExecutable(true))
-        project.service<Workspace>().executable = cli.path
+        val dir = createTempDir("shared runtime").toPath()
+        assertFalse("Gradle must isolate daemon state", System.getenv("SCPK_DAEMON_DIR").isNullOrBlank())
+        project.service<Workspace>().executable = System.getProperty("scpk.bin")
         val samples = ApplicationManager.getApplication().service<RuntimeSamples>()
-        val events = mutableListOf<Reading>()
-        val hide = samples.subscribe(Observer(project, dir.toPath()) { events.add(it) })
-        val hideSecond = samples.subscribe(Observer(project, dir.toPath()) { events.add(it) })
+        var first: Reading? = null
+        var second: Reading? = null
+        val hide = samples.subscribe(Observer(project, dir) { first = it })
+        val hideSecond = samples.subscribe(Observer(project, dir) { second = it })
         try {
-            waitWithEventsDispatching("Share a daemon snapshot", { events.size == 2 }, 15)
-            assertNotNull(events.first().text, events.first().sample)
-            assertSame(events.first(), events.last())
-            assertEquals(1, dir.resolve("calls").readLines().size)
+            assertEquals(1, samples.activeCount)
+            waitWithEventsDispatching("Share a daemon snapshot", { first != null && second != null }, 20)
+            val reading = requireNotNull(first)
+            assertNotNull(reading.text, reading.sample)
+            assertSame(reading, second)
             hide()
             assertEquals(1, samples.activeCount)
         } finally {
@@ -89,6 +99,17 @@ class RuntimeSandboxTest : HeavyPlatformTestCase() {
         project.service<Workspace>().executable = System.getProperty("scpk.bin")
         val source = src.toPath().toRealPath()
         val dest = dst.toPath().toRealPath()
+        val flag = TrustedProjects.TRUST_HEADLESS_DISABLED_PROPERTY
+        val prior = System.setProperty(flag, "false")
+        try {
+            TrustedProjects.setProjectTrusted(source, false)
+            val failure = runCatching { seedOnce(project, dest, dest, source) }.exceptionOrNull()
+            assertTrue(failure?.message.orEmpty(), failure?.message?.contains("trust the source checkout") == true)
+            assertFalse(dst.resolve(".scpk").exists())
+        } finally {
+            TrustedProjects.setProjectTrusted(source, true)
+            if (prior == null) System.clearProperty(flag) else System.setProperty(flag, prior)
+        }
         if (!java.lang.Boolean.getBoolean("scpk.withoutGit")) {
             val created = tmp.resolve("native")
             git("worktree", "add", "--detach", created.path)
@@ -96,7 +117,7 @@ class RuntimeSandboxTest : HeavyPlatformTestCase() {
         }
         val query = ApplicationManager.getApplication().executeOnPooledThread(java.util.concurrent.Callable {
             val first = seedOnce(project, source, seedDestination(source, source, dest), source)
-            val second = seedOnce(project, dest, dest, null)
+            val second = seedOnce(project, dest, dest, source)
             first to second
         })
         waitWithEventsDispatching("Seed external checkout", { query.isDone }, 20)

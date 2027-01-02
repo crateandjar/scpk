@@ -298,16 +298,17 @@ pub(super) fn doctor(start: &Path, json: bool) -> Result<(), Failure> {
     if report.ok { Ok(()) } else { Err(Failure::Silent) }
 }
 
-pub(super) fn worktree(start: &Path, json: bool, action: WorktreeAction) -> Result<(), Failure> {
+pub(super) fn worktree(start: &Path, filter: &[String], json: bool, action: WorktreeAction) -> Result<(), Failure> {
     match action {
         WorktreeAction::Ls => {
+            super::reject_filter(filter, "worktree ls")?;
             let report = worktree::list(start).map_err(Failure::Report)?;
             if json {
                 render::print_json(&report)?;
             } else {
                 let mut out = std::io::stdout().lock();
                 for wt in report.worktrees {
-                    writeln!(
+                    write!(
                         out,
                         "{}  {}  {}{}",
                         wt.path.display(),
@@ -315,11 +316,19 @@ pub(super) fn worktree(start: &Path, json: bool, action: WorktreeAction) -> Resu
                         wt.head.as_deref().unwrap_or("-"),
                         if wt.stale { " (stale)" } else { "" }
                     )?;
+                    if let Some(mode) = wt.mode {
+                        write!(out, "  seed={mode}")?;
+                    }
+                    if let Some(source) = wt.seeded_from {
+                        write!(out, " from {}", source.display())?;
+                    }
+                    writeln!(out)?;
                 }
             }
             Ok(())
         }
         WorktreeAction::Seed { from, require_root } => {
+            super::reject_filter(filter, "worktree seed")?;
             let report = worktree::seed(start, from.as_deref(), require_root).map_err(Failure::Report)?;
             if json {
                 render::print_json(&report)?;

@@ -19,12 +19,13 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import javax.swing.*
 
-internal data class RuntimeTrees(val rows: List<TreeInfo>, val current: TreeInfo?, val issue: String?)
+internal data class RuntimeTrees(val rows: List<TreeInfo>, val current: TreeInfo?, val sources: Set<Path>, val issue: String?)
 
 /** Resolve aliases off the EDT. Only the query from the opened workspace identifies its checkout. */
 internal fun runtimeTrees(base: Path, roots: Set<Path>, read: (Path) -> String): RuntimeTrees {
     val opened = base.toRealPath()
     var current: TreeInfo? = null
+    val sources = mutableSetOf<Path>()
     var issue: String? = null
     val rows = mutableListOf<TreeInfo>()
     fun inspect(root: Path) {
@@ -34,6 +35,7 @@ internal fun runtimeTrees(base: Path, roots: Set<Path>, read: (Path) -> String):
             if (root == opened) {
                 val path = Path.of(versioned(json)["current"].asString)
                 current = entries.firstOrNull { it.path == path && opened.startsWith(path) }
+                entries.filter { !it.stale && it.path != path }.mapTo(sources) { it.path }
             }
             rows.addAll(entries)
         }.onFailure { if (issue == null) issue = safeMessage(it.message ?: "Checkout inventory unavailable") }
@@ -42,7 +44,7 @@ internal fun runtimeTrees(base: Path, roots: Set<Path>, read: (Path) -> String):
     inspect(opened)
     roots.map { runCatching { it.toRealPath() }.getOrDefault(it) }.distinct()
         .filter { it != opened && it != current?.path }.forEach(::inspect)
-    return RuntimeTrees(rows.distinctBy { it.path }, current, issue)
+    return RuntimeTrees(rows.distinctBy { it.path }, current, sources, issue)
 }
 
 internal class RuntimePanel(private val project: Project, private val base: Path) : JPanel(BorderLayout()), Disposable {
@@ -53,6 +55,7 @@ internal class RuntimePanel(private val project: Project, private val base: Path
     private val trees = JComboBox<TreeInfo>()
     private var inventory = emptyList<TreeInfo>()
     private var current: TreeInfo? = null
+    private var sources = emptySet<Path>()
     private var workers = emptyList<Worker>()
     private var issue: String? = null
     private var subscription: (() -> Unit)? = null
@@ -103,6 +106,7 @@ internal class RuntimePanel(private val project: Project, private val base: Path
         workers = emptyList()
         inventory = emptyList()
         current = null
+        sources = emptySet()
         trees.model = DefaultComboBoxModel()
         diagnostics.text = ""
         issue = null
@@ -124,13 +128,15 @@ internal class RuntimePanel(private val project: Project, private val base: Path
         val tree = selected()
         refresh.isEnabled = executable != null && !loading
         reveal.isEnabled = tree != null && !tree.stale
-        reuse.isEnabled = executable != null && !seeding && !loading && current?.stale == false
+        reuse.isEnabled = executable != null && !seeding && !loading && current?.stale == false && tree?.path in sources
+        reuse.toolTipText = "Select a trusted sibling to reuse its compiler outputs in the opened workspace."
         details.text = buildString {
             val live = inventory.count { !it.stale }
             appendLine("$live live worktrees · ${inventory.size - live} missing")
             issue?.let { appendLine(it) }
             if (tree != null) {
                 appendLine(tree.path)
+                if (tree == current) appendLine("Current checkout · select a sibling to reuse its outputs.")
                 if (tree.source != null) appendLine("Seeded from ${tree.source} (${tree.mode})")
                 val keys = associations(inventory, workers)[tree.path]
                 appendLine("Recent workers · " + (keys?.joinToString() ?: "none reported"))
@@ -176,6 +182,7 @@ internal class RuntimePanel(private val project: Project, private val base: Path
                 loading = false
                 inventory = data?.rows.orEmpty()
                 current = data?.current
+                sources = data?.sources.orEmpty()
                 issue = data?.issue ?: result.exceptionOrNull()?.let { safeMessage(it.message.orEmpty()) }
                 trees.model = DefaultComboBoxModel(inventory.toTypedArray())
                 trees.selectedItem = inventory.find { it.path == prior } ?: current ?: inventory.firstOrNull()
@@ -188,15 +195,17 @@ internal class RuntimePanel(private val project: Project, private val base: Path
     private fun reuse() {
         val token = generation
         val checkout = current?.takeUnless { it.stale } ?: return
+        val source = selected()?.path?.takeIf { it in sources } ?: return
         if (seeding || loading || Messages.showYesNoDialog(project,
-                "Reuse compiler outputs in $base from the nearest sibling with a build? Existing outputs are preserved.",
+                "Reuse compiler outputs from $source\nin $base?\n\nOnly continue if you trust this build. Existing outputs are preserved.",
                 "Reuse scpk Build Outputs", Messages.getQuestionIcon()) != Messages.YES ||
-            token != generation || loading || current != checkout || !TrustedProjects.isProjectTrusted(project)) return
+            token != generation || loading || current != checkout || selected()?.path != source ||
+            source !in sources || !TrustedProjects.isProjectTrusted(project)) return
         seeding = true
-        diagnostics.text = "Checking sibling builds…"
+        diagnostics.text = "Checking the selected build…"
         describe()
         app.executeOnPooledThread {
-            val result = runCatching { seedOnce(project, base, base, null) }
+            val result = runCatching { seedOnce(project, base, base, source) }
             app.invokeLater {
                 if (closed || project.isDisposed) return@invokeLater
                 seeding = false

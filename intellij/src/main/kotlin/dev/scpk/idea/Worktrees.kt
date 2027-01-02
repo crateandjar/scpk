@@ -1,6 +1,7 @@
 package dev.scpk.idea
 
 import com.intellij.execution.process.CapturingProcessHandler
+import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.openapi.project.Project
 import java.nio.file.Path
 
@@ -42,18 +43,23 @@ internal fun seedDestination(base: Path, source: Path, target: Path): Path {
 
 // Never execute from a newly created checkout. Resolve the CLI in the trusted
 // project and let scpk check the Git registration, source and build locks.
-internal fun seedOnce(project: Project, base: Path, dest: Path, source: Path?): String {
+internal fun seedOnce(project: Project, base: Path, dest: Path, source: Path): String {
     val destination = dest.toRealPath()
-    val args = listOf("-C", destination.toString(), "worktree", "seed", "--require-root", "--json") +
-        (source?.let { listOf("--from", it.toString()) } ?: emptyList())
-    val output = CapturingProcessHandler(command(project, base, args)).runProcess()
+    check(source.toRealPath() == source && TrustedProjects.isProjectTrusted(source)) {
+        "Open and trust the source checkout in IDEA before reusing its compiler outputs."
+    }
+    val args = listOf("-C", destination.toString(), "worktree", "seed", "--require-root", "--json",
+        "--from", source.toString())
+    // Bound the UI wait but allow an in-flight publication to finish under its locks.
+    val output = CapturingProcessHandler(command(project, base, args)).runProcess(180_000, false)
+    check(!output.isTimeout) { "Reuse is still running. Refresh the worktree list before retrying." }
     check(output.exitCode == 0) { failure(output.stdout, output.stderr) }
     val report = versioned(output.stdout)
     check(Path.of(report["workspace"].asString).toRealPath() == destination) { "Unexpected seed destination" }
     val seed = report["seed"].asJsonObject
     return when (report["outcome"].asString) {
         "seeded" -> "Reused ${seed["files"].asInt} files from ${seed["source"].asString} (${seed["mode"].asString})."
-        "noOutputs" -> "No sibling with reusable compiler outputs."
+        "noOutputs" -> "No reusable compiler outputs in the selected checkout."
         "alreadyBuilt" -> "Existing outputs left untouched."
         "sourceBusy", "destinationBusy" -> "A build is in progress. Retry when it finishes."
         else -> "Unknown seed result. Check the CLI version."

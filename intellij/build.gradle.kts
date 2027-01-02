@@ -58,6 +58,7 @@ tasks.test {
     systemProperty("scpk.bin", file("../target/debug/scpk").absolutePath)
     systemProperty("scpk.fixture", file("../crates/scpk/tests/fixtures/idea").absolutePath)
     environment("SCPK_DAEMON_DIR", temporaryDir.resolve("daemon"))
+    environment("SCPK_DAEMON_FALLBACK_DIR", temporaryDir.resolve("daemon"))
 }
 
 // The importer must work in POM-free projects without the bundled Maven plugin.

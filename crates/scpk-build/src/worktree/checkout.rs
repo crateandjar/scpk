@@ -161,7 +161,7 @@ pub fn seed(start: &Path, from: Option<&Path>, require_root: bool) -> Result<See
         worktree: current.clone(),
         workspace: root.clone(),
         outcome: Outcome::NoOutputs,
-        seed: SeedReport { mode: SeedMode::None, source: explicit.clone(), files: 0 },
+        seed: SeedReport { mode: SeedMode::None, source: None, files: 0 },
     };
     let dst = OutLayout::root(&root);
     let Some(_destination) = try_build_lock(&root)? else {
@@ -186,7 +186,6 @@ pub fn seed(start: &Path, from: Option<&Path>, require_root: bool) -> Result<See
             src
         }
     };
-    report.seed.source = Some(source.clone());
     let src = source.join(rel);
     let out = OutLayout::root(&src);
     if !out.try_exists().map_err(failure)? {
@@ -208,8 +207,7 @@ pub fn seed(start: &Path, from: Option<&Path>, require_root: bool) -> Result<See
     }
     publish(&ready, &dst)?;
     report.outcome = Outcome::Seeded;
-    report.seed.mode = mode;
-    report.seed.files = files;
+    report.seed = SeedReport { mode, files, source: Some(source) };
     record_metadata(&common, &current, &report.seed);
     Ok(report)
 }

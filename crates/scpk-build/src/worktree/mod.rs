@@ -1,8 +1,8 @@
-//! `scpk worktree add` and `scpk worktree prune` (design §7).
+//! Git worktree inventory, creation, build output reuse and pruning (design §7).
 //!
-//! Creates git worktrees with copy-on-write seeding of `.scpk/out/` (portable Zinc analyses,
-//! compiled classes, and fingerprints) from the nearest sibling worktree, and prunes stale
-//! worktree metadata and daemon workspace registrations.
+//! `list` includes recorded seed metadata. `seed` reuses portable compiler outputs
+//! in an existing checkout. `add` creates and optionally seeds a new checkout,
+//! and `prune` cleans stale metadata and daemon registrations.
 
 mod checkout;
 mod cow;

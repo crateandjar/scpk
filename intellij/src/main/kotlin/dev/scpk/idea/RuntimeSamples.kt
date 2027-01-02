@@ -1,7 +1,10 @@
 package dev.scpk.idea
 
 import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import com.intellij.execution.process.CapturingProcessHandler
 import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.openapi.Disposable
@@ -10,6 +13,7 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import java.nio.file.Path
+import java.time.DateTimeException
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -23,18 +27,46 @@ internal data class Worker(val key: String, val state: String, val pid: Long?, v
         workerPid == old.workerPid && (uptimeSeconds == null || old.uptimeSeconds == null || uptimeSeconds >= old.uptimeSeconds)
 }
 
-internal data class Sample(val timestampEpochSecs: Long, val sharedSupported: Boolean, val daemons: List<Worker>) {
+private fun JsonObject.integer(name: String) =
+    (get(name) as? JsonPrimitive)?.takeIf { it.isNumber }?.asString?.toLongOrNull()
+
+internal data class Sample(val displayTime: String, val sharedSupported: Boolean, val daemons: List<Worker>) {
     companion object {
+        private val clock = DateTimeFormatter.ofPattern("HH:mm:ss")
+
         fun parse(text: String): Sample {
             val obj = versioned(text)
-            require(obj.has("sharedSupported") && obj.has("timestampEpochSecs") && obj["daemons"].isJsonArray)
-            return Gson().fromJson(obj, Sample::class.java)
+            val seconds = obj.integer("timestampEpochSecs")
+            require(seconds != null && seconds >= 0) { "Invalid daemon sample timestamp." }
+            val time = try {
+                Instant.ofEpochSecond(seconds).atZone(ZoneId.systemDefault()).format(clock)
+            } catch (e: DateTimeException) {
+                throw IllegalArgumentException("Invalid daemon sample timestamp.", e)
+            }
+            val shared = obj["sharedSupported"] as? JsonPrimitive
+            require(shared != null && shared.isBoolean) { "Invalid daemon sharing flag." }
+            val rows = obj["daemons"]
+            require(rows is JsonArray) { "Invalid daemon list." }
+            val gson = Gson()
+            val workers = rows.map { row ->
+                require(row is JsonObject) { "Invalid daemon entry." }
+                for (name in listOf("key", "state")) {
+                    val value = row[name] as? JsonPrimitive
+                    require(value != null && value.isString && value.asString.isNotBlank()) { "Invalid daemon $name." }
+                }
+                val pid = row.integer("pid")
+                require(row["pid"]?.isJsonNull == true || (pid != null && pid in 0L..UInt.MAX_VALUE.toLong())) {
+                    "Invalid daemon PID."
+                }
+                gson.fromJson(row, Worker::class.java)
+            }
+            return Sample(time, shared.asBoolean, workers)
         }
     }
 }
 
 internal fun versioned(text: String) = JsonParser.parseString(text).asJsonObject.also {
-    require(it["schemaVersion"]?.asInt == 1) { "Unsupported runtime schema. Use the matching scpk CLI." }
+    require(it.integer("schemaVersion") == 1L) { "Unsupported runtime schema. Use the matching scpk CLI." }
 }
 
 internal class WorkerHistory {
@@ -55,8 +87,7 @@ internal class WorkerHistory {
             append("This platform uses foreground workers only, as on Windows.")
             return@buildString
         }
-        val time = Instant.ofEpochSecond(sample.timestampEpochSecs).atZone(ZoneId.systemDefault())
-        appendLine("Shared workers · " + time.format(DateTimeFormatter.ofPattern("HH:mm:ss")))
+        appendLine("Shared workers · ${sample.displayTime}")
         if (sample.daemons.isEmpty()) appendLine("No running daemons.")
         else appendLine("Totals across all workspaces · last 30 samples (dots mark gaps)")
         for (w in sample.daemons) {

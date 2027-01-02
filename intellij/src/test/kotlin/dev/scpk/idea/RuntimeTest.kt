@@ -10,6 +10,25 @@ internal fun sampleFile(name: String) = File(System.getProperty("scpk.examples")
 class RuntimeTest {
     private fun sample(name: String) = Sample.parse(sampleFile(name).readText())
 
+    @Test fun malformedSamplesFailDuringParsingBeforePublication() {
+        fun snapshot(time: String = "0", shared: String = "true", rows: String = "[]") =
+            """{"schemaVersion":1,"timestampEpochSecs":$time,"sharedSupported":$shared,"daemons":$rows}"""
+        for (invalid in listOf(
+            snapshot(time = Long.MAX_VALUE.toString()), snapshot(time = "-1"), snapshot(time = "null"),
+            snapshot(time = "1.5"), snapshot(shared = "null"), snapshot(shared = "\"true\""),
+            snapshot(rows = "null"), snapshot(rows = "[null]"),
+            snapshot(rows = """[{"state":"running","pid":null}]"""),
+            snapshot(rows = """[{"key":"a","pid":null}]"""),
+            snapshot(rows = """[{"key":42,"state":"running","pid":null}]"""),
+            snapshot(rows = """[{"key":"a","state":null,"pid":null}]"""),
+            snapshot(rows = """[{"key":"a","state":"running","pid":-1}]""")
+        )) {
+            assertThrows(invalid, IllegalArgumentException::class.java) { Sample.parse(invalid) }
+        }
+        val valid = Sample.parse(snapshot(rows = """[{"key":"a","state":"starting","pid":null}]"""))
+        assertTrue("a · starting" in WorkerHistory().render(valid))
+    }
+
     @Test fun sharedTotalsAndHistoryFollowOneWorkerLifetime() {
         val shared = sample("shared")
         val worker = shared.daemons.single()

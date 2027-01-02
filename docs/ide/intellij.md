@@ -24,7 +24,7 @@ Use **Refresh** to read the checkout inventory and [doctor](/cli/doctor) diagnos
 
 ### Reuse compiler outputs
 
-In IDEA’s native worktree creation dialog, select **Reuse scpk build outputs** to copy portable outputs from the source checkout. This is off by default. The new location must already be trusted. If the checkbox is unavailable or you used another Git client, open and trust the destination, then choose **Runtime → Reuse outputs…**. This action targets the opened workspace and asks scpk to select a built sibling, regardless of which inventory row is selected.
+In IDEA’s native worktree creation dialog, select **Reuse scpk build outputs** to copy portable outputs from the source checkout. This is off by default. The new location must already be trusted. If the checkbox is unavailable or you used another Git client, open and trust the destination, select the source sibling in **Runtime** and choose **Reuse outputs…**. Review the source and destination paths before confirming. IDEA must trust the source checkout too. The destination is always the opened workspace.
 
 Both routes use [worktree seed](/cli/worktree#existing-checkouts). Only reuse builds from trusted siblings. A busy or already-built checkout can still compile normally. Linking, the import marker and the IDE model belong to each checkout. If copied settings still point to the original checkout, use **Link project** in the new window.
 
