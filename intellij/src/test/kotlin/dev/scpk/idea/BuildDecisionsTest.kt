@@ -11,6 +11,7 @@ class BuildDecisionsTest : HeavyPlatformTestCase() {
 
         assertNull(record("old#compile", """{"status":"ok"}"""))
         assertNull(record("future#compile", """{"reasons":[{"kind":"future","secret":"never show"}]}"""))
+        assertNull(record("incomplete#compile", """{"reasons":[{"kind":"upstreamChanged"},{"kind":"upstreamFailed","task":""}]}"""))
         record("core#gen:emit", """{"reasons":[{"kind":"generatorInputsChanged"}]}""")
         record("core@jvm#compile", """{"reasons":[{"kind":"generatedSourcesChanged","task":"core#gen:emit"}]}""")
         val link = record("app@jvm#compile", """{

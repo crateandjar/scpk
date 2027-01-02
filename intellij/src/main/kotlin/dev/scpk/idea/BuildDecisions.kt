@@ -13,11 +13,16 @@ internal class BuildDecisions(private val project: Project, private val open: (P
         val links = mutableListOf<Decision>()
         val lines = reasons.mapNotNull { element ->
             val reason = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
-            val related = reason.str("task")
-            val line = when (reason.str("kind")) {
+            val kind = reason.str("kind")
+            val related = when (kind) {
+                "generatedSourcesChanged", "upstreamChanged", "upstreamFailed" ->
+                    reason.str("task")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                else -> null
+            }
+            val line = when (kind) {
                 "cacheHit" -> "Cache checks passed. The task was up to date."
                 "cacheDisabled" -> "Generator caching is disabled."
-                "noFingerprint" -> "No readable fingerprint from a successful compile."
+                "noFingerprint" -> "No readable fingerprint from a previous successful run."
                 "historyUnavailable" -> "The previous inputs are unavailable. The exact change is unknown."
                 "missingOutput" -> "The expected output directory was missing."
                 "sourcesChanged" -> "Source paths or contents changed."

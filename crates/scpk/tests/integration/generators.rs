@@ -174,6 +174,7 @@ echo "package pkg; public class Registry { public static String all() { return $
     let (ok, doc) = compile_json(dir.path(), cache.path(), &["--no-daemon"]);
     assert!(ok, "initial compile failed: {doc}");
     assert_eq!(task_status(&doc, "schema#gen:emit"), "ok");
+    assert_eq!(crate::compile::reasons(&doc, "schema#gen:emit"), &serde_json::json!([{"kind":"noFingerprint"}]));
     assert!(dir.path().join(".scpk/gen/schema/emit/pkg/Gen_a.java").exists());
     assert!(dir.path().join(".scpk/gen/schema/emit/pkg/Gen_b.java").exists());
     assert_eq!(fs::read_to_string(&count_file).unwrap().lines().count(), 1);

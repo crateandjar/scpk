@@ -367,7 +367,7 @@ pub(super) fn stamp_reason(
     output_dir: &Path,
 ) -> Result<TaskReason, CompileError> {
     let Ok(bytes) = fs::read(stamp_path) else {
-        return Ok(TaskReason::HistoryUnavailable);
+        return Ok(TaskReason::NoFingerprint);
     };
     let Ok(stamp) = serde_json::from_slice::<GenStamp>(&bytes) else {
         return Ok(TaskReason::HistoryUnavailable);
