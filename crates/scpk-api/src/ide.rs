@@ -100,5 +100,7 @@ pub fn idea(
 
 mod affected;
 pub use affected::{Affected, affected};
+mod snapshot;
+pub use snapshot::{Snapshot, snapshot};
 mod model;
 pub use model::{Model, link, model, unlink};

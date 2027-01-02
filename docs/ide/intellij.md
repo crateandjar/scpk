@@ -38,6 +38,14 @@ Open **Runtime** in a trusted project. The top pane shows [shared daemon totals]
 
 Use **Refresh** to read the checkout inventory and [doctor](/cli/doctor) diagnostics. Select a worktree to see its path, recorded seed source and recent workers. A checkout with no visits still appears. **Reveal** opens it in your file manager. With Git enabled, use the native Git Worktrees action in the toolbar for switching and management.
 
+### Compare a target across worktrees
+
+In **Runtime**, select a sibling worktree and choose **Compare target…**. Pick an exact variant, including one IDEA doesn’t index. Both checkouts must be trusted in IDEA. A detached checkout is identified by its commit. For a workspace in a subdirectory, the plugin looks for the same relative directory in the sibling.
+
+**Settings and requests** compares saved build settings, dependency requests and workspace-wide overrides. Check **Differences only** to narrow the list. **Selected versions and ordered classpath** shows the locked entries for the chosen scope and system. A minus marks the opened checkout and a plus marks its sibling. The numbers are classpath positions.
+
+The plugin reads [offline snapshots](/cli/ide#read-one-target-offline) using the CLI from the opened project. It leaves both checkouts untouched. A missing variant stops comparison. Missing or stale locks still allow settings and request comparisons, and a system missing from either lock has no classpath comparison. Refresh the worktree inventory if a sibling moved or changed branches.
+
 ### Reuse compiler outputs
 
 In IDEA’s native worktree creation dialog, select **Reuse scpk build outputs** to copy portable outputs from the source checkout. This is off by default. The new location must already be trusted. If the checkbox is unavailable or you used another Git client, open and trust the destination, select the source sibling in **Runtime** and choose **Reuse outputs…**. Review the source and destination paths before confirming. IDEA must trust the source checkout too. The destination is always the opened workspace.

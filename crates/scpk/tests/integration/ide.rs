@@ -1342,3 +1342,53 @@ fn affected_selection_runs_as_explicit_variant_targets() {
     let result: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
     assert_eq!(result["tests"]["passed"], 2, "{result}");
 }
+
+#[test]
+fn plugin_snapshot_reads_saved_settings_and_only_current_locked_artifacts() {
+    let ws = copy_fixture("idea");
+    let root = ws.path();
+    let file = root.join("scpk-workspace.yaml");
+    let target = "app@jvm-3";
+    let args = ["ide", "snapshot", target];
+    let module = root.join("modules/app");
+    let provider = module.join("scpk.yaml");
+    fs::write(
+        &provider,
+        format!("{}env:\n  SECRET: hidden\njvmOptions: ['-Dkey=hidden']\n", fs::read_to_string(&provider).unwrap()),
+    )
+    .unwrap();
+    scpk(&module).args(args).arg("--json").assert().code(2);
+    let missing = run_json(root, &args);
+    assert_eq!(run_json(root, &["-F", "app", "ide", "snapshot", target]), missing);
+    let excluded = scpk(root).args(["-F", "util", "ide", "snapshot", target, "--json"]).assert().code(2);
+    let error: Value = serde_json::from_slice(&excluded.get_output().stdout).unwrap();
+    assert_eq!(error["error"]["kind"], "usage");
+    assert!(error["error"]["message"].as_str().unwrap().contains("excluded by --filter"));
+    assert_eq!(missing["target"]["inventory"]["resolution"]["status"], "missing");
+    assert_eq!(missing["target"]["settings"]["release"], "17");
+    assert!(!missing.to_string().contains("hidden"));
+    assert!(!missing.to_string().contains("BuildInfo.scala"));
+    assert!(run_json(root, &["ide", "snapshot", "app@jvm-2.13"])["target"].is_null());
+    assert!(!root.join("scpk-lock.yaml").exists());
+    assert!(!root.join(".scpk").exists());
+
+    if !java_available() {
+        return;
+    }
+    run_json(root, &["install"]);
+    let lock = root.join("scpk-lock.yaml");
+    let original = fs::read(&lock).unwrap();
+    let current = run_json(root, &args);
+    let resolution = &current["target"]["inventory"]["resolution"];
+    assert_eq!(resolution["status"], "current");
+    assert_eq!(resolution["variants"].as_object().unwrap().len(), 1);
+    assert!(resolution["variants"][target]["testRuntimeClasspath"].is_array());
+    fs::write(&file, format!("{}overrides:\n  org.scalameta::munit: 1.1.0\n", fs::read_to_string(&file).unwrap()))
+        .unwrap();
+    let stale = run_json(root, &args);
+    assert_eq!(stale["target"]["overrides"]["org.scalameta::munit"], "1.1.0");
+    assert_eq!(stale["target"]["inventory"]["resolution"], serde_json::json!({"status":"stale"}));
+    assert_eq!(fs::read(&lock).unwrap(), original);
+    assert!(!root.join(".idea").exists());
+    assert!(!root.join(".scpk/intellij-linked").exists());
+}

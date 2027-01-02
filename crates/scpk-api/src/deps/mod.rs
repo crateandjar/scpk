@@ -23,6 +23,7 @@ pub use add::{AddChange, AddOptions, AddReport, add};
 pub use candidates::{CandidateOptions, CandidateReport, candidates, candidates_with_options};
 pub use dedupe::{DedupeConflict, DedupeOptions, DedupeReport, dedupe};
 pub use eject::{EjectChange, EjectOptions, EjectReport, eject};
+pub(crate) use inventory::inventory_for;
 pub use inventory::{Consumer, Declaration, Inventory, Resolution, SelectedArtifact, inventory};
 pub use outdated::{OutdatedEntry, OutdatedOptions, OutdatedReport, outdated};
 pub use remove::{RemoveChange, RemoveOptions, RemoveReport, remove};

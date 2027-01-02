@@ -158,7 +158,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
                 },
             )
         }
-        Command::Ide { target } => build::ide(&start, cli.json, target),
+        Command::Ide { target } => build::ide(&start, &cli.filter, cli.json, target),
         Command::Compile { targets, tests, frozen } => {
             let mut selectors = cli.filter;
             selectors.extend(targets);

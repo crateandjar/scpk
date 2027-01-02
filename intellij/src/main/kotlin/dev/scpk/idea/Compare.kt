@@ -1,5 +1,6 @@
 package dev.scpk.idea
 
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
@@ -21,7 +22,10 @@ internal data class Effective(val id: String, val values: Map<String, String>, v
 
 // Only display build settings. A config response can also contain environment and generator commands.
 internal fun configurations(json: String): List<Effective> = JsonParser.parseString(json).asJsonArray.map { entry ->
-    val item = entry.asJsonObject
+    configuration(entry.asJsonObject)
+}
+
+internal fun configuration(item: JsonObject): Effective {
     val keys = listOf("module", "platform", "scala", "release", "mainClass", "scalacOptions", "javacOptions",
         "testWorkingDir", "testParallelism", "sources", "resources", "testSources", "testResources", "outDir", "versionScheme")
     val values = keys.mapNotNull { key ->
@@ -36,15 +40,15 @@ internal fun configurations(json: String): List<Effective> = JsonParser.parseStr
     val sources = item.getAsJsonObject("settingSources")?.entrySet()?.associate { (name, steps) ->
         name to steps.asJsonArray.map { Origin(it.asJsonObject["file"].asString, it.asJsonObject["key"].asString) }
     }.orEmpty()
-    Effective(item["id"].asString, values, sources)
+    return Effective(item["id"].asString, values, sources)
 }
 
 internal class Comparison(
     private val owner: Project, private val base: Path, private val snapshot: Snapshot,
-    private val left: Effective, private val right: Effective?
+    private val left: Effective, private val right: Effective?, private val trees: WorktreeComparison? = null
 ) : DialogWrapper(owner) {
     init {
-        title = "scpk Effective Settings"
+        title = if (trees == null) "scpk Effective Settings" else "Compare ${left.id} across worktrees"
         init()
     }
     override fun createActions() = arrayOf(okAction)
@@ -62,6 +66,10 @@ internal class Comparison(
                 val origins = config.sources[key].orEmpty()
                 if (origins.isEmpty()) trace.add(JBLabel("No shared origin reported for $key"))
                 for (step in origins) {
+                    if (trees != null) {
+                        trace.add(JBLabel(step.toString()))
+                        continue
+                    }
                     trace.add(JButton(step.toString()).apply {
                         horizontalAlignment = SwingConstants.LEFT
                         addActionListener {
@@ -85,7 +93,9 @@ internal class Comparison(
             trace.repaint()
         }
         fun populate() {
-            val rows = object : DefaultTableModel((listOf("Setting") + configs.map { it.id }).toTypedArray(), 0) {
+            val columns = if (trees == null) listOf("Setting") + configs.map { it.id }
+                else listOf("Setting or request", "− ${trees.left.label}", "+ ${trees.right.label}")
+            val rows = object : DefaultTableModel(columns.toTypedArray(), 0) {
                 override fun isCellEditable(row: Int, column: Int) = false
             }
             for (key in configs.flatMap { it.values.keys }.distinct()) {
@@ -102,11 +112,12 @@ internal class Comparison(
         table.columnModel.selectionModel.addListSelectionListener { refreshTrace() }
         differences.addActionListener { populate() }
         populate()
-        return JPanel(BorderLayout(0, 6)).apply {
+        val settings = JPanel(BorderLayout(0, 6)).apply {
             preferredSize = JBUI.size(800, 500)
             add(differences, BorderLayout.NORTH)
             add(JBScrollPane(table))
             add(trace, BorderLayout.SOUTH)
         }
+        return trees?.panel(settings, snapshot.system) ?: settings
     }
 }

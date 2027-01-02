@@ -10,6 +10,8 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.ui.JBSplitter
 import com.intellij.ui.components.JBScrollPane
@@ -65,6 +67,7 @@ internal class RuntimePanel(private val project: Project, private val base: Path
     @Volatile private var closed = false
     private var loading = false
     private var seeding = false
+    private val compare = button("Compare target…") { compareTarget() }
     private val refresh = button("Refresh") { inspect() }
     private val reveal = button("Reveal") {
         selected()?.takeUnless { it.stale }?.let { RevealFileAction.openDirectory(it.path.toFile()) }
@@ -73,7 +76,7 @@ internal class RuntimePanel(private val project: Project, private val base: Path
 
     init {
         reveal.toolTipText = "Reveal selected checkout in file manager"
-        val actions = row(refresh, reveal, reuse)
+        val actions = row(refresh, reveal, compare, reuse)
         val manager = ActionManager.getInstance()
         manager.getAction("Git.Show.WorkingTrees")?.let { native ->
             // The action toolbar runs the native update() for this project and
@@ -96,7 +99,11 @@ internal class RuntimePanel(private val project: Project, private val base: Path
         if (closed) return
         val key = if (isShowing && !project.isDisposed && TrustedProjects.isProjectTrusted(project))
             project.service<Workspace>().executable else null
-        if (key == executable && (key != null || metrics.text.isNotEmpty())) return
+        if (key == executable && (key != null || metrics.text.isNotEmpty())) {
+            // Workspace notifications call bind even when the CLI stays the same.
+            if (key != null) describe()
+            return
+        }
         generation++
         subscription?.invoke()
         subscription = null
@@ -129,6 +136,8 @@ internal class RuntimePanel(private val project: Project, private val base: Path
         refresh.isEnabled = executable != null && !loading
         reveal.isEnabled = tree != null && !tree.stale
         reuse.isEnabled = executable != null && !seeding && !loading && current?.stale == false && tree?.path in sources
+        compare.isEnabled = reuse.isEnabled && project.service<Workspace>().model != null
+        compare.toolTipText = "Compare saved settings and locked classpaths with a trusted sibling."
         reuse.toolTipText = "Select a trusted sibling to reuse its compiler outputs in the opened workspace."
         details.text = buildString {
             val live = inventory.count { !it.stale }
@@ -188,6 +197,53 @@ internal class RuntimePanel(private val project: Project, private val base: Path
                 trees.selectedItem = inventory.find { it.path == prior } ?: current ?: inventory.firstOrNull()
                 if (!seeding) diagnostics.text = health
                 describe()
+            }
+        }
+    }
+
+    private fun compareTarget() {
+        val token = generation
+        val checkout = current ?: return
+        val other = selected()?.takeIf { it.path in sources } ?: return
+        val workspace = project.service<Workspace>()
+        val model = workspace.model ?: return
+        val picker = ComboBox(model.variants.toTypedArray())
+        val dialog = object : DialogWrapper(project) {
+            init {
+                title = "Compare target with ${other.branch ?: "detached checkout"}"
+                setOKButtonText("Compare")
+                init()
+            }
+            override fun createCenterPanel() = picker
+            override fun getPreferredFocusedComponent() = picker
+        }
+        if (!dialog.showAndGet() || generation != token || loading || workspace.model !== model) return
+        val id = (picker.selectedItem as? Target)?.id ?: return
+        loading = true
+        diagnostics.text = "Reading saved snapshots for $id…"
+        describe()
+        app.executeOnPooledThread {
+            val result = runCatching {
+                readComparison(base, checkout, other, id) { root, args -> read(root, args, token) }
+            }
+            app.invokeLater {
+                if (closed || generation != token || project.isDisposed) return@invokeLater
+                if (!TrustedProjects.isProjectTrusted(project)) {
+                    bind() // Clears the pending status and hides all data when trust is revoked.
+                    return@invokeLater
+                }
+                loading = false
+                describe()
+                if (workspace.model !== model || selected() != other) {
+                    diagnostics.text = "Selection or model changed. Compare again."
+                    return@invokeLater
+                }
+                val diff = result.getOrElse {
+                    diagnostics.text = safeMessage(it.message ?: "Cannot compare checkouts.")
+                    return@invokeLater
+                }
+                diagnostics.text = ""
+                Comparison(project, base, model, diff.left.settings, diff.right.settings, diff).show()
             }
         }
     }

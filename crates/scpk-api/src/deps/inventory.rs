@@ -88,7 +88,16 @@ pub fn inventory(start: &Path, filters: &[String], locked: bool) -> Result<Inven
     let graph = Graph::build(&ws)?;
     let cwd = start.canonicalize().map_err(|e| DepsError::Usage(format!("cannot access {}: {e}", start.display())))?;
     let selected = filter::select(&ws, &graph, filters, &cwd)?;
-    let resolution = resolution(&ws, &graph, &selected)?;
+    inventory_for(ws, &graph, &selected, locked)
+}
+
+pub(crate) fn inventory_for(
+    ws: workspace::Workspace,
+    graph: &Graph,
+    selected: &BTreeSet<String>,
+    locked: bool,
+) -> Result<Inventory, DepsError> {
+    let resolution = resolution(&ws, graph, selected)?;
     if locked && !matches!(resolution, Resolution::Current { .. }) {
         let reason = if matches!(resolution, Resolution::Missing) { "missing" } else { "stale" };
         return Err(DepsError::Command(format!(

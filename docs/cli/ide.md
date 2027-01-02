@@ -12,6 +12,12 @@ After IDEA imports the model, the plugin runs `scpk ide link --json` from the wo
 
 Use the plugin's **Unlink** action to resume XML generation. If the plugin is unavailable, run `scpk ide unlink --json` in the affected checkout. It removes only scpk's own marker and returns `{"linked":false}`, even if a branch switch removed the manifests while the marker was present.
 
+## Read one target offline
+
+From a workspace root, run `scpk ide snapshot app@jvm-3 --json` with an exact variant ID. Use `-C` to read another checkout. A global `-F` filter must include the requested variant. This command reads the saved manifests and lock without resolving dependencies, downloading artifacts, running generators, building or refreshing IDE files.
+
+The response identifies the workspace root and variant. A missing variant returns `target: null`. Otherwise `target` includes effective build settings and their shared origins, workspace overrides and a [dependency inventory](/cli/deps) scoped to this variant. The inventory reports declarations even when the lock is missing or stale. Only a current lock supplies selected versions and ordered classpaths. Settings omit environment values, JVM arguments and generator commands.
+
 ## Preview affected tests
 
 `scpk ide affected --changes changes.json --json` reads the saved workspace without installing dependencies, running generators or writing a lock. Use workspace-relative paths. Omit `before` for additions and `after` for deletions. Give both paths for a move.
@@ -54,6 +60,7 @@ Usage: scpk ide [OPTIONS] <COMMAND>
 
 Commands:
   model      Print the versioned project model for native IntelliJ import as JSON
+  snapshot   Read one variant's effective settings, overrides and locked classpaths offline as JSON
   affected   Preview affected test variants from a JSON changelist without installing or building
   link       Suspend IDEA XML generation at the workspace root after a successful plugin import
   unlink     Allow IDEA XML generation again after unlinking the plugin in this checkout
@@ -138,6 +145,24 @@ Options:
       --frozen             Require a current lock. Missing locked artifacts may still be downloaded
       --json               Machine-readable JSON output (including errors)
       --link               Link this checkout to the plugin after successful model preparation, suppressing IDEA XML generation
+      --no-daemon          Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)
+  -F, --filter <SELECTOR>  Select modules/variants with pnpm-style selectors (repeatable): `core`, `core...`, `...core`, `core@jvm-3`, `./modules/**`, `[origin/main]`, `!core`
+  -h, --help               Print help
+```
+
+### `scpk ide snapshot --help`
+
+```text
+Read one variant's effective settings, overrides and locked classpaths offline as JSON
+
+Usage: scpk ide snapshot [OPTIONS] <VARIANT>
+
+Arguments:
+  <VARIANT>  Exact variant ID, e.g. `app@jvm-3`. Run from the workspace root
+
+Options:
+  -C, --dir <DIR>          Run as if started in this directory
+      --json               Machine-readable JSON output (including errors)
       --no-daemon          Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)
   -F, --filter <SELECTOR>  Select modules/variants with pnpm-style selectors (repeatable): `core`, `core...`, `...core`, `core@jvm-3`, `./modules/**`, `[origin/main]`, `!core`
   -h, --help               Print help
