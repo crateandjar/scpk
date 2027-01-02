@@ -57,7 +57,7 @@ final case class InitializeParams(protocolVersion: Int)
 object InitializeParams:
   given JsonValueCodec[InitializeParams] = JsonCodecMaker.make
 
-final case class InitializeResult(protocolVersion: Int, workerVersion: String, javaVersion: String, pid: Long)
+final case class InitializeResult(protocolVersion: Int, workerVersion: String, javaVersion: String, pid: Long, earlyOutput: Boolean)
 object InitializeResult:
   given JsonValueCodec[InitializeResult] = JsonCodecMaker.make
 
@@ -80,8 +80,12 @@ final case class CompileParams(
     javacOptions: List[String] = Nil,
     javaHome: Option[String] = None,
     rootPaths: Map[String, String] = Map.empty,
-    upstreamAnalyses: List[UpstreamAnalysis] = Nil
+    upstreamAnalyses: List[UpstreamAnalysis] = Nil,
+    earlyOutput: Option[EarlyOutput] = None,
+    pendingAnalysisFile: Option[String] = None
 )
+
+final case class EarlyOutput(jar: String, analysisFile: String)
 
 /** An upstream module on the classpath: its classes directory and analysis file (may not exist yet). */
 final case class UpstreamAnalysis(classesDir: String, analysisFile: String)
@@ -139,6 +143,9 @@ sealed trait Event:
   def target: String
 
 object Event:
+  @named("compile.earlyOutput")
+  final case class EarlyOutput(requestId: Long, target: String, success: Boolean) extends Event
+
   @named("compile.progress")
   final case class Progress(requestId: Long, target: String, phase: String, unitsDone: Int, unitsTotal: Int)
       extends Event

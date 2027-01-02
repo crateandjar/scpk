@@ -68,3 +68,18 @@ class ValidationSuite extends munit.FunSuite:
     val params = valid.copy(sources = Nil, scalaLibraryClasspath = None, compilerBridge = None)
     assertEquals(Validation.compile(params), List("scalaLibraryClasspath: must be an array", "compilerBridge: required"))
   }
+
+  test("pipeline files are fresh, isolated and Scala-only") {
+    val dir = Files.createTempDirectory("scpk-early")
+    val jar = dir.resolve("api.jar")
+    val output = EarlyOutput(jar.toString, dir.resolve("api.zip").toString)
+    val params = valid.copy(earlyOutput = Some(output), pendingAnalysisFile = Some(dir.resolve("pending.zip").toString))
+    assertEquals(Validation.compile(params), Nil)
+    assert(Validation.compile(params.copy(scalaVersion = Some("3.3.9"))).nonEmpty)
+    assert(Validation.compile(params.copy(sources = List(src.toString, Files.createFile(dir.resolve("A.java")).toString))).nonEmpty)
+    assert(Validation.compile(params.copy(mode = CompileMode.Java)).exists(_.startsWith("earlyOutput:")))
+    assert(Validation.compile(params.copy(pendingAnalysisFile = Some(valid.analysisFile))).nonEmpty)
+    assert(Validation.compile(params.copy(pendingAnalysisFile = Some(output.jar))).nonEmpty)
+    Files.createFile(EarlyArtifacts.workJar(jar))
+    assert(Validation.compile(params).nonEmpty)
+  }

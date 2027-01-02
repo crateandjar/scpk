@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::report::{Diagnostic, Event, Position, Range, Reporter, Severity};
 use crate::toolchain::{CompileError, Toolchain};
 use scpk_jvm::helpers::Helper;
-use scpk_jvm::rpc::compile::{Action, CompileEvent, CompileParams, CompileResult, Pos, Range as RpcRange};
+use scpk_jvm::rpc::compile::{Action, CompileEvent, CompileMode, CompileParams, CompileResult, Pos, Range as RpcRange};
 use scpk_jvm::worker::{self, Worker, WorkerError};
 
 /// Makes the edit paths of a quick-fix action workspace-relative.
@@ -68,6 +68,33 @@ struct Route {
     /// belong to a cancelled command. A worker that was merely replaced (e.g. a retry on a
     /// new daemon connection) keeps routing, so requests still in flight on it lose nothing.
     cancelled_upto: u64,
+}
+
+impl Route {
+    fn event(&self, generation: u64, event: Value) {
+        let Ok(CompileEvent::Diagnostic { target, severity, file, range, code, message, rendered, actions, .. }) =
+            serde_json::from_value::<CompileEvent>(event)
+        else {
+            return;
+        };
+
+        if generation <= self.cancelled_upto {
+            return;
+        }
+        if let Some(reporter) = self.reporter.as_ref() {
+            reporter.emit(Event::Diagnostic(diagnostic(
+                &self.root,
+                &target,
+                &severity,
+                file.as_deref(),
+                range,
+                code,
+                message,
+                rendered,
+                actions,
+            )));
+        }
+    }
 }
 
 /// How long to wait before trying the daemon again after it failed.
@@ -172,29 +199,7 @@ impl WorkerSlot {
         let generation = self.generations.fetch_add(1, Ordering::SeqCst) + 1;
         let route = self.route.clone();
         let on_event = move |event: Value| {
-            let Ok(CompileEvent::Diagnostic {
-                target, severity, file, range, code, message, rendered, actions, ..
-            }) = serde_json::from_value::<CompileEvent>(event)
-            else {
-                return;
-            };
-            let route = scpk_fs::lock(&route);
-            if generation <= route.cancelled_upto {
-                return;
-            }
-            if let Some(reporter) = route.reporter.as_ref() {
-                reporter.emit(Event::Diagnostic(diagnostic(
-                    &route.root,
-                    &target,
-                    &severity,
-                    file.as_deref(),
-                    range,
-                    code,
-                    message,
-                    rendered,
-                    actions,
-                )));
-            }
+            scpk_fs::lock(&route).event(generation, event);
         };
         let install = |slot: &mut Option<SlotWorker>, w: Worker, daemon: bool| {
             scpk_fs::lock(&self.live).take();
@@ -397,15 +402,57 @@ impl<'a> WorkerHandle<'a> {
 
     /// Sends a compile request. One that reaches a daemon while it stops (after its idle
     /// timeout, or `scpk daemon stop`) is retried once on a new connection.
-    pub(crate) fn compile(&self, params: &CompileParams) -> Result<CompileResult, WorkerError> {
-        let w = self.get().map_err(WorkerError::Setup)?;
-        match w.request_typed("compile", params) {
-            Err(WorkerError::Remote { code, .. }) if code == "unavailable" => {
-                self.slot.discard(&w);
-                self.get().map_err(WorkerError::Setup)?.request_typed("compile", params)
+    pub(crate) fn compile(
+        &self,
+        params: &mut CompileParams,
+        on_ready: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Result<CompileResult, WorkerError> {
+        for attempt in 0..=1 {
+            let w = self.get().map_err(WorkerError::Setup)?;
+            if !w.init_result().is_some_and(|v| v["earlyOutput"] == true)
+                && let CompileMode::Scala { early_output, pending_analysis_file, .. } = &mut params.mode
+            {
+                // A protocol-v2 worker without the extension can still compile ordinary requests.
+                // Never send a speculative write to one that cannot stage the analysis.
+                if pending_analysis_file.is_some() {
+                    return Err(WorkerError::Setup("worker lost pipelining support during compilation".into()));
+                }
+                *early_output = None;
             }
-            reply => reply,
+            let response = if let Some(ready) = on_ready.clone()
+                && matches!(params.mode, CompileMode::Scala { early_output: Some(_), .. })
+            {
+                let expected = params.target.clone();
+                let route = self.slot.route.clone();
+                let generation = self.slot.generations.load(Ordering::SeqCst);
+                // request_routed matches the request id (including the daemon's id rewrite).
+                let sink: worker::EventSink = Arc::new(move |event| {
+                    if event["t"] == "compile.earlyOutput" {
+                        if let Ok(CompileEvent::EarlyOutput { target, success: true, .. }) =
+                            serde_json::from_value(event)
+                            && target == expected
+                            && generation > scpk_fs::lock(&route).cancelled_upto
+                        {
+                            ready();
+                        }
+                    } else {
+                        scpk_fs::lock(&route).event(generation, event);
+                    }
+                });
+                let encode = |e: serde_json::Error| WorkerError::Setup(e.to_string());
+                w.request_routed("compile", serde_json::to_value(&*params).map_err(encode)?, Some(sink), |_| {})
+                    .and_then(|value| serde_json::from_value(value).map_err(encode))
+            } else {
+                w.request_typed("compile", params)
+            };
+            match response {
+                Err(WorkerError::Remote { ref code, .. }) if code == "unavailable" && attempt == 0 => {
+                    self.slot.discard(&w)
+                }
+                reply => return reply,
+            }
         }
+        unreachable!()
     }
 }
 

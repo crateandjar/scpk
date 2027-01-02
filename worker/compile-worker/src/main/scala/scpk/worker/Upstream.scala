@@ -33,7 +33,8 @@ final class UpstreamAnalyses(upstream: Map[Path, Path], analyses: AnalysisCache,
         upstream
           .get(classesDir)
           // A wiped classes directory makes its analysis meaningless.
-          .filter(_ => Files.isDirectory(classesDir))
+          // A pipeline JAR carries trimmed APIs, with no final products to inspect.
+          .filter(_ => Files.isDirectory(classesDir) || Files.isRegularFile(classesDir))
           .flatMap(analyses.read)
           .map(_.getAnalysis)
           // So does one whose class files were deleted: its API would hide that they are gone.

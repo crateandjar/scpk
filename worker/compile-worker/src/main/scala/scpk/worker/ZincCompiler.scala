@@ -63,11 +63,11 @@ final class ZincCompiler(jdkFeatureOf: Option[String] => String = ZincCompiler.j
         // back and its partial analysis is discarded. A cancel that came after the class files were
         // kept is too late: the run finished, and its analysis must match its class files.
         if !kept then result(CompileStatus.Cancelled)
-        else if !zincResult.hasModified then result(CompileStatus.Ok, noop = true)
+        else if !zincResult.hasModified && params.pendingAnalysisFile.isEmpty then result(CompileStatus.Ok, noop = true)
         else
           val contents = AnalysisContents.create(zincResult.analysis, zincResult.setup)
-          analyses.write(analysisFile, ZincCompiler.mapSourceRoot(contents, params.rootPaths, writing = true))
-          result(CompileStatus.Ok, compiled = compiledSources.count)
+          analyses.write(params.pendingAnalysisFile.map(Path.of(_)).getOrElse(analysisFile), ZincCompiler.mapSourceRoot(contents, params.rootPaths, writing = true))
+          result(CompileStatus.Ok, compiled = compiledSources.count, noop = !zincResult.hasModified)
       catch
         case _: xsbti.CompileCancelled               => result(CompileStatus.Cancelled)
         case _: xsbti.CompileFailed if cancelled.get => result(CompileStatus.Cancelled)
@@ -95,7 +95,12 @@ final class ZincCompiler(jdkFeatureOf: Option[String] => String = ZincCompiler.j
       emit: Event => Unit
   ): (xsbti.compile.CompileResult, Boolean) =
     val jdk = jdkFeatureOf(params.javaHome)
-    val converter = MappedFileConverter(params.rootPaths.map((k, v) => k -> Path.of(v)), allowMachinePath = true)
+    // PIPE is nested under WS. Encode the most specific root first so the random
+    // build directory never enters Zinc's stored options or classpath identities.
+    val roots = scala.collection.immutable.ListMap.from(
+      params.rootPaths.toList.sortBy((_, path) => -path.length).map((k, v) => k -> Path.of(v))
+    )
+    val converter = MappedFileConverter(roots, allowMachinePath = true)
     def virtual(xs: Seq[String]): Array[VirtualFile] = xs.map(x => converter.toVirtualFile(Path.of(x))).toArray
     val logger = EventLogger(id, params.target, emit)
 
@@ -112,6 +117,9 @@ final class ZincCompiler(jdkFeatureOf: Option[String] => String = ZincCompiler.j
     )
     val classesDir = Path.of(params.classesDir)
     val previous = analyses.read(analysisFile).map(ZincCompiler.mapSourceRoot(_, params.rootPaths, writing = false))
+    // Keep serialization on the real target lock. An abandoned speculative run
+    // must leave no analysis that could authorize reuse of its classes.
+    if params.pendingAnalysisFile.isDefined then Files.deleteIfExists(analysisFile)
     // Without an analysis nothing knows which class files are stale, so start from an empty
     // directory. The old one is moved aside, not deleted, until the run is known to be kept.
     val outputDir = ZincCompiler.movable(classesDir)
@@ -127,8 +135,12 @@ final class ZincCompiler(jdkFeatureOf: Option[String] => String = ZincCompiler.j
         ClassFileManager.transactional(backup, auxiliaryFiles, sbt.util.Logger.xlog2Log(logger)),
         cancelled
       )
+      val sources = virtual(params.sources)
+      val early = params.earlyOutput.map(EarlyArtifacts(_, analyses))
+      val pickleOptions = early.toList.flatMap(e => List("-Ypickle-write", converter.toVirtualFileRef(e.work).id))
       val options = IncOptions
         .of()
+        .withPipelining(early.isDefined)
         .withAuxiliaryClassFiles(auxiliaryFiles)
         .withExternalHooks(
           DefaultExternalHooks(Optional.of(ClassDirectoryHashing(converter, classesDir)), Optional.of(classFiles))
@@ -145,18 +157,23 @@ final class ZincCompiler(jdkFeatureOf: Option[String] => String = ZincCompiler.j
         cache = FreshCompilerCache(),
         incOptions = options,
         reporter = reporter,
-        progress = Some(ProgressReporter(id, params.target, cancelled, emit)),
-        earlyAnalysisStore = None,
+        progress = Some(ProgressReporter(id, params.target, cancelled, emit, success =>
+          early.foreach { artifacts =>
+            val ready = success && !cancelled.get && compiledSources.covers(sources) && artifacts.publish()
+            emit(Event.EarlyOutput(id, params.target, ready))
+          }
+        )),
+        earlyAnalysisStore = early,
         extra = Array(sbt.util.InterfaceUtil.t2("scpk.jdk" -> jdk))
       )
       val inputs = incremental.inputs(
         // The output directory comes first: an incremental run compiles only some sources, and
         // they see the rest through their class files.
         classpath = virtual(params.classesDir :: params.scalaLibraryClasspath.getOrElse(Nil) ++ params.classpath),
-        sources = virtual(params.sources),
+        sources = sources,
         classesDirectory = classesDir,
-        earlyJarPath = None,
-        scalacOptions = params.scalacOptions.getOrElse(Nil).toArray,
+        earlyJarPath = early.map(_.work),
+        scalacOptions = (pickleOptions ++ params.scalacOptions.getOrElse(Nil)).toArray,
         javacOptions = params.javacOptions.toArray,
         maxErrors = 100,
         sourcePositionMappers = Array.empty,
@@ -293,6 +310,9 @@ private final class CompiledSources extends InvalidationProfiler:
 
   def count: Int = sources.size
 
+  // Counts alone cannot prove completeness after source additions and deletions.
+  def covers(current: Array[VirtualFile]): Boolean = current.forall(s => sources.contains(s.id))
+
   def profileRun(): RunProfiler = new RunProfiler.DelegatingRunProfiler:
     def profiler(): RunProfiler = RunProfiler.EMPTY.INSTANCE
     override def registerCycle(
@@ -307,8 +327,12 @@ private final class CompiledSources extends InvalidationProfiler:
     ): Unit = invalidatedSources.foreach(s => sources.add(s.id))
 
 /** Emits `compile.progress` (at most every 100 ms, plus on every phase change) and polls for cancellation. */
-private final class ProgressReporter(id: Long, target: String, cancelled: AtomicBoolean, emit: Event => Unit)
+private final class ProgressReporter(
+    id: Long, target: String, cancelled: AtomicBoolean, emit: Event => Unit, early: Boolean => Unit
+)
     extends CompileProgress:
+  override def afterEarlyOutput(success: Boolean): Unit = early(success)
+
   private val interval = 100.millis.toNanos
   private var lastPhase = ""
   private var lastEmit = 0L

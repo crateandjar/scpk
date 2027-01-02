@@ -3,6 +3,7 @@
 
 mod inputs;
 mod portable;
+mod scheduler;
 
 use inputs::{Inputs, Rebuild};
 
@@ -10,8 +11,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
@@ -24,6 +25,7 @@ use crate::report::{Diagnostic, Event, TaskReason, TaskStatus};
 use scpk_fs::cache;
 use scpk_fs::fs_util;
 use scpk_jvm::helpers::Helper;
+use scpk_jvm::rpc::compile::CompileResult;
 use scpk_jvm::rpc::compile::{CompileMode, CompileParams, CompileStatus, UpstreamAnalysis};
 use scpk_jvm::worker;
 use scpk_model::config::GeneratorOutputKind;
@@ -318,6 +320,8 @@ fn plan(tc: &Toolchain, node: &Node, upstream: &[(String, String)], tools: &str)
             scala_library_classpath,
             compiler_bridge: tc.boot(&install::bridge_boot(&s.full))?.first().cloned().unwrap_or_default(),
             scalac_options,
+            early_output: None,
+            pending_analysis_file: None,
         }
     } else {
         CompileMode::Java
@@ -487,103 +491,8 @@ pub fn compile(
     });
     let tools = tool_identity()?;
 
-    // Scheduler state: finished fingerprints (None = failed or skipped).
-    let done: Mutex<BTreeMap<Node, Option<String>>> = Mutex::new(BTreeMap::new());
-    let changed = Condvar::new();
     let parallelism = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8);
-    let queue: Mutex<Vec<Node>> = Mutex::new(order.into_iter().rev().collect());
-    let first_error: Mutex<Option<CompileError>> = Mutex::new(None);
-
-    std::thread::scope(|s| {
-        for _ in 0..parallelism {
-            s.spawn(|| {
-                loop {
-                    // Take a queued node whose dependencies have all finished.
-                    let node = {
-                        let mut q = scpk_fs::lock(&queue);
-                        loop {
-                            if q.is_empty() {
-                                return;
-                            }
-                            let d = scpk_fs::lock(&done);
-                            if let Some(pos) = q.iter().rposition(|n| deps[n].iter().all(|u| d.contains_key(u))) {
-                                break q.remove(pos);
-                            }
-                            drop(q);
-                            drop(changed.wait(d).unwrap_or_else(std::sync::PoisonError::into_inner));
-                            q = scpk_fs::lock(&queue);
-                        }
-                    };
-                    let upstream: Result<Vec<_>, Vec<_>> = {
-                        let d = scpk_fs::lock(&done);
-                        let failed: Vec<_> = deps[&node]
-                            .iter()
-                            .filter(|u| d[u].is_none())
-                            .map(|u| TaskReason::UpstreamFailed { task: u.task() })
-                            .collect();
-                        if !failed.is_empty() {
-                            Err(failed)
-                        } else {
-                            Ok(deps[&node]
-                                .iter()
-                                .filter(|u| matches!(u, Node::Compile { .. }))
-                                .map(|u| (u.task(), d[u].clone().expect("successful dependency")))
-                                .collect())
-                        }
-                    };
-                    // A panic must not leave the other threads waiting forever.
-                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match upstream {
-                        Err(reasons) => {
-                            worker.reporter.emit(Event::TaskEnd {
-                                task: node.task(),
-                                status: TaskStatus::Skipped,
-                                duration_ms: 0,
-                                message: None,
-                                compiled_sources: None,
-                                reasons,
-                            });
-                            Ok(None)
-                        }
-                        Ok(ups) => match &node {
-                            Node::Gen(key) => {
-                                let ok = generators::run_generator(
-                                    tc,
-                                    graph,
-                                    key,
-                                    &worker.reporter,
-                                    Some(worker.cancellation()),
-                                )?;
-                                Ok(ok.then(|| "gen".to_string()))
-                            }
-                            Node::Compile { .. } => {
-                                plan(tc, &node, &ups, &tools).and_then(|p| compile_plan(&p, worker))
-                            }
-                        },
-                    }));
-                    let result = match outcome {
-                        Ok(Ok(fp)) => fp,
-                        Ok(Err(e)) => {
-                            scpk_fs::lock(&first_error).get_or_insert(e);
-                            None
-                        }
-                        Err(_) => {
-                            scpk_fs::lock(&first_error).get_or_insert(CompileError::Setup(format!(
-                                "internal error while building {}",
-                                node.task()
-                            )));
-                            None
-                        }
-                    };
-                    scpk_fs::lock(&done).insert(node, result);
-                    changed.notify_all();
-                }
-            });
-        }
-    });
-    if let Some(e) = first_error.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
-        return Err(e);
-    }
-    Ok(done.into_inner().expect("done").values().all(Option::is_some))
+    scheduler::run(tc, graph, worker, &tools, &deps, order, parallelism)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -754,71 +663,116 @@ fn sync_resources(
     Ok(())
 }
 
-/// Compiles one node; returns its fingerprint, or `None` if it didn't compile.
-fn compile_plan(plan: &Plan, worker: &WorkerHandle) -> Result<Option<String>, CompileError> {
+/// The compiler can finish before a prerequisite. Keep its result off the
+/// worker pool until the scheduler can commit or discard it.
+struct Completed {
+    plan: Plan,
+    response: Option<Result<CompileResult, worker::WorkerError>>,
+    elapsed: u64,
+}
+
+fn compile_plan(
+    mut plan: Plan,
+    worker: &WorkerHandle,
+    ready: Option<Arc<dyn Fn() + Send + Sync>>,
+) -> Result<Completed, CompileError> {
+    if plan.rebuild.is_none() || plan.sources_empty {
+        return Ok(Completed { plan, response: None, elapsed: 0 });
+    }
+    if plan.node.is_test() {
+        let _ = fs::remove_file(plan.out.test_classes_cache());
+    }
+    if matches!(plan.params.mode, CompileMode::Scala { pending_analysis_file: Some(_), .. }) {
+        // Even a disconnected client must never get a hit for the old inputs
+        // after a speculative worker starts mutating the classes.
+        remove_stale(&plan.fingerprint_file, false)?;
+    }
+    worker.reporter.emit(Event::TaskStart { task: plan.node.task() });
+    let started = Instant::now();
+    let response = worker.compile(&mut plan.params, ready);
+    let elapsed = started.elapsed().as_millis() as u64;
+    Ok(Completed { plan, response: Some(response), elapsed })
+}
+
+fn finish(
+    completed: Completed,
+    worker: &WorkerHandle,
+    failed: Vec<TaskReason>,
+) -> Result<Option<String>, CompileError> {
+    let Completed { plan, response, elapsed } = completed;
     let task = plan.node.task();
-    let reasons = plan.rebuild.as_ref().map_or_else(|| vec![TaskReason::CacheHit], |r| r.reasons.clone());
-    let end = |status: TaskStatus, duration_ms: u64, message: Option<String>, compiled_sources: Option<u64>| {
+    let aborted = !failed.is_empty() || worker.cancellation().load(Ordering::SeqCst);
+    let mut reasons = plan.rebuild.as_ref().map_or_else(|| vec![TaskReason::CacheHit], |r| r.reasons.clone());
+    reasons.extend(failed);
+    let end = |status: TaskStatus, message: Option<String>, compiled_sources: Option<u64>| {
         worker.reporter.emit(Event::TaskEnd {
             task: task.clone(),
             status,
-            duration_ms,
+            duration_ms: elapsed,
             message,
             compiled_sources,
             reasons,
         });
     };
-    let Some(rebuild) = &plan.rebuild else {
-        sync_resources(&plan.ws_root, &plan.resource_dirs, &plan.classes, &plan.resources_manifest)?;
-        end(TaskStatus::UpToDate, 0, None, Some(0));
-        return Ok(Some(plan.fingerprint.clone()));
-    };
-    if plan.sources_empty {
-        // Nothing to compile: make sure no output from deleted sources lingers.
-        clear_compiled_outputs(&plan.out, plan.node.is_test())?;
-        fs::create_dir_all(&plan.classes).map_err(|e| CompileError::Setup(e.to_string()))?;
-        sync_resources(&plan.ws_root, &plan.resource_dirs, &plan.classes, &plan.resources_manifest)?;
-        rebuild.record_success(plan);
-        end(TaskStatus::Ok, 0, Some("no sources".into()), Some(0));
-        return Ok(Some(plan.fingerprint.clone()));
+    if aborted {
+        if response.is_some() {
+            remove_stale(&plan.fingerprint_file, false)?;
+            // Only discard speculative outputs. An ordinary failed compile has
+            // Zinc's own rollback and may still have last-good products.
+            if matches!(plan.params.mode, CompileMode::Scala { pending_analysis_file: Some(_), .. }) {
+                clear_compiled_outputs(&plan.out, plan.node.is_test())?;
+            }
+        }
+        end(TaskStatus::Cancelled, None, None);
+        return Ok(None);
     }
-    if plan.node.is_test() {
-        let _ = fs::remove_file(plan.out.test_classes_cache());
-    }
-    worker.reporter.emit(Event::TaskStart { task: task.clone() });
-    let started = Instant::now();
-    let response = worker.compile(&plan.params);
-    let elapsed = started.elapsed().as_millis() as u64;
-    let result = match response {
-        Ok(r) => r,
-        Err(e) => {
-            let _ = fs::remove_file(&plan.fingerprint_file);
-            end(TaskStatus::Crashed, elapsed, Some(e.to_string()), None);
-            return Ok(None);
+    let (status, message, count) = match response {
+        None if plan.rebuild.is_none() => (TaskStatus::UpToDate, None, Some(0)),
+        None => {
+            clear_compiled_outputs(&plan.out, plan.node.is_test())?;
+            fs::create_dir_all(&plan.classes).map_err(|e| CompileError::Setup(e.to_string()))?;
+            (TaskStatus::Ok, Some("no sources".into()), Some(0))
+        }
+        Some(Err(e)) => (TaskStatus::Crashed, Some(e.to_string()), None),
+        Some(Ok(result)) => {
+            let status = match result.status {
+                CompileStatus::Ok => TaskStatus::Ok,
+                CompileStatus::Failed => TaskStatus::Failed,
+                CompileStatus::Cancelled => TaskStatus::Cancelled,
+                CompileStatus::Crashed => TaskStatus::Crashed,
+            };
+            // The task's current diagnostics (warnings stay valid while it is up to date); the MCP
+            // `diagnostics` tool reads these.
+            // Without the ANSI rendering (agents read these), written atomically.
+            let diagnostics: Vec<Diagnostic> = worker
+                .reporter
+                .diagnostics_for(&task)
+                .into_iter()
+                .map(|d| Diagnostic { rendered: None, ..d })
+                .collect();
+            let diagnostics_file = plan.out.diagnostics_for(plan.node.is_test());
+            let _ = scpk_fs::fs_util::atomic_write(
+                &diagnostics_file,
+                &serde_json::to_vec(&diagnostics).unwrap_or_default(),
+            );
+            (status, result.message, (status == TaskStatus::Ok).then_some(result.compiled_sources))
         }
     };
-    let status = match result.status {
-        CompileStatus::Ok => TaskStatus::Ok,
-        CompileStatus::Failed => TaskStatus::Failed,
-        CompileStatus::Cancelled => TaskStatus::Cancelled,
-        CompileStatus::Crashed => TaskStatus::Crashed,
-    };
-    if status == TaskStatus::Ok {
+    let success = matches!(status, TaskStatus::Ok | TaskStatus::UpToDate);
+    if success {
         sync_resources(&plan.ws_root, &plan.resource_dirs, &plan.classes, &plan.resources_manifest)?;
-        rebuild.record_success(plan);
+        if let Some(rebuild) = &plan.rebuild {
+            if let CompileMode::Scala { pending_analysis_file: Some(file), .. } = &plan.params.mode {
+                fs::rename(file, &plan.params.analysis_file)
+                    .map_err(|e| CompileError::Setup(format!("publishing analysis for {task}: {e}")))?;
+            }
+            rebuild.record_success(&plan);
+        }
     } else {
-        let _ = fs::remove_file(&plan.fingerprint_file);
+        remove_stale(&plan.fingerprint_file, false)?;
     }
-    // The task's current diagnostics (warnings stay valid while it is up to date); the MCP
-    // `diagnostics` tool reads these.
-    // Without the ANSI rendering (agents read these), written atomically.
-    let diagnostics: Vec<Diagnostic> =
-        worker.reporter.diagnostics_for(&task).into_iter().map(|d| Diagnostic { rendered: None, ..d }).collect();
-    let diagnostics_file = plan.out.diagnostics_for(plan.node.is_test());
-    let _ = scpk_fs::fs_util::atomic_write(&diagnostics_file, &serde_json::to_vec(&diagnostics).unwrap_or_default());
-    let compiled_sources = (status == TaskStatus::Ok).then_some(result.compiled_sources);
-    end(status, elapsed, result.message, compiled_sources);
-    Ok((status == TaskStatus::Ok).then(|| plan.fingerprint.clone()))
+    end(status, message, count);
+    Ok(success.then_some(plan.fingerprint))
 }
 
 #[cfg(test)]

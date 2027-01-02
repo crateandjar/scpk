@@ -1038,7 +1038,22 @@ scpk picks a worker JDK at least as new as the project JDK, so any release targe
 
 **Zinc 2.1, embedded directly:**
 - **Portable analysis**: a `MappedFileConverter` maps paths to `${WS}/`, `${CACHE}/`, `${JDK}/` markers, so analysis can be shared across machines, worktrees and the remote cache.
-- Scala 3 pipelining (now fixed in 2.1) for more parallelism.
+- **Scala JVM pipelining** ([#456](https://github.com/crateandjar/scpk/issues/456)) is opt-in via `SCPK_PIPELINING=1`. Rust enables it with at least two slots for Scala-only JVM main targets on 3.9.0, excluding main generators, compiler plugins and user pickle flags. [sbt 2.1](https://github.com/sbt/sbt/blob/v2.1.0/main/src/main/scala/sbt/Defaults.scala#L1111-L1121) gates Scala 3 flags at 3.5.0. We restrict both ends to the tested 3.9.0 compiler and bridge. [Zinc's pipelining branch](https://github.com/sbt/zinc/blob/v2.1.0/zinc/src/main/scala/sbt/internal/inc/MixedAnalyzingCompiler.scala#L221-L235) omits javac, so mixed targets and Java-only modules keep their ordinary driver.
+
+**Scheduling and recovery.** Rust computes the ordinary transitive input fingerprints first. Each compatible reader can substitute a ready upstream TASTy JAR and its matching trimmed analysis at the same classpath position. Other edges wait for the final classes. The [worker protocol](worker-protocol.md) reports readiness separately from completion. Builds use a fresh directory under `.scpk/` mapped to `${PIPE}` for Zinc. Nothing from that directory is required to seed a worktree. A no-op, missing signal, unavailable artifact, macro veto or partial incremental round leaves the completed-output path available.
+
+Speculative work can publish another early API. On completion it releases its slot and queues the result for confirmation. Rust withholds success, resource sync, analysis promotion and fingerprint publication until all prerequisites succeed. Under the workspace lock, the worker reads the previous analysis and removes it before mutating speculative classes. Rust already removed the fingerprint. An abandoned request therefore forces a clean rebuild. Only confirmed results unblock generators that load classes, test compilation, execution and packaging.
+
+**Measurements.** Run `mise run worker`, `mise exec -- cargo build --release -p scpk` and `mise exec -- python3 benchmarks/pipelining.py` with hyperfine on PATH. The fixture has six modules in a chain with one source, twelve case classes and one dependent method per module. Both settings use the same release CLI, JDK 25.0.5.1, Scala 3.9.0, cached artifacts and eight-slot cap. These are local Apple Silicon wall-clock means from five runs after two warmups per setting. Cleaning and editing happen outside the timed command.
+
+| Operation | Off | On |
+|---|---:|---:|
+| Clean, fresh foreground worker | 5.031 s | 3.892 s |
+| Clean, warm daemon | 1.082 s | 0.477 s |
+| Base method body edit, warm daemon | 239.1 ms | 231.8 ms |
+| Unchanged, no JVM start | 19.0 ms | 20.4 ms |
+
+Foreground memory reported by hyperfine rose from 435 to 498 MiB. The daemon runs outside the measured client. The off runs precede the on runs, so later daemon samples may benefit from more JIT warmup. The body-edit difference is within run-to-run variation. Extra source checks and staging add overhead on small builds.
 
 **Why not Bloop:**
 - We need structured diagnostics, cancellation, our own scheduling and portable analysis.

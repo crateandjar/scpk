@@ -32,7 +32,9 @@ object Validation:
           "scalaCompilerClasspath" -> p.scalaCompilerClasspath,
           "scalaLibraryClasspath" -> p.scalaLibraryClasspath,
           "compilerBridge" -> p.compilerBridge,
-          "scalacOptions" -> p.scalacOptions
+          "scalacOptions" -> p.scalacOptions,
+          "earlyOutput" -> p.earlyOutput,
+          "pendingAnalysisFile" -> p.pendingAnalysisFile
         )
         fields.collect { case (name, Some(_)) => s"$name: unexpected in Java mode" } ++
           p.sources.collect { case s if !s.endsWith(".java") => s"sources: expected a .java file in Java mode: $s" }
@@ -41,9 +43,23 @@ object Validation:
           Option.when(p.scalaVersion.forall(_.isBlank))("scalaVersion: required"),
           Option.when(p.scalaCompilerClasspath.forall(_.isEmpty))("scalaCompilerClasspath: missing or empty"),
           Option.when(p.scalaLibraryClasspath.isEmpty)("scalaLibraryClasspath: must be an array"),
+          Option.when((p.earlyOutput.isDefined || p.pendingAnalysisFile.isDefined) &&
+            (!p.scalaVersion.contains("3.9.0") || p.sources.isEmpty || !p.sources.forall(_.endsWith(".scala"))))(
+            "pipelining requires Scala 3.9.0 sources only"
+          ),
           Option.when(p.compilerBridge.isEmpty)("compilerBridge: required")
         ).flatten
-    val checked =
+    val pipelinePaths = all("earlyOutput.jar", p.earlyOutput.map(_.jar).toList, absolute) ++
+      all("earlyOutput.analysisFile", p.earlyOutput.map(_.analysisFile).toList, absolute) ++
+      all("pendingAnalysisFile", p.pendingAnalysisFile.toList, absolute)
+    val work = p.earlyOutput.flatMap(e => absolute("earlyOutput.jar", e.jar).toOption).map(EarlyArtifacts.workJar)
+    val paths = (pipelinePaths.flatMap(_.toOption) ++ work).map(canonical)
+    val conflicts = Option.when(paths.distinct.size != paths.size || paths.exists(path =>
+      classesDir.toOption.exists(dir => path.startsWith(canonical(dir))) ||
+      absolute("analysisFile", p.analysisFile).toOption.exists(file => canonical(file) == path) ||
+      Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+    ))("pipeline outputs must be fresh and separate from final products").toList
+    val checked = pipelinePaths.toList ++
       List(classesDir, absolute("analysisFile", p.analysisFile)) ++
         all("compilerBridge", p.compilerBridge.toList, existing) ++
         all("scalaCompilerClasspath", p.scalaCompilerClasspath.getOrElse(Nil), existing) ++
@@ -54,7 +70,7 @@ object Validation:
         all("rootPaths", p.rootPaths.values.toList, absolute) ++
         all("upstreamAnalyses.classesDir", p.upstreamAnalyses.map(_.classesDir), absolute) ++
         all("upstreamAnalyses.analysisFile", p.upstreamAnalyses.map(_.analysisFile), absolute)
-    checked.flatMap(_.left.toOption) ++ sourceInsideOutput ++ modeErrors
+    checked.flatMap(_.left.toOption) ++ sourceInsideOutput ++ modeErrors ++ conflicts
 
   /**
    * `path` with symbolic links, `.` and `..` resolved, so that different spellings of one
