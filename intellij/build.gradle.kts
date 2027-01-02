@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "dev.scpk"
-version = "0.1.0-preview.7"
+version = "0.1.0-preview.8"
 repositories {
     mavenCentral()
     intellijPlatform { defaultRepositories() }

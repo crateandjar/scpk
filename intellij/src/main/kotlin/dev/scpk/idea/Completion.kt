@@ -18,7 +18,7 @@ private val coordinate = Regex("""[a-zA-Z0-9_.-]+:{1,3}[a-zA-Z0-9_.-]+""")
 private val exact = Regex("""[A-Za-z0-9_.+-]+""")
 private val dynamic = setOf("latest", "release", "latest.release", "latest.integration", "latest.stable")
 private val separator = Regex(""":\s+""")
-private val platformBinary = Regex("""_(?:sjs\d+|native\d+(?:\.\d+)*)_(?:3|2\.\d+)$""")
+internal val platformBinary = Regex("""_(?:sjs\d+|native\d+(?:\.\d+)*)_(?:3|2\.\d+)$""")
 
 internal fun request(before: String): Request? {
     val lines = before.lines()
@@ -51,7 +51,7 @@ internal fun request(before: String): Request? {
     return Request(prefix, coord, section)
 }
 
-private fun suffixes(targets: List<Target>) = buildMap {
+internal fun suffixes(targets: List<Target>) = buildMap {
     for (target in targets) {
         val full = target.scala ?: continue
         val binary = target.scalaBinary ?: continue

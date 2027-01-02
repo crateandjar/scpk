@@ -225,16 +225,21 @@ internal class Declarations(val model: Snapshot, val base: Path, val project: Pr
         }
     }
 
-    internal fun catalogPins(): Map<String, Set<String>> = buildMap<String, MutableSet<String>> {
-        fun collect(map: YAMLMapping) {
+    internal fun catalogEntries(): List<CatalogEntry> = buildList {
+        fun collect(map: YAMLMapping, spec: String) {
             for (item in map.keyValues) {
                 val version = (item.value as? YAMLScalar)?.textValue ?: continue
-                if (':' in item.keyText) getOrPut(item.keyText) { linkedSetOf() }.add(version)
+                if (':' in item.keyText) add(CatalogEntry(item.keyText, version, spec))
             }
         }
-        groups("catalog").forEach(::collect)
-        groups("catalogs").flatMap { it.keyValues }.forEach { (it.value as? YAMLMapping)?.let(::collect) }
+        groups("catalog").forEach { collect(it, "catalog") }
+        groups("catalogs").flatMap { it.keyValues }.forEach { entry ->
+            (entry.value as? YAMLMapping)?.let { collect(it, "catalog:${entry.keyText}") }
+        }
     }
+
+    internal fun catalogPins() = catalogEntries().groupBy({ it.coord }, { it.version })
+        .mapValues { it.value.toSet() }
 
     private fun catalogValues(key: String) = buildList {
         if (lookup("catalog", key) != null) add("catalog")

@@ -62,6 +62,16 @@ Check the requesting paths separately. A version warning alone cannot establish 
 
 A changed lock, missing files or multiple definitions prevent reliable attribution. Reload and reproduce with the same classpath. For a class that failed to initialize, look for the original initializer exception. A scan can miss inherited methods, reflective calls or changes in class loading.
 
+### Add a dependency for an unresolved import
+
+In a linked JVM project, place the caret on a simple Java or Scala import such as `import munit.FunSuite`. Open **Show Context Actions** (Alt+Enter) and choose **Add missing dependency with scpk…**. Wait for indexing to finish if the action is unavailable.
+
+1. Choose a provider to preview. IDEA looks for the exact class in sibling sources and JARs imported from this workspace. Siblings and matching catalog or workspace declarations appear first. If two modules define the class, check which one you intend to depend on.
+2. Check the file, coordinate, resolved version, scope and command in the preview. A test source uses `--test`. In a cross-build the fix targets the indexed JVM variant only. For example, the command may be `scpk add -F app --test --variant jvm-3 org.scalameta::munit:catalog --json`.
+3. Choose **Add and install** to let [scpk add](/cli/add) edit the manifest and update the lock. The plugin rechecks the preview and reloads after the command finishes. It reports installation and rollback errors from scpk. Save modified build files before previewing and turn off **Frozen lock** to make changes.
+
+The search works with Maven disabled and does not query remote repositories. If no local class matches, use the CLI with a known dependency. Wildcards, grouped imports, aliases and Java static imports are outside this preview.
+
 ### Complete and update versions
 
 In a linked manifest, invoke completion on a dependency key or its version. Suggestions come from the workspace, catalogs, locked artifacts and, if available, IDEA's existing local Maven index. Completion never starts a repository search. A local suggestion can be unavailable for another consumer or system.

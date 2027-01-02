@@ -53,6 +53,10 @@ Filter by scheme violations, unknown metadata or forced selections. Select a req
 - **Memory and indexing**. The Dependencies tab reports the exact four scpk classpaths for the indexed variant. A module can only have one IDEA analysis classpath. For independent main/test versions or non-primary siblings, use scpk commands for execution.
 - **Upgrade or rollback**. Unlink before switching importer or CLI. Install a different ZIP from disk or disable the plugin, then restore your chosen importer. Use `scpk ide idea` for a generated XML project. No plugin action deletes the project directory.
 
+## Unresolved imports
+
+Use [Add missing dependency with scpk](../docs/ide/intellij.md#add-a-dependency-for-an-unresolved-import) on an unresolved JVM import. `MissingDependencyTest` exercises duplicate source classes, a catalog-backed test dependency, cancellation, stale input and rollback with Maven disabled.
+
 ## Linkage diagnostics
 
 Use the [local eviction demo](../benchmarks/linkage/README.md#reproduce-in-idea) to check **Show in Dependency Graph** and a class initialization failure. The [workflow](../docs/ide/intellij.md#investigate-a-jvm-linkage-error) needs a matching CLI. The plugin reads bytecode with the JDK and does not bundle MiMa.

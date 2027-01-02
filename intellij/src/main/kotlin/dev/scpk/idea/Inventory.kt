@@ -27,7 +27,8 @@ internal data class Pin(val coord: String, val current: String?, val id: String?
     override fun toString() = "$coord  ·  ${current ?: "BOM"}  ·  $owner"
 }
 
-internal data class Artifact(val group: String, val artifact: String, val version: String, val classifier: String?) {
+internal data class Artifact(val group: String, val artifact: String, val version: String, val classifier: String?,
+                             val extension: String? = null) {
     val module get() = "$group:$artifact"
 }
 internal data class Projection(val variant: String, val scope: String, val system: String)
