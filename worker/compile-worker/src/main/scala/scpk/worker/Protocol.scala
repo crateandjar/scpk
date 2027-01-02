@@ -5,7 +5,7 @@ import com.github.plokhotnyuk.jsoniter_scala.macros.*
 
 /** Message types of the worker protocol (internal-docs/worker-protocol.md). */
 object Protocol:
-  val Version = 1
+  val Version = 2
 
 /** A JSON value kept as raw bytes, so envelopes can be decoded before their payload type is known. */
 opaque type RawJson = Array[Byte]
@@ -61,17 +61,22 @@ final case class InitializeResult(protocolVersion: Int, workerVersion: String, j
 object InitializeResult:
   given JsonValueCodec[InitializeResult] = JsonCodecMaker.make
 
+enum CompileMode:
+  @named("java") case Java
+  @named("scala") case Scala
+
 final case class CompileParams(
     target: String,
-    scalaVersion: String,
-    scalaCompilerClasspath: List[String],
-    scalaLibraryClasspath: List[String],
-    compilerBridge: String,
+    mode: CompileMode,
+    scalaVersion: Option[String] = None,
+    scalaCompilerClasspath: Option[List[String]] = None,
+    scalaLibraryClasspath: Option[List[String]] = None,
+    compilerBridge: Option[String] = None,
     sources: List[String],
     classpath: List[String] = Nil,
     classesDir: String,
     analysisFile: String,
-    scalacOptions: List[String] = Nil,
+    scalacOptions: Option[List[String]] = None,
     javacOptions: List[String] = Nil,
     javaHome: Option[String] = None,
     rootPaths: Map[String, String] = Map.empty,
@@ -81,26 +86,16 @@ final case class CompileParams(
 /** An upstream module on the classpath: its classes directory and analysis file (may not exist yet). */
 final case class UpstreamAnalysis(classesDir: String, analysisFile: String)
 object CompileParams:
-  // A list without a default (`sources`, the toolchain classpaths) must be present; `[]` is fine.
-  // Otherwise an omitted `sources` would compile nothing and delete every class file.
-  given JsonValueCodec[CompileParams] = JsonCodecMaker.make(CodecMakerConfig.withTransientEmpty(false).withRequireCollectionFields(true))
-
-  /** The required lists as sent: jsoniter decodes a JSON `null` list as empty, this as `None`. */
-  private final case class RequiredLists(
-      sources: Option[List[String]] = None,
-      scalaCompilerClasspath: Option[List[String]] = None,
-      scalaLibraryClasspath: Option[List[String]] = None
+  given JsonValueCodec[CompileParams] = JsonCodecMaker.make(
+    CodecMakerConfig.withTransientEmpty(false).withRequireCollectionFields(true).withDiscriminatorFieldName(None)
   )
+
+  // jsoniter treats null lists as empty. A null sources list must never wipe the output.
+  private final case class RequiredLists(sources: Option[List[String]] = None)
   private given JsonValueCodec[RequiredLists] = JsonCodecMaker.make
 
-  /** Problems with compile params that decoding lets through: a `null` required list. */
   def nullLists(raw: RawJson): List[String] =
-    val lists = raw.decode[RequiredLists]
-    List(
-      "sources" -> lists.sources,
-      "scalaCompilerClasspath" -> lists.scalaCompilerClasspath,
-      "scalaLibraryClasspath" -> lists.scalaLibraryClasspath
-    ).collect { case (field, None) => s"$field: must be an array, not null" }
+    Option.when(raw.decode[RequiredLists].sources.isEmpty)("sources: must be an array, not null").toList
 
 enum CompileStatus:
   @named("ok") case Ok

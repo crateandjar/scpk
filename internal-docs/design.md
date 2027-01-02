@@ -374,7 +374,7 @@ tasks:
 ```yaml
 # modules/codegen/scpk.yaml
 name: codegen
-scala: none                      # Java-only: no Scala suffix, no scala-library; one variant, codegen@jvm
+scala: none                      # Java-only: no Scala suffix, no implicit scala-library; one variant, codegen@jvm
 release: 17                      # Java release target; default: the project JDK's major version
 mainClass: com.acme.codegen.Main
 jvmOptions: [-Xmx1g]             # forked `run` / `test` JVMs
@@ -397,7 +397,7 @@ Notes:
   ```
 - **Source layout** is sbt/Maven's by default: `src/main/scala`, `src/main/java`, `src/main/resources`, `src/test/scala`, `src/test/java`, `src/test/resources`. Version- and platform-specific directories (`src/main/scala-2`, `scala-3`, `scala-2.13`, `scala-jvm`, `scala-js`, `scala-native`, and their `src/test/…` twins) are added automatically for the variants they match. `sources`, `resources`, `testSources` and `testResources` (lists of directories relative to the module) replace the defaults. They may point anywhere inside the workspace (a shared `../shared` directory is a common sbt layout); absolute paths and paths that leave the workspace root are errors.
 - The original `generatedSources` and task examples above are superseded. Use [module generators](../docs/configuration/module.md) for generated files and mise for repository tasks.
-- **`scala: none`** marks a Java-only module: no suffix, no scala-library, variant id `<name>@jvm`.
+- **`scala: none`** marks a Java-only module: no suffix, no implicit scala-library, variant id `<name>@jvm`. Zinc drives javac with no project Scala compiler or bridge. Explicit and transitive Scala libraries stay on the ordered project classpath.
 - **`compilerPlugins`** maps a coordinate to a spec, like dependencies. `:::` coordinates are resolved full-cross (`_<full Scala version>`). Every plugin jar is passed as `-Xplugin:<jar>`, Scala 3 plugins included.
 - **Java and run settings:** `javacOptions`; `release`, the Java release target (default: the project JDK's major, §6.3); `mainClass`; `jvmOptions` and `env` for forked `run` and `test` JVMs.
 - **Exclusions and classifiers** use an expanded object form when needed:

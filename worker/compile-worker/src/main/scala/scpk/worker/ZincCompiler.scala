@@ -54,9 +54,11 @@ final class ZincCompiler(jdkFeatureOf: Option[String] => String = ZincCompiler.j
       lazy val toolchain = Toolchain.of(params)
       try
         val compiledSources = CompiledSources()
-        val (zincResult, kept) = scalaCompilers.use(toolchain) { scalac =>
-          run(id, params, scalac, toolchain, analysisFile, cancelled, compiledSources, emit)
-        }
+        def compileWith(scalac: xsbti.compile.ScalaCompiler) =
+          run(id, params, scalac, analysisFile, cancelled, compiledSources, emit)
+        val (zincResult, kept) = toolchain match
+          case Some(t) => scalaCompilers.use(t)(compileWith)
+          case None    => compileWith(JavaOnly)
         // The Scala 3 bridge stops a cancelled run without throwing; its class files were rolled
         // back and its partial analysis is discarded. A cancel that came after the class files were
         // kept is too late: the run finished, and its analysis must match its class files.
@@ -76,7 +78,7 @@ final class ZincCompiler(jdkFeatureOf: Option[String] => String = ZincCompiler.j
           result(CompileStatus.Crashed, message = Some(e.toString))
         case e: VirtualMachineError => throw e
         case e: Throwable                            =>
-          if ZincCompiler.isBrokenToolchain(e) then scalaCompilers.evict(toolchain)
+          if ZincCompiler.isBrokenToolchain(e) then toolchain.foreach(scalaCompilers.evict)
           e.printStackTrace()
           result(CompileStatus.Crashed, message = Some(e.toString))
       finally lock.unlock()
@@ -86,8 +88,7 @@ final class ZincCompiler(jdkFeatureOf: Option[String] => String = ZincCompiler.j
   private def run(
       id: Long,
       params: CompileParams,
-      scalac: AnalyzingCompiler,
-      toolchain: Toolchain,
+      scalac: xsbti.compile.ScalaCompiler,
       analysisFile: Path,
       cancelled: AtomicBoolean,
       compiledSources: CompiledSources,
@@ -119,7 +120,7 @@ final class ZincCompiler(jdkFeatureOf: Option[String] => String = ZincCompiler.j
     try
       Files.createDirectories(classesDir)
       // Scala 3 writes a .tasty file next to each class; they must go when their source does.
-      val auxiliaryFiles: Array[AuxiliaryClassFiles] = if toolchain.isScala3 then Array(TastyFiles.instance) else Array()
+      val auxiliaryFiles: Array[AuxiliaryClassFiles] = if params.scalaVersion.exists(_.startsWith("3.")) then Array(TastyFiles.instance) else Array()
       // Failed and cancelled runs restore the previous class files from this backup, on the same volume.
       val backup = Files.createTempDirectory(classesDir.toAbsolutePath.getParent, ".scpk-backup-")
       val classFiles = RollbackOnCancel(
@@ -151,11 +152,11 @@ final class ZincCompiler(jdkFeatureOf: Option[String] => String = ZincCompiler.j
       val inputs = incremental.inputs(
         // The output directory comes first: an incremental run compiles only some sources, and
         // they see the rest through their class files.
-        classpath = virtual(params.classesDir :: params.scalaLibraryClasspath ++ params.classpath),
+        classpath = virtual(params.classesDir :: params.scalaLibraryClasspath.getOrElse(Nil) ++ params.classpath),
         sources = virtual(params.sources),
         classesDirectory = classesDir,
         earlyJarPath = None,
-        scalacOptions = params.scalacOptions.toArray,
+        scalacOptions = params.scalacOptions.getOrElse(Nil).toArray,
         javacOptions = params.javacOptions.toArray,
         maxErrors = 100,
         sourcePositionMappers = Array.empty,

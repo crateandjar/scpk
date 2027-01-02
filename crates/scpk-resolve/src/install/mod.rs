@@ -34,9 +34,7 @@ pub mod snapshot;
 pub use fetch::{ArtifactPaths, classpath_files, fetch_items};
 pub use guard::{InstallGuard, rollback_lockfile};
 pub use plan::classpath_request;
-pub use plan::{
-    bridge_boot, compiler_scala, repl_boot, scala3_uses_repl_artifact, semanticdb_boot, semanticdb_enabled,
-};
+pub use plan::{bridge_boot, repl_boot, scala3_uses_repl_artifact, semanticdb_boot, semanticdb_enabled};
 pub use scpk_model::lockfile::helper_boot_name;
 
 use fetch::{RestorePlan, fetch_items_of, restore_plan};
@@ -621,17 +619,16 @@ pub fn boot_requests(
     ws: &Workspace,
     helpers: &[BootSpec],
 ) -> Result<(Vec<BootSpec>, BTreeMap<String, ResolveRequest>), InstallError> {
-    // Compilers for every Scala version in use (Java-only variants drive Zinc with one too),
-    // plus any caller-provided helper boot closures.
-    let scala_versions: BTreeSet<String> = ws.variants().map(|v| compiler_scala(ws, v)).collect();
+    // Toolchains follow the configured variant, independent of source files and dependencies.
+    let scala_versions: BTreeSet<_> = ws.variants().filter_map(|v| v.scala.as_ref().map(|s| s.full.as_str())).collect();
     // `SCPK_TEST_SKIP_BOOT` is a hidden switch for tests whose fake repositories can't serve
     // these; commands that need a boot entry then say it is missing.
     let boot: Vec<BootSpec> = if std::env::var_os("SCPK_TEST_SKIP_BOOT").is_some() {
         Vec::new()
     } else {
         scala_versions
-            .iter()
-            .flat_map(|v| boot_roots(v))
+            .into_iter()
+            .flat_map(boot_roots)
             .chain(helpers.iter().cloned())
             .chain(semanticdb_roots(ws)?)
             .collect()

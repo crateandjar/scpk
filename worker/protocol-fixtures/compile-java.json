@@ -1,0 +1,1 @@
+{"id":3,"method":"compile","params":{"target":"app@jvm#compile","mode":"java","sources":["/Main.java"],"classpath":[],"classesDir":"/out","analysisFile":"/out.zip","javacOptions":["--release","17"],"rootPaths":{},"upstreamAnalyses":[]}}

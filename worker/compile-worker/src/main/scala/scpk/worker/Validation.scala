@@ -25,18 +25,36 @@ object Validation:
         canonicalDir = canonical(dir)
         source <- sources.flatMap(_.toOption) if canonical(source).startsWith(canonicalDir)
       yield s"sources: $source is inside classesDir, which is wiped for full compiles"
+    val modeErrors = p.mode match
+      case CompileMode.Java =>
+        val fields = List(
+          "scalaVersion" -> p.scalaVersion,
+          "scalaCompilerClasspath" -> p.scalaCompilerClasspath,
+          "scalaLibraryClasspath" -> p.scalaLibraryClasspath,
+          "compilerBridge" -> p.compilerBridge,
+          "scalacOptions" -> p.scalacOptions
+        )
+        fields.collect { case (name, Some(_)) => s"$name: unexpected in Java mode" } ++
+          p.sources.collect { case s if !s.endsWith(".java") => s"sources: expected a .java file in Java mode: $s" }
+      case CompileMode.Scala =>
+        List(
+          Option.when(p.scalaVersion.forall(_.isBlank))("scalaVersion: required"),
+          Option.when(p.scalaCompilerClasspath.forall(_.isEmpty))("scalaCompilerClasspath: missing or empty"),
+          Option.when(p.scalaLibraryClasspath.isEmpty)("scalaLibraryClasspath: must be an array"),
+          Option.when(p.compilerBridge.isEmpty)("compilerBridge: required")
+        ).flatten
     val checked =
-      List(classesDir, absolute("analysisFile", p.analysisFile), existing("compilerBridge", p.compilerBridge)) ++
-        all("scalaCompilerClasspath", p.scalaCompilerClasspath, existing) ++
-        all("scalaLibraryClasspath", p.scalaLibraryClasspath, existing) ++
+      List(classesDir, absolute("analysisFile", p.analysisFile)) ++
+        all("compilerBridge", p.compilerBridge.toList, existing) ++
+        all("scalaCompilerClasspath", p.scalaCompilerClasspath.getOrElse(Nil), existing) ++
+        all("scalaLibraryClasspath", p.scalaLibraryClasspath.getOrElse(Nil), existing) ++
         sources ++
         all("classpath", p.classpath, absolute) ++
         all("javaHome", p.javaHome.toList, existing) ++
         all("rootPaths", p.rootPaths.values.toList, absolute) ++
         all("upstreamAnalyses.classesDir", p.upstreamAnalyses.map(_.classesDir), absolute) ++
         all("upstreamAnalyses.analysisFile", p.upstreamAnalyses.map(_.analysisFile), absolute)
-    val emptyCompiler = Option.when(p.scalaCompilerClasspath.isEmpty)("scalaCompilerClasspath: empty")
-    checked.flatMap(_.left.toOption) ++ sourceInsideOutput ++ emptyCompiler
+    checked.flatMap(_.left.toOption) ++ sourceInsideOutput ++ modeErrors
 
   /**
    * `path` with symbolic links, `.` and `..` resolved, so that different spellings of one

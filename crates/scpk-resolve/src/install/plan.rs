@@ -19,18 +19,6 @@ pub(super) fn context_input(ctx: &LockContext) -> serde_json::Value {
     serde_json::json!({ "systems": ctx.systems, "jdk": ctx.jdk })
 }
 
-/// Scala version used to drive Zinc for Java-only modules when the workspace has no Scala.
-pub(crate) const JAVA_ONLY_SCALA: &str = "2.13.18";
-
-/// The Scala version that drives Zinc for a variant (Java-only variants borrow one).
-pub fn compiler_scala(ws: &Workspace, v: &Variant) -> String {
-    v.scala.as_ref().map(|s| s.full.clone()).unwrap_or_else(|| {
-        ws.variants()
-            .find_map(|o| o.scala.as_ref().map(|s| s.full.clone()))
-            .unwrap_or_else(|| JAVA_ONLY_SCALA.to_string())
-    })
-}
-
 /// Scala 3 and Scala 2.13 starting at the 2.13.12 release publish a matching binary bridge.
 fn scala2_ships_bridge(full: &str) -> bool {
     let Some(version) = full.strip_prefix("2.13.") else { return false };

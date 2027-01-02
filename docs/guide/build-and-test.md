@@ -10,6 +10,21 @@ scpk compile --tests         # also compile test sources
 scpk compile core@jvm-3      # compile a specific variant (and its upstream deps)
 ```
 
+### Java-only modules
+
+Set `scala: none` in `scpk.yaml` to compile main and test sources with javac and Zinc's incremental analysis.
+
+```yaml
+name: app
+scala: none
+release: 17
+javacOptions: [-Xlint:all]
+```
+
+The worker uses its own Zinc and Scala libraries. They stay off your project's compile, runtime and package classpaths. Java code that uses Scala APIs needs the corresponding library as a direct or transitive dependency.
+
+A Java-only module accepts `.java` sources. For a mixed Java and Scala module, select a Scala version. That module keeps its Scala toolchain even when all its current sources are Java. Changing an unrelated module's Scala version leaves Java outputs up to date.
+
 ### Zero-JVM no-op detection
 
 Before touching a JVM, scpk computes a SHA-256 fingerprint for each main or test compile from the toolchain, compiler options and their workspace inputs, source paths and contents, ordered classpath and upstream fingerprints.

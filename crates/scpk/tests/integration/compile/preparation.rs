@@ -14,7 +14,7 @@ fn command(root: &Path, ci: bool) -> StdCommand {
         .env_remove("GITHUB_ACTIONS")
         .env_remove("SCPK_NO_TESTKIT_NOTICE");
     if root.join("scpk-workspace.yaml").exists() {
-        // Even an empty Java compile needs the compiler boot entries.
+        // Compile preparation restores the pinned helper runtime even for empty Java targets.
         cmd.env_remove("SCPK_TEST_SKIP_BOOT")
             .env("COURSIER_CACHE", test_cache::coursier_cache())
             .env("SCPK_WORKER_JAR", super::worker_jar())

@@ -457,6 +457,7 @@ fn serve_client(state: Arc<State>, conn: std::os::unix::net::UnixStream) {
             client.disconnect("no thread for it");
         }
     }
+    let mut initialized = false;
     let mut reader = BufReader::new(conn);
     let mut buf = Vec::new();
     loop {
@@ -478,9 +479,9 @@ fn serve_client(state: Arc<State>, conn: std::os::unix::net::UnixStream) {
             "initialize" => {
                 // The same check as the worker's own: a client speaking another protocol gets
                 // `unsupported_protocol`, not the cached result.
-                let valid = decode_object::<InitializeParams>(params)
+                initialized = decode_object::<InitializeParams>(params)
                     .is_some_and(|p| p.protocol_version == worker::PROTOCOL_VERSION);
-                if !valid {
+                if !initialized {
                     client.send(&ErrorResponse {
                         id: Some(cid),
                         error: ErrorBody {
@@ -529,6 +530,14 @@ fn serve_client(state: Arc<State>, conn: std::os::unix::net::UnixStream) {
                 }
                 client.send(&ResultResponse { id: cid, result: Empty {} });
             }
+            "compile" if !initialized => client.send(&ErrorResponse {
+                id: Some(cid),
+                error: ErrorBody {
+                    code: "unsupported_protocol".into(),
+                    message: "initialize with a compatible worker protocol before compiling".into(),
+                    data: None,
+                },
+            }),
             "compile" => {
                 // Counted before the check: either this compile sees `stopping`, or `stop`
                 // sees it active and waits for it.

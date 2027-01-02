@@ -157,6 +157,103 @@ fn embedded_helper_lock_matches_the_roots_and_has_complete_pins() {
 }
 
 #[test]
+fn cold_java_installs_request_only_the_pinned_helper_jars() {
+    use scpk_model::lockfile::{Classpath, ClasspathEntry, Lockfile};
+    use scpk_resolve::{install::fetch_items, repo::Repo};
+    use std::collections::BTreeSet;
+
+    // Seed a local mirror with exactly the worker and runner artifacts. Every install below
+    // has an empty client cache, so an unexpected POM or JAR request is observable.
+    let seed = tempfile::tempdir().unwrap();
+    java_workspace(seed.path(), "", "");
+    json_install(seed.path(), &shared_cache(), &[]);
+    let runtime = scpk_jvm::worker::helper_lock();
+    let helpers = Lockfile {
+        artifacts: runtime.artifacts.clone(),
+        boot: runtime
+            .boot
+            .iter()
+            .map(|(name, keys)| (name.clone(), Classpath::plain(keys.iter().cloned().map(ClasspathEntry::Artifact))))
+            .collect(),
+        ..Default::default()
+    };
+    let central = Repo::central();
+    let items = fetch_items(&helpers, std::slice::from_ref(&central), &shared_cache(), &mut vec![]).unwrap();
+    let files: std::collections::HashMap<_, _> = items
+        .into_iter()
+        .map(|item| {
+            let path = item.url.strip_prefix(central.fetch_url()).unwrap();
+            (format!("/maven/{path}"), fs::read(item.dest).unwrap())
+        })
+        .collect();
+    let expected: BTreeSet<_> = files.keys().cloned().collect();
+    assert_eq!(expected.len(), runtime.artifacts.len());
+    let mirror = Server::maven(files, None);
+    for graphs in [false, true] {
+        let ws = tempfile::tempdir().unwrap();
+        java_workspace(
+            ws.path(),
+            &format!("repositories:\n  - {{id: central, url: '{}'}}\n", mirror.url("/maven")),
+            "",
+        );
+        for frozen in [false, true] {
+            let empty = tempfile::tempdir().unwrap();
+            let mut cmd = scpk(ws.path(), empty.path());
+            cmd.arg("install");
+            if graphs {
+                cmd.arg("--lock-graphs");
+            }
+            if frozen {
+                cmd.arg("--frozen");
+            }
+            cmd.assert().success();
+            let requests: BTreeSet<_> = mirror.requests.lock().unwrap().drain(..).map(|r| r.path).collect();
+            assert_eq!(requests, expected);
+            let lock = Lockfile::read(ws.path()).unwrap().unwrap();
+            assert_eq!(lock.graphs.is_some(), graphs);
+            assert!(lock.boot.is_empty() && lock.boot_inputs.is_none() && lock.artifacts.is_empty());
+        }
+    }
+}
+
+#[test]
+fn legacy_java_toolchain_is_ignored_when_frozen_and_pruned_on_write() {
+    use scpk_model::{graph::Graph, lockfile::Lockfile, workspace};
+    use scpk_resolve::install::{InstallOptions, boot_requests, install};
+
+    for lock_graphs in [false, true] {
+        let dir = copy_fixture("java-scala");
+        let root = dir.path();
+        // Reproduce the old planner with the same compiler and bridge roots, including
+        // their graph evidence in v2. The project itself depends on scala-library.
+        let scala = tempfile::tempdir().unwrap();
+        fs::write(scala.path().join("scpk.yaml"), "name: other\nscala: 2.13.18\n").unwrap();
+        let (boot_specs, _) = boot_requests(&workspace::load(scala.path()).unwrap(), &[]).unwrap();
+        let ws = workspace::load(root).unwrap();
+        let opts = InstallOptions { boot_specs, lock_graphs, ..Default::default() };
+        install(&ws, &Graph::build(&ws).unwrap(), scpk_jvm::worker::host(), opts).unwrap();
+        let path = root.join("scpk-lock.yaml");
+        let before = fs::read_to_string(&path).unwrap();
+        assert!(before.contains("scala-compiler@2.13.18") && before.contains("compiler-bridge@2.13.18"));
+        let cache = shared_cache();
+        json_install(root, &cache, &["--frozen"]);
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        let summary = json_install(root, &cache, &[]);
+        assert_eq!(summary["relocked"], serde_json::json!([]));
+        assert_eq!(summary["bootRelocked"], serde_json::json!([]));
+        let current = Lockfile::read(root).unwrap().unwrap();
+        assert_eq!(current.graphs.is_some(), lock_graphs);
+        assert!(current.boot.is_empty() && current.boot_inputs.is_none());
+        assert!(current.artifacts.contains_key("org.scala-lang:scala-library:2.13.18"));
+        let after = fs::read_to_string(&path).unwrap();
+        for obsolete in ["scala-compiler", "scala-reflect", "compiler-bridge", "scala2-sbt-bridge"] {
+            assert!(!after.contains(obsolete), "{after}");
+        }
+        json_install(root, &cache, &["--frozen"]);
+    }
+}
+
+#[test]
 fn legacy_helper_entries_are_ignored_when_frozen_and_pruned_on_write() {
     use scpk_model::lockfile::{Classpath, ClasspathEntry, Lockfile};
     let ws = copy_fixture("deps");

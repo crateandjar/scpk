@@ -190,18 +190,22 @@ events() {
 # Compiles DIR/src into DIR/out, with DIR as the WS root of the portable analysis.
 compile_params() {
   local overrides="${5:-}"
-  toolchain "$2"
+  local compiler='{"mode":"java"}'
+  if [[ "$2" != none ]]; then
+    toolchain "$2"
+    compiler="$(jq -nc --arg version "$2" --arg bridge "$BRIDGE" \
+      --argjson cp "$(json_cp "$COMPILER_CP")" --argjson libs "$(json_cp "$LIBRARY_CP")" \
+      '{mode: "scala", scalaVersion: $version, scalaCompilerClasspath: $cp,
+        scalaLibraryClasspath: $libs, compilerBridge: $bridge, scalacOptions: []}')"
+  fi
   jq -nc \
-    --arg target "$1" --arg scalaVersion "$2" --arg dir "$3" --arg bridge "$BRIDGE" \
+    --arg target "$1" --arg dir "$3" --argjson compiler "$compiler" \
     --argjson overrides "${overrides:-"{}"}" \
-    --argjson compilerCp "$(json_cp "$COMPILER_CP")" \
-    --argjson libraryCp "$(json_cp "$LIBRARY_CP")" \
     --argjson classpath "$(json_cp "${4:-}")" \
     --argjson sources "$(find "$3/src" -name '*.scala' -o -name '*.java' | sort | jq -R . | jq -sc .)" \
-    '{target: $target, scalaVersion: $scalaVersion, scalaCompilerClasspath: $compilerCp,
-      scalaLibraryClasspath: $libraryCp, compilerBridge: $bridge, sources: $sources,
+    '{target: $target, sources: $sources,
       classpath: $classpath, classesDir: "\($dir)/out/classes", analysisFile: "\($dir)/out/analysis.zip",
-      scalacOptions: [], javacOptions: [], rootPaths: {WS: $dir}} + $overrides'
+      javacOptions: [], rootPaths: {WS: $dir}} + $compiler + $overrides'
 }
 # compile TARGET SCALA_VERSION DIR [CLASSPATH] -> sets R to the response
 compile() {
@@ -220,12 +224,16 @@ responded_before() {
 }
 
 section "initialize"
-send initialize '{"protocolVersion": 1}'
+send initialize '{"protocolVersion": 2}'
 R="$(await "$ID")"
 expect "initialize returns versions and pid" "$R" \
-  ".result.protocolVersion == 1 and .result.workerVersion == \"$VERSION\" and (.result.pid | type) == \"number\""
-send initialize '{"protocolVersion": 99}'
+  ".result.protocolVersion == 2 and .result.workerVersion == \"$VERSION\" and (.result.pid | type) == \"number\""
+send initialize '{"protocolVersion": 1}'
 expect "unsupported protocol version is rejected" "$(await "$ID")" '.error.code == "unsupported_protocol"'
+send compile '{}'
+expect "incompatible clients cannot compile" "$(await "$ID")" '.error.code == "unsupported_protocol"'
+send initialize '{"protocolVersion": 2}'
+expect "a compatible client can initialize again" "$(await "$ID")" '.result.protocolVersion == 2'
 send frobnicate '{}'
 expect "unknown method is rejected" "$(await "$ID")" '.error.code == "unknown_method"'
 
@@ -358,6 +366,7 @@ else fail "and leaves no temporary directories behind" "$LEFTOVERS"; fi
 
 section "Java diagnostics (in-process and forked javac)"
 JE="$WORK/java-errors"
+cp -R "$JE" "$WORK/java-only-errors"
 cp -R "$JE" "$WORK/java-errors-forked"
 JF="$WORK/java-errors-forked"
 java_error_check() { # LABEL DIR
@@ -371,10 +380,18 @@ compile jerr@jvm-2.13 "$SCALA213" "$JE"
 java_error_check "in-process javac" "$JE"
 compile jerr@jvm-2.13 "$SCALA213" "$JF" "" "{\"javaHome\": \"$JAVA_HOME_NOW\"}"
 java_error_check "forked javac (javaHome)" "$JF"
+JO="$WORK/java-only-errors"
+rm "$JO/src/Fine.scala"
+compile jerr@jvm none "$JO"
+java_error_check "Java-only javac" "$JO"
 
 # --- Request validation and broken toolchains ---------------------------------------------
 
 section "request validation and broken toolchains"
+send compile "$(compile_params core@jvm none "$S3")"
+expect "Java mode rejects Scala sources" "$(await "$ID")" '.error.code == "bad_request" and (.error.message | test("sources"))'
+send compile "$(compile_params jerr@jvm none "$JO" "" '{"scalacOptions": ["-Ypickle-java"]}')"
+expect "Java mode rejects scalac options" "$(await "$ID")" '.error.code == "bad_request" and (.error.message | test("scalacOptions"))'
 send compile "$(compile_params core@jvm-3 "$SCALA3" "$S3" "" '{"compilerBridge": "/no/such/bridge.jar"}')"
 expect "a missing bridge jar is a bad request naming the path" "$(await "$ID")" \
   '.error.code == "bad_request" and (.error.message | test("/no/such/bridge.jar"))'
@@ -425,7 +442,7 @@ expect "with upstream analysis: an upstream API change fails the dependent" "$R"
 expect "with a diagnostic at the use" "$(diagnostics "$ID")" \
   "any(.[]; .file == \"$UP/libuser/src/User.scala\" and (.message | test(\"names\")))"
 
-compile javalib@jvm-3 "$SCALA3" "$UP/javalib" "" "$UP_ROOTS"
+compile javalib@jvm none "$UP/javalib" "" "$UP_ROOTS"
 expect "upstream Java module compiles" "$R" '.result.status == "ok"'
 compile app@jvm-3 "$SCALA3" "$UP/app" "$UP/javalib/out/classes" "$UP_ROOTS"
 expect "downstream Scala module compiles against it" "$R" '.result.status == "ok"'
@@ -635,7 +652,7 @@ expect "a request whose id is not an integer is answered with a null id" "$BAD_I
 
 section "test runner: JUnit 4 via junit-interface $JUNIT_INTERFACE"
 SJ="$WORK/junit"
-compile junit@jvm-2.13 "$SCALA213" "$SJ" "$JUNIT_RUNTIME_CP"
+compile junit@jvm none "$SJ" "$JUNIT_RUNTIME_CP"
 expect "JUnit fixture compiles" "$R" '.result.status == "ok"'
 run_tests junit "$JUNIT_RUNTIME_CP:$SJ/out/classes" "$(jq -nc --arg dir "$SJ/out/classes" '{target: "junit", testClassesDirs: [$dir]}')"
 expect "JUnit tests are discovered by annotation and run" "$RUN_RESULT" \

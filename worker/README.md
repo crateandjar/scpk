@@ -69,7 +69,7 @@ java $FLAGS --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=a
 then type requests, one per line:
 
 ```json
-{"id":1,"method":"initialize","params":{"protocolVersion":1}}
+{"id":1,"method":"initialize","params":{"protocolVersion":2}}
 {"id":2,"method":"shutdown","params":{}}
 ```
 

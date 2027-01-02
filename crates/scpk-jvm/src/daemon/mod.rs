@@ -324,6 +324,7 @@ pub(super) fn key(classpath: &[PathBuf], jvm_options: &[String]) -> Result<Strin
     let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).unwrap_or_default();
     let mut h = Sha256::new();
     h.update(format!("v2\n{}\nexe {}\n", env!("CARGO_PKG_VERSION"), stamp(&exe)));
+    h.update(format!("protocol {}\n", worker::PROTOCOL_VERSION));
     h.update(format!("java {} {}\n", resolve_executable(&java.path).display(), java.version));
     for o in jvm_options {
         h.update(format!("opt {o}\n"));

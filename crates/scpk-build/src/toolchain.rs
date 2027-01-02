@@ -191,7 +191,7 @@ pub fn compiler_options(tc: &Toolchain, v: &Variant, test: bool) -> Result<Compi
     let ws = tc.ws;
     let vlock = tc.lock.variant(&v.id).ok_or_else(|| InstallError::Stale(vec![v.id.clone()]))?;
     // Relative `-Xplugin:` paths resolve against the workspace root (daemon and foreground alike).
-    let mut scalac = absolute_plugins(&ws.root, &v.scalac_options);
+    let mut scalac = if v.scala.is_some() { absolute_plugins(&ws.root, &v.scalac_options) } else { Vec::new() };
     if v.scala.as_ref().is_some_and(|s| s.binary == "3") {
         scala3_source_root(&ws.root, &mut scalac);
     }

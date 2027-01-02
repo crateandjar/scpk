@@ -8,10 +8,11 @@ class ValidationSuite extends munit.FunSuite:
 
   private val valid = CompileParams(
     target = "t",
-    scalaVersion = "3.9.0",
-    scalaCompilerClasspath = List(jar),
-    scalaLibraryClasspath = List(jar),
-    compilerBridge = jar,
+    mode = CompileMode.Scala,
+    scalaVersion = Some("3.9.0"),
+    scalaCompilerClasspath = Some(List(jar)),
+    scalaLibraryClasspath = Some(List(jar)),
+    compilerBridge = Some(jar),
     sources = List(src.toString),
     classesDir = src.getParent.resolve("scpk-out/classes").toString,
     analysisFile = src.getParent.resolve("scpk-out/analysis.zip").toString
@@ -23,7 +24,7 @@ class ValidationSuite extends munit.FunSuite:
 
   test("missing toolchain jars and relative paths are reported by field") {
     val problems = Validation.compile(
-      valid.copy(compilerBridge = "/nope/bridge.jar", classesDir = "out/classes", classpath = List("lib.jar"))
+      valid.copy(compilerBridge = Some("/nope/bridge.jar"), classesDir = "out/classes", classpath = List("lib.jar"))
     )
     assertEquals(
       problems,
@@ -55,4 +56,15 @@ class ValidationSuite extends munit.FunSuite:
     Files.writeString(source, "object A")
     val params = valid.copy(sources = List(source.toString), classesDir = dir.resolve("out/../outx/classes").toString)
     assertEquals(Validation.compile(params), Nil)
+  }
+
+  test("Java mode rejects Scala inputs and toolchain fields before touching outputs") {
+    val errors = Validation.compile(valid.copy(mode = CompileMode.Java, scalacOptions = Some(Nil)))
+    assertEquals(errors.map(_.takeWhile(_ != ':')),
+      List("scalaVersion", "scalaCompilerClasspath", "scalaLibraryClasspath", "compilerBridge", "scalacOptions", "sources"))
+  }
+
+  test("Scala mode requires the toolchain even without Scala sources") {
+    val params = valid.copy(sources = Nil, scalaLibraryClasspath = None, compilerBridge = None)
+    assertEquals(Validation.compile(params), List("scalaLibraryClasspath: must be an array", "compilerBridge: required"))
   }
