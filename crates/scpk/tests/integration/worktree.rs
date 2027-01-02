@@ -657,6 +657,9 @@ fn explicit_seed_preserves_checkout_state_and_refuses_foreign_or_busy_sources() 
     for bad in [&other, &target, &source.join("nested")] {
         scpk_plain(&root, daemon.path()).args(["--json", "worktree", "seed", "--from"]).arg(bad).assert().code(2);
     }
+    fs::create_dir(root.join("child")).unwrap();
+    scpk_plain(&root.join("child"), daemon.path()).args(["worktree", "seed", "--require-root"]).assert().code(2);
+    assert!(!root.join(".scpk").exists());
     assert_eq!(run(&["seed"])["outcome"], "noOutputs");
     let src = source.join("nested");
     let variant = src.join(".scpk/out/lib@jvm");
@@ -680,6 +683,7 @@ fn explicit_seed_preserves_checkout_state_and_refuses_foreign_or_busy_sources() 
         std::os::unix::fs::symlink("/not-portable", &link).unwrap();
         scpk_plain(&root, daemon.path()).args(["--json", "worktree", "seed", "--from"]).arg(&source).assert().code(1);
         assert!(!root.join(".scpk/out/lib@jvm").exists());
+        assert_eq!(run(&["seed"])["outcome"], "noOutputs");
         fs::remove_file(link).unwrap();
     }
     let result = run(&["seed"]);

@@ -8,7 +8,7 @@ For `worktree add` with [application packages](/cli/package#runnable-application
 
 Use `scpk worktree ls --json` to [list checkouts](https://github.com/crateandjar/scpk/blob/main/schema/api/worktree-ls/v1.json) including branches, detached commits, missing entries and available seed records. Seed metadata records the last known source for a path. It can be absent for worktrees created by Git or IDEA.
 
-From a checkout created by Git or IDEA, run `scpk worktree seed` to reuse outputs from the closest built sibling by Git commit distance. Use `--from` with the root of another registered worktree of the same repository to choose a source. Both worktrees must contain the workspace at the same relative path. Only reuse builds from sources you trust.
+From a checkout created by Git or IDEA, run `scpk worktree seed` to reuse outputs from the closest built sibling by Git commit distance. Use `--from` with the root of another registered worktree of the same repository to choose a source. Both worktrees must contain the workspace at the same relative path. Only reuse builds from sources you trust. Clients can pass `--require-root` to refuse any enclosing workspace if the destination manifest disappears.
 
 The command takes both workspace locks without waiting. The destination `.scpk/out` must be empty apart from its lock. The command stages compiler products, resources, fingerprints and Zinc analysis, using copy-on-write when possible. It leaves packages, IDE markers, Git branches and other checkout state alone. It never creates or removes a worktree.
 
@@ -97,6 +97,7 @@ Usage: scpk worktree seed [OPTIONS]
 
 Options:
   -C, --dir <DIR>          Run as if started in this directory
+      --require-root       Refuse to walk up to an enclosing workspace when a client specifies the exact destination
       --from <WORKTREE>    Choose a sibling Git worktree root instead of the nearest build
       --json               Machine-readable JSON output (including errors)
       --no-daemon          Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)

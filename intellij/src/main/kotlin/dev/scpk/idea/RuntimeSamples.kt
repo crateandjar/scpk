@@ -52,7 +52,7 @@ internal class WorkerHistory {
 
     fun render(sample: Sample) = buildString {
         if (!sample.sharedSupported) {
-            append("This platform uses foreground workers only. Windows has no shared daemon.")
+            append("This platform uses foreground workers only, as on Windows.")
             return@buildString
         }
         val time = Instant.ofEpochSecond(sample.timestampEpochSecs).atZone(ZoneId.systemDefault())
@@ -103,7 +103,8 @@ internal class RuntimeSamples : Disposable {
         val key = sampleKey(observer.project.service<Workspace>().executable, observer.root)
         val stream = streams.getOrPut(key) { Stream(key.first) }
         stream.observers.add(observer)
-        stream.last?.let(observer.receive) ?: stream.poll()
+        stream.last?.let(observer.receive)
+        stream.startIfIdle()
         return {
             stream.observers.remove(observer)
             if (stream.observers.isEmpty()) {
@@ -136,7 +137,9 @@ internal class RuntimeSamples : Disposable {
         private fun valid(o: Observer) = !o.project.isDisposed && TrustedProjects.isProjectTrusted(o.project) &&
             o.project.service<Workspace>().executable == executable
 
-        fun poll() {
+        fun startIfIdle() { if (!timer.isRunning) poll() }
+
+        private fun poll() {
             if (stopped || pending) return
             val source = observers.firstOrNull(::valid) ?: return
             pending = true

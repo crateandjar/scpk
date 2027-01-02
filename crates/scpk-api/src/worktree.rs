@@ -27,6 +27,6 @@ pub fn list(start: &Path) -> Result<Inventory, CommandError> {
     worktree::list(start).map_err(command_error)
 }
 
-pub fn seed(start: &Path, from: Option<&Path>) -> Result<SeedResult, CommandError> {
-    worktree::seed(start, from).map_err(command_error)
+pub fn seed(start: &Path, from: Option<&Path>, require_root: bool) -> Result<SeedResult, CommandError> {
+    worktree::seed(start, from, require_root).map_err(command_error)
 }

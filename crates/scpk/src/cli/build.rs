@@ -319,8 +319,8 @@ pub(super) fn worktree(start: &Path, json: bool, action: WorktreeAction) -> Resu
             }
             Ok(())
         }
-        WorktreeAction::Seed { from } => {
-            let report = worktree::seed(start, from.as_deref()).map_err(Failure::Report)?;
+        WorktreeAction::Seed { from, require_root } => {
+            let report = worktree::seed(start, from.as_deref(), require_root).map_err(Failure::Report)?;
             if json {
                 render::print_json(&report)?;
             } else {

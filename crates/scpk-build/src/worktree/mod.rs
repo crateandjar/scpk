@@ -404,7 +404,7 @@ fn nearest_source(
             continue;
         }
         let out_dir = out_dir_for(&wt_path, rel_ws);
-        if !eligible(&wt_path, &out_dir) {
+        if !out_dir.is_dir() {
             continue;
         }
         let distance =
@@ -413,7 +413,7 @@ fn nearest_source(
         candidates.push((distance, not_current, wt_path, out_dir));
     }
     candidates.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
-    candidates.into_iter().next().map(|(_, _, wt, out)| (wt, out))
+    candidates.into_iter().find(|(_, _, wt, out)| eligible(wt, out)).map(|(_, _, wt, out)| (wt, out))
 }
 
 /// Returns true if `dir` exists and contains at least one seedable file.
@@ -422,24 +422,34 @@ fn has_seedable_outputs(dir: &Path) -> bool {
 }
 
 fn has_seedable_files(out: &Path, dir: &Path, portable: bool) -> bool {
-    let Ok(entries) = fs::read_dir(dir) else { return false };
-    for entry in entries.flatten() {
-        let Ok(ft) = entry.file_type() else { continue };
+    seedable_files(out, dir, portable).unwrap_or(false)
+}
+
+// In portable mode inspect the whole candidate before choosing it. A single
+// symlink anywhere among compiler products would invalidate the staged copy.
+fn seedable_files(out: &Path, dir: &Path, portable: bool) -> io::Result<bool> {
+    let mut found = false;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let ft = entry.file_type()?;
         if portable {
             if !cow::portable_entry(out, &entry.path(), ft) {
                 continue;
             }
+            if !ft.is_file() && !ft.is_dir() {
+                return Err(io::Error::other("non-portable compiler output"));
+            }
         } else if should_skip_entry(out, &entry) {
             continue;
         }
-        if ft.is_file() {
-            return true;
-        }
-        if ft.is_dir() && has_seedable_files(out, &entry.path(), portable) {
-            return true;
+        if ft.is_file() || (ft.is_dir() && seedable_files(out, &entry.path(), portable)?) {
+            if !portable {
+                return Ok(true);
+            }
+            found = true;
         }
     }
-    false
+    Ok(found)
 }
 
 // -----------------------------------------------------------------------------------------------

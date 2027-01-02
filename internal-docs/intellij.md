@@ -142,7 +142,7 @@ Test compatible evictions, missing schemes, explicit overrides, separate main/te
 
 **Integration baseline.** Exercise the native and disabled-Git sandbox tests and Plugin Verifier on each supported IDE version, starting with IDEA 2026.3.2 build 263.9005.84.
 
-The optional `dev.scpk.idea.git` content module registers the creation checkbox via `Git4Idea.worktreeSettingsPanelProvider` and reads each repository’s working tree holder. The public `Git.Show.WorkingTrees` toolbar action delegates switching and management to IDEA. The CLI supplies seed metadata and remains usable without Git4Idea. Both the native checkbox and the trusted existing-checkout action call `scpk worktree seed` once per confirmation. See [Runtime and worktrees](../docs/ide/intellij.md#runtime-and-worktrees).
+The optional `dev.scpk.idea.git` content module registers the creation checkbox via `Git4Idea.worktreeSettingsPanelProvider` and discovers Git roots from project content roots. The sandbox exposed the working tree holder, but Plugin Verifier could not resolve its repository superclass. Use the CLI inventory across those roots to include seed records and externally created worktrees. The public `Git.Show.WorkingTrees` toolbar action delegates switching and management to IDEA. The CLI supplies seed metadata and remains usable without Git4Idea. Both the native checkbox and the trusted existing-checkout action call `scpk worktree seed` once per confirmation. See [Runtime and worktrees](../docs/ide/intellij.md#runtime-and-worktrees).
 
 ## Other workflows worth prototyping
 

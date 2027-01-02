@@ -16,7 +16,7 @@ class RuntimeSandboxTest : HeavyPlatformTestCase() {
             assertNotNull(ActionManager.getInstance().getAction("Git.Show.WorkingTrees"))
             val ep = ExtensionPointName.create<Any>("Git4Idea.worktreeSettingsPanelProvider")
             assertTrue(ep.extensionList.any { it.javaClass.name == "dev.scpk.idea.git.ReusePanel" })
-            val query = ApplicationManager.getApplication().executeOnPooledThread(java.util.concurrent.Callable { native!!.inventory() })
+            val query = ApplicationManager.getApplication().executeOnPooledThread(java.util.concurrent.Callable { native!!.roots() })
             waitWithEventsDispatching("Read Git repository inventory", { query.isDone }, 15)
             assertNotNull(query.get())
         }
@@ -25,6 +25,23 @@ class RuntimeSandboxTest : HeavyPlatformTestCase() {
         panel.bind()
         assertEquals(0, ApplicationManager.getApplication().service<RuntimeSamples>().activeCount)
         panel.dispose()
+    }
+
+    fun testAliasAndNestedCheckoutUseOnlyTheOpenedInventory() {
+        val tmp = createTempDir("nested runtime").toPath().toRealPath()
+        val nested = java.nio.file.Files.createDirectory(tmp.resolve("repo"))
+        val alias = java.nio.file.Files.createSymbolicLink(tmp.resolve("alias"), nested)
+        fun report(path: java.nio.file.Path) = """{"schemaVersion":1,"current":"$path",
+            "worktrees":[{"path":"$path","branch":"main","stale":false}]}"""
+        val view = runtimeTrees(alias, setOf(tmp, nested)) { report(it) }
+        assertEquals(nested, view.current?.path)
+        assertEquals(2, view.rows.size)
+        val failed = runtimeTrees(alias, setOf(tmp)) {
+            if (it == nested) error("not available")
+            report(it)
+        }
+        assertNull(failed.current)
+        assertEquals(tmp, failed.rows.single().path)
     }
 
     fun testTwoVisibleObserversShareOneProcessUntilHidden() {

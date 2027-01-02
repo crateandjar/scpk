@@ -19,6 +19,32 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import javax.swing.*
 
+internal data class RuntimeTrees(val rows: List<TreeInfo>, val current: TreeInfo?, val issue: String?)
+
+/** Resolve aliases off the EDT. Only the query from the opened workspace identifies its checkout. */
+internal fun runtimeTrees(base: Path, roots: Set<Path>, read: (Path) -> String): RuntimeTrees {
+    val opened = base.toRealPath()
+    var current: TreeInfo? = null
+    var issue: String? = null
+    val rows = mutableListOf<TreeInfo>()
+    fun inspect(root: Path) {
+        runCatching {
+            val json = read(root)
+            val entries = inventory(json)
+            if (root == opened) {
+                val path = Path.of(versioned(json)["current"].asString)
+                current = entries.firstOrNull { it.path == path && opened.startsWith(path) }
+            }
+            rows.addAll(entries)
+        }.onFailure { if (issue == null) issue = safeMessage(it.message ?: "Checkout inventory unavailable") }
+    }
+    // A nested repository may be missing from IDEA's roots. Never infer current from a parent.
+    inspect(opened)
+    roots.map { runCatching { it.toRealPath() }.getOrDefault(it) }.distinct()
+        .filter { it != opened && it != current?.path }.forEach(::inspect)
+    return RuntimeTrees(rows.distinctBy { it.path }, current, issue)
+}
+
 internal class RuntimePanel(private val project: Project, private val base: Path) : JPanel(BorderLayout()), Disposable {
     private val app = ApplicationManager.getApplication()
     private val metrics = output()
@@ -26,6 +52,7 @@ internal class RuntimePanel(private val project: Project, private val base: Path
     private val diagnostics = output().apply { rows = 3 }
     private val trees = JComboBox<TreeInfo>()
     private var inventory = emptyList<TreeInfo>()
+    private var current: TreeInfo? = null
     private var workers = emptyList<Worker>()
     private var issue: String? = null
     private var subscription: (() -> Unit)? = null
@@ -75,6 +102,7 @@ internal class RuntimePanel(private val project: Project, private val base: Path
         executable = key
         workers = emptyList()
         inventory = emptyList()
+        current = null
         trees.model = DefaultComboBoxModel()
         diagnostics.text = ""
         issue = null
@@ -96,7 +124,7 @@ internal class RuntimePanel(private val project: Project, private val base: Path
         val tree = selected()
         refresh.isEnabled = executable != null && !loading
         reveal.isEnabled = tree != null && !tree.stale
-        reuse.isEnabled = executable != null && !seeding && !loading && inventory.any { !it.stale && base.startsWith(it.path) }
+        reuse.isEnabled = executable != null && !seeding && !loading && current?.stale == false
         details.text = buildString {
             val live = inventory.count { !it.stale }
             appendLine("$live live worktrees · ${inventory.size - live} missing")
@@ -112,7 +140,7 @@ internal class RuntimePanel(private val project: Project, private val base: Path
 
     private fun read(root: Path, args: List<String>, token: Int): String {
         check(generation == token)
-        val handler = CapturingProcessHandler(command(project, root, args + "--json"))
+        val handler = CapturingProcessHandler(command(project, base, listOf("-C", root.toString()) + args + "--json"))
         readers.add(handler)
         try {
             if (generation != token) handler.destroyProcess()
@@ -132,19 +160,8 @@ internal class RuntimePanel(private val project: Project, private val base: Path
         val token = generation
         app.executeOnPooledThread {
             val result = runCatching {
-                val native = runCatching { project.getService(NativeTrees::class.java)?.inventory() }.getOrNull().orEmpty()
-                val roots = native.keys.toMutableSet()
-                // The opened root may itself be a nested repository that IDEA
-                // has not discovered yet.
-                roots.add(base)
-                val errors = mutableListOf<String>()
-                val rows = roots.flatMap { root ->
-                    runCatching { inventory(read(root, listOf("worktree", "ls"), token)) }.getOrElse { e ->
-                        errors.add(safeMessage(e.message ?: "Checkout inventory unavailable"))
-                        native[root].orEmpty()
-                    }
-                }.distinctBy { it.path }
-                rows to errors.firstOrNull()
+                val roots = runCatching { project.getService(NativeTrees::class.java)?.roots() }.getOrNull().orEmpty()
+                runtimeTrees(base, roots) { root -> read(root, listOf("worktree", "ls"), token) }
             }
             val health = runCatching {
                 val obj = JsonParser.parseString(read(base, listOf("doctor"), token)).asJsonObject
@@ -154,13 +171,14 @@ internal class RuntimePanel(private val project: Project, private val base: Path
             }.getOrElse { safeMessage(it.message ?: "Doctor unavailable") }
             app.invokeLater {
                 if (closed || generation != token || project.isDisposed) return@invokeLater
-                val prior = selected()?.path
+                val data = result.getOrNull()
+                val prior = selected()?.path?.takeIf { current?.path == data?.current?.path }
                 loading = false
-                inventory = result.getOrNull()?.first.orEmpty()
-                issue = result.getOrNull()?.second ?: result.exceptionOrNull()?.let { safeMessage(it.message.orEmpty()) }
+                inventory = data?.rows.orEmpty()
+                current = data?.current
+                issue = data?.issue ?: result.exceptionOrNull()?.let { safeMessage(it.message.orEmpty()) }
                 trees.model = DefaultComboBoxModel(inventory.toTypedArray())
-                trees.selectedItem = inventory.find { it.path == prior } ?: inventory.filter { base.startsWith(it.path) }
-                    .maxByOrNull { it.path.nameCount } ?: inventory.firstOrNull()
+                trees.selectedItem = inventory.find { it.path == prior } ?: current ?: inventory.firstOrNull()
                 if (!seeding) diagnostics.text = health
                 describe()
             }
@@ -169,10 +187,11 @@ internal class RuntimePanel(private val project: Project, private val base: Path
 
     private fun reuse() {
         val token = generation
-        if (seeding || Messages.showYesNoDialog(project,
+        val checkout = current?.takeUnless { it.stale } ?: return
+        if (seeding || loading || Messages.showYesNoDialog(project,
                 "Reuse compiler outputs in $base from the nearest sibling with a build? Existing outputs are preserved.",
                 "Reuse scpk Build Outputs", Messages.getQuestionIcon()) != Messages.YES ||
-            token != generation || !TrustedProjects.isProjectTrusted(project)) return
+            token != generation || loading || current != checkout || !TrustedProjects.isProjectTrusted(project)) return
         seeding = true
         diagnostics.text = "Checking sibling builds…"
         describe()

@@ -8,7 +8,7 @@ import com.intellij.notification.NotificationType
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.dsl.builder.Panel
-import git4idea.repo.GitRepositoryManager
+import com.intellij.openapi.roots.ProjectRootManager
 import git4idea.workingTrees.GitWorktreeConfigCopyContext
 import git4idea.workingTrees.dialog.GitWorktreeSettingsPanelHandle
 import git4idea.workingTrees.dialog.GitWorktreeSettingsPanelProvider
@@ -20,10 +20,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Only loaded when the bundled Git plugin is enabled. */
 internal class GitTrees(private val project: Project) : NativeTrees {
-    override fun inventory() = GitRepositoryManager.getInstance(project).repositories.associate { repo ->
-        repo.root.toNioPath() to repo.workingTreeHolder.getWorkingTrees().map { wt ->
-            TreeInfo(Path.of(wt.path.path), wt.currentBranch?.name, wt.headHash, wt.isPrunable)
+    override fun roots(): Set<Path> {
+        val roots = com.intellij.openapi.application.ReadAction.computeBlocking<List<Path>, RuntimeException> {
+            ProjectRootManager.getInstance(project).contentRoots.filter { it.isInLocalFileSystem }.map { it.toNioPath() }
         }
+        return roots.mapNotNull { path ->
+            generateSequence(path) { it.parent }.firstOrNull { it.resolve(".git").toFile().exists() }
+        }.toSet()
     }
 }
 

@@ -5,7 +5,7 @@ import com.intellij.openapi.project.Project
 import java.nio.file.Path
 
 internal interface NativeTrees {
-    fun inventory(): Map<Path, List<TreeInfo>>
+    fun roots(): Set<Path>
 }
 
 internal data class TreeInfo(val path: Path, val branch: String?, val head: String?, val stale: Boolean,
@@ -43,12 +43,13 @@ internal fun seedDestination(base: Path, source: Path, target: Path): Path {
 // Never execute from a newly created checkout. Resolve the CLI in the trusted
 // project and let scpk check the Git registration, source and build locks.
 internal fun seedOnce(project: Project, base: Path, dest: Path, source: Path?): String {
-    val args = listOf("-C", dest.toString(), "worktree", "seed", "--json") +
+    val destination = dest.toRealPath()
+    val args = listOf("-C", destination.toString(), "worktree", "seed", "--require-root", "--json") +
         (source?.let { listOf("--from", it.toString()) } ?: emptyList())
     val output = CapturingProcessHandler(command(project, base, args)).runProcess()
     check(output.exitCode == 0) { failure(output.stdout, output.stderr) }
     val report = versioned(output.stdout)
-    check(Path.of(report["workspace"].asString).toRealPath() == dest.toRealPath()) { "Unexpected seed destination" }
+    check(Path.of(report["workspace"].asString).toRealPath() == destination) { "Unexpected seed destination" }
     val seed = report["seed"].asJsonObject
     return when (report["outcome"].asString) {
         "seeded" -> "Reused ${seed["files"].asInt} files from ${seed["source"].asString} (${seed["mode"].asString})."

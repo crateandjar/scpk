@@ -120,11 +120,14 @@ fn try_build_lock(root: &Path) -> Result<Option<fs::File>, WorktreeError> {
     crate::compile::workspace_lock_unless(root, &AtomicBool::new(true)).map_err(|e| Command(e.to_string()))
 }
 
-pub fn seed(start: &Path, from: Option<&Path>) -> Result<SeedResult, WorktreeError> {
+pub fn seed(start: &Path, from: Option<&Path>, require_root: bool) -> Result<SeedResult, WorktreeError> {
     let current = git_toplevel(start)?;
     let common = git_common_dir(start)?;
     let (root, _) = scpk_model::workspace::find_root(start).map_err(|e| Usage(e.to_string()))?;
     let root = fs_util::without_verbatim_prefix(root);
+    if require_root && canonical_clean(start).map_err(failure)? != root {
+        return Err(Usage(format!("expected the workspace root at {}", start.display())));
+    }
     let rel =
         root.strip_prefix(&current).map_err(|_| Usage("workspace must be inside the current Git checkout".into()))?;
     let existing = git_worktrees(start)?;

@@ -528,6 +528,9 @@ pub(super) enum WorktreeAction {
     Ls,
     /// Reuse portable compiler outputs in the current empty checkout.
     Seed {
+        /// Refuse to walk up to an enclosing workspace when a client specifies the exact destination.
+        #[arg(long)]
+        require_root: bool,
         /// Choose a sibling Git worktree root instead of the nearest build.
         #[arg(long, value_name = "WORKTREE")]
         from: Option<PathBuf>,
