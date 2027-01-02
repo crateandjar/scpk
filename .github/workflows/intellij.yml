@@ -33,8 +33,11 @@ jobs:
         with:
           install_args: rust mr-boxington java
           cache_save: ${{ github.event_name == 'push' }}
+      - name: Build JVM helpers for the debugger and test runner
+        run: mise run worker
       - name: Build the matching CLI
         env:
+          SCPK_EMBED_HELPERS_DIR: ${{ github.workspace }}/worker/target/embed-helpers
           CARGO_PROFILE_DEV_DEBUG: 0
           CARGO_INCREMENTAL: 0
         run: cargo build --locked -p scpk

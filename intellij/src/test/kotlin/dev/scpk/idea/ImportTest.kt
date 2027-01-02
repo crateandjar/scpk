@@ -69,6 +69,11 @@ class ImportTest : HeavyPlatformTestCase() {
         assertTrue(model.sdks.getValue("3.9.0").bridge!!.contains("scala3-sbt-bridge"))
         assertTrue("-deprecation" in model.modules.first { it.name == "app" }.scalac)
         val alt = model.variants.first { !it.primary }
+        val shared = dir.resolve("modules/util/src/main/scala/util/Greeting.scala").toPath()
+        val runnable = model.actions(dir.toPath(), shared, "util.Example", null, true)
+        assertTrue(runnable.any { it.target == alt.id && it.debug })
+        assertEquals(listOf("compile", "--tests", "app@jvm-3"), model.buildArguments(listOf("app"), true))
+        assertEquals(listOf("compile", "app@jvm-3"), model.buildArguments(listOf("app"), false))
         assertEquals(listOf("test", "util@jvm-2.13"), Task.TEST.arguments(model, alt))
         val configProcess = ProcessBuilder(workspace.executable, "config", "app@jvm-3", alt.id, "--json")
             .directory(dir).start()

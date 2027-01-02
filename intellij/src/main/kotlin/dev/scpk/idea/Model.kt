@@ -7,7 +7,7 @@ import java.nio.file.Path
 data class Target(
     val id: String, val module: String, val platform: String, val scala: String?,
     val primary: Boolean, val hasTests: Boolean, val mainClass: String?, val testDirs: List<String>,
-    val hasBoms: Boolean? = null
+    val hasBoms: Boolean? = null, val mainDirs: List<String>? = null
 ) {
     val scalaBinary: String? get() = scala?.let {
         if (it.startsWith("3.")) "3" else it.split('.').take(2).joinToString(".")

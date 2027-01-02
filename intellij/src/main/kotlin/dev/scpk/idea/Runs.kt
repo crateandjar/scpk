@@ -5,9 +5,6 @@ import com.intellij.execution.ProgramRunnerUtil
 import com.intellij.execution.RunManager
 import com.intellij.execution.configurations.*
 import com.intellij.execution.executors.DefaultRunExecutor
-import com.intellij.execution.filters.RegexpFilter
-import com.intellij.execution.process.KillableColoredProcessHandler
-import com.intellij.execution.process.ProcessTerminatedListener
 import com.intellij.execution.runners.ExecutionEnvironment
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.options.SettingsEditor
@@ -65,44 +62,27 @@ class ScpkRun(project: Project, factory: ConfigurationFactory, name: String) :
         }
     }
 
-    override fun getState(executor: Executor, environment: ExecutionEnvironment) = object : CommandLineState(environment) {
-        init {
-            addConsoleFilters(RegexpFilter(project, "${RegexpFilter.FILE_PATH_MACROS}:${RegexpFilter.LINE_MACROS}:${RegexpFilter.COLUMN_MACROS}"))
-        }
-        override fun startProcess(): KillableColoredProcessHandler {
-            val root = Path.of(project.basePath!!).resolve(directory).normalize()
-            val cli = command(project, root, ParametersListUtil.parse(arguments)).withEnvironment(variables.envs)
-            if (!variables.isPassParentEnvs) cli.withParentEnvironmentType(GeneralCommandLine.ParentEnvironmentType.NONE)
-            val handler = KillableColoredProcessHandler(cli)
-            val workspace = project.getService(Workspace::class.java)
-            val label = safeMessage(name)
-            handler.addProcessListener(object : com.intellij.execution.process.ProcessListener {
-                override fun processTerminated(event: com.intellij.execution.process.ProcessEvent) {
-                    if (!project.isDisposed) {
-                        workspace.lastBuild = "$label  ·  exit ${event.exitCode}"
-                        workspace.update()
-                    }
-                }
-            })
-            ProcessTerminatedListener.attach(handler)
-            return handler
-        }
-    }
+    override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState = ScpkState(this, environment)
 }
 
-internal fun launch(project: Project, root: Path, args: List<String>, save: Boolean) {
+internal fun launch(project: Project, root: Path, args: List<String>, save: Boolean,
+                    variables: com.intellij.execution.configuration.EnvironmentVariablesData = com.intellij.execution.configuration.EnvironmentVariablesData.DEFAULT,
+                    debug: Boolean = false) {
     checkTrusted(project)
     val manager = RunManager.getInstance(project)
-    val settings = manager.createConfiguration("scpk " + args.joinToString(" "), ScpkType::class.java)
+    val title = if ("--ide-case" in args) "scpk test " + args.drop(args.indexOf("--ide-case") + 1).take(3).joinToString(" ")
+        else "scpk " + args.joinToString(" ")
+    val settings = manager.createConfiguration(safeMessage(title), ScpkType::class.java)
     val run = settings.configuration as ScpkRun
     run.directory = Path.of(project.basePath!!).relativize(root).toString().ifEmpty { "." }
+    run.variables = variables
     run.arguments = ParametersListUtil.join(args)
     run.beforeRunTasks = emptyList()
     if (save) {
         manager.addConfiguration(settings)
         manager.selectedConfiguration = settings
     } else {
-        ProgramRunnerUtil.executeConfiguration(settings, DefaultRunExecutor.getRunExecutorInstance())
+        ProgramRunnerUtil.executeConfiguration(settings, if (debug) com.intellij.execution.executors.DefaultDebugExecutor.getDebugExecutorInstance() else DefaultRunExecutor.getRunExecutorInstance())
     }
 }
 
@@ -120,7 +100,7 @@ internal enum class Task(private val label: String, private val command: String,
     fun supported(target: Target, capabilities: List<String>?): Boolean {
         val capability = if (this == COMPILE_TESTS) "compile-tests" else command
         if (capabilities != null && capability !in capabilities) return false
-        if (command == "package" && target.platform != "jvm") return false
+        if (target.platform != "jvm") return false
         return when (this) {
             TEST -> target.hasTests
             RUN, APPLICATION -> target.mainClass != null

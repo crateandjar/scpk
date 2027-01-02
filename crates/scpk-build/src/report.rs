@@ -132,6 +132,10 @@ pub enum Event {
     },
     #[serde(rename = "diagnostic")]
     Diagnostic(Diagnostic),
+    #[serde(rename = "test.suite.start")]
+    SuiteStart { task: String, suite: String },
+    #[serde(rename = "test.suite.end", rename_all = "camelCase")]
+    SuiteEnd { task: String, suite: String, duration_ms: Option<u64> },
     #[serde(rename = "test.case")]
     TestCase(TestCase),
     #[serde(rename = "log")]

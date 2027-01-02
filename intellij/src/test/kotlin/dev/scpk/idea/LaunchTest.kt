@@ -1,0 +1,89 @@
+package dev.scpk.idea
+
+import com.intellij.debugger.ui.breakpoints.JavaLineBreakpointType
+import com.intellij.execution.testframework.sm.runner.ui.SMTRunnerConsoleView
+import com.intellij.openapi.application.WriteAction
+import com.intellij.openapi.components.service
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.testFramework.HeavyPlatformTestCase
+import com.intellij.testFramework.PlatformTestUtil.waitWithEventsDispatching
+import com.intellij.xdebugger.XDebuggerManager
+import com.intellij.xdebugger.XDebuggerUtil
+
+class LaunchTest : HeavyPlatformTestCase() {
+    fun testDebuggerAndForkedTests() {
+        val dir = createTempDir("scpk launch")
+        dir.resolve("scpk.yaml").writeText("name: sample\nscala: 3.9.0\nmainClass: Probe\ntestDependencies:\n  org.scalameta::munit: 1.2.1\n")
+        val main = dir.resolve("src/main/java/Probe.java")
+        main.parentFile.mkdirs()
+        main.writeText("""
+            public class Probe {
+              public static void main(String[] args) {
+                System.out.println("break here");
+              }
+            }
+        """.trimIndent())
+        val suite = dir.resolve("src/test/scala/ProbeSuite.scala")
+        suite.parentFile.mkdirs()
+        suite.writeText("""
+            class ProbeSuite extends munit.FunSuite:
+              test("probe") { Probe.main(Array.empty[String]) }
+              test("other") { fail("should not run") }
+        """.trimIndent())
+        synchronizeTempDirVfs(dir.toPath())
+        val workspace = project.service<Workspace>()
+        workspace.executable = System.getProperty("scpk.bin")
+        workspace.sync(dir.toPath())
+        waitWithEventsDispatching("Sync", { !workspace.busy && (workspace.model != null || workspace.error != null) }, 40)
+        val model = workspace.model ?: error(workspace.error ?: "sync failed")
+        val id = model.variants.single().id
+        val file = LocalFileSystem.getInstance().findFileByIoFile(main)!!
+        val module = com.intellij.openapi.module.ModuleManager.getInstance(project).findModuleByName("sample")!!
+        val task = com.intellij.task.ProjectTaskManager.getInstance(project).build(module)
+        var built: Boolean? = null
+        task.onSuccess { built = !it.hasErrors() && !it.isAborted }
+        waitWithEventsDispatching("Delegate Build Module", { built != null }, 60)
+        assertEquals(true, built)
+        assertTrue(dir.resolve(".scpk/out/$id").isDirectory)
+        assertFalse(dir.resolve(".scpk/idea-out/$id").exists())
+        val psi = com.intellij.psi.PsiManager.getInstance(project)
+        for ((source, text) in listOf(main to "main(", suite to "ProbeSuite", suite to "\"probe\"")) {
+            val element = psi.findFile(LocalFileSystem.getInstance().findFileByIoFile(source)!!)!!
+                .findElementAt(source.readText().indexOf(text))!!
+            assertNotNull("Missing gutter for $text on $element under ${element.parent.javaClass} with ${model.variants.first().testDirs}", Gutter().getLineMarkerInfo(element))
+        }
+        val debugger = XDebuggerManager.getInstance(project)
+        val type = XDebuggerUtil.getInstance().findBreakpointType(JavaLineBreakpointType::class.java)
+        val breakpoint = WriteAction.computeAndWait<com.intellij.xdebugger.breakpoints.XLineBreakpoint<*>, RuntimeException> {
+            debugger.breakpointManager.addLineBreakpoint(type, file.url, 2, type.createBreakpointProperties(file, 2))
+        }
+        try {
+            val test = listOf("test", "--ide-case", id, "ProbeSuite", "probe", "--timeout", "60")
+            for (args in listOf(listOf("run", id, "--main", "Probe"), test)) {
+                launch(project, dir.toPath(), args, false, debug = true)
+                waitWithEventsDispatching("Hit breakpoint in $args, last build ${workspace.lastBuild}", {
+                    debugger.debugSessions.any { it.isSuspended } || workspace.lastBuild != null
+                }, 55)
+                val session = debugger.debugSessions.singleOrNull { it.isSuspended }
+                    ?: error("Did not suspend for $args. ${workspace.lastBuild}")
+                val handler = session.debugProcess.processHandler
+                val console = session.runContentDescriptor.executionConsole
+                session.resume()
+                waitWithEventsDispatching("Exit debug process", { handler.isProcessTerminated }, 30)
+                assertEquals(0, handler.exitCode)
+                if (args == test) {
+                    val tree = (console as SMTRunnerConsoleView).resultsViewer.testsRootNode
+                    waitWithEventsDispatching("Populate test tree", { tree.allTests.any { it.name == "probe" } }, 10)
+                    val leaf = tree.allTests.single { it.name == "probe" }
+                    assertEquals("ProbeSuite", leaf.parent.name)
+                    assertEquals(id, leaf.parent.parent.name)
+                    assertTrue(leaf.isPassed)
+                }
+                workspace.lastBuild = null
+            }
+        } finally {
+            debugger.debugSessions.forEach { it.stop() }
+            WriteAction.run<RuntimeException> { debugger.breakpointManager.removeBreakpoint(breakpoint) }
+        }
+    }
+}

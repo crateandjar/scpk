@@ -475,7 +475,10 @@ fn fork_runner(
                     reporter.emit(Event::TestCase(case));
                 }
                 TestEvent::Log { level, message } => reporter.emit(Event::Log { task: task.clone(), level, message }),
-                TestEvent::SuiteStart { .. } | TestEvent::SuiteEnd { .. } => {}
+                TestEvent::SuiteStart { suite } => reporter.emit(Event::SuiteStart { task: task.clone(), suite }),
+                TestEvent::SuiteEnd { suite, duration_ms } => {
+                    reporter.emit(Event::SuiteEnd { task: task.clone(), suite, duration_ms })
+                }
             }
         }
     };

@@ -16,6 +16,22 @@ Use Go to Declaration on `workspace:*` and catalog values in linked YAML files. 
 
 Linking writes `.scpk/intellij-linked` after successful IDEA import. While the marker is present, terminal installs skip IDEA XML refresh and `scpk ide idea` refuses to generate files, even with `--force`. Existing XML files remain on disk. Choose **Unlink** before switching back to XML generation. If the plugin is unavailable, disable it and run `scpk ide unlink` in that checkout.
 
+### Build, test and debug
+
+In a linked project, **Build Project** and **Build Module** use incremental scpk compilation of the indexed JVM variants. IDEA's request determines whether to include tests. For explicit control use **Compile** or **Compile tests** in the scpk window. Open **Build** to follow tasks, jump to compiler diagnostics or stop the invocation. Rebuild, file-only compilation and mixed main-only and test requests are unsupported. Use `scpk clean` followed by a build if you need a clean compilation.
+
+Use the scpk gutter icon beside a main method, test class, JUnit 4 method or literal Scala `test("…")` to choose **Run** or **Debug** and a JVM variant that includes that source. A shared source can offer several variants even though IDEA indexes one. For other entry points, save a run configuration and edit its arguments, for example `run app@jvm-3 --main app.Main -- hello` or `test app@jvm-3 --suite app.MainSuite --test greets --timeout 120`. Debug one variant at a time. IDEA opens a loopback debugger connection. Leave `--debug` off when using the Debug button.
+
+The test console groups cases by target and suite. Double-click a failure with a known source location to jump to the assertion. **Rerun Failed scpk Cases** starts one invocation per failed target, suite and case, keeping the original filters, environment, JVM options and framework arguments. Case selection relies on the framework's support for test selectors. A missing match fails without retrying the entire suite. The CLI owns test working directories and locked classpaths. An explicit timeout includes time spent at breakpoints. The default test timeout is disabled while debugging.
+
+| Operation | JVM | Scala.js and Scala Native |
+| --- | --- | --- |
+| Inspect targets and settings | Yes | Yes, when present in the model |
+| Compile, test, debug, run and package through the plugin | Yes | Disabled |
+| Index sources | Primary variant | No dedicated JS or Native toolchain |
+
+Use the matching CLI for live events. Older models retain plain Run consoles. Update the CLI and reload before debugging or using delegated builds. Generated XML projects keep IDEA's own build settings.
+
 ### Runtime and worktrees
 
 Open **Runtime** in a trusted project. The top pane shows [shared daemon totals](/cli/daemon#read-only-snapshot) and the last 30 CPU, RSS and heap samples. Each line scales to its own peak. Sampling runs every five seconds while visible, shares a stream across windows using the same CLI and daemon environment, and backs off on errors. Closing the last visible tab drops its history. Worker totals can include other projects on this machine.

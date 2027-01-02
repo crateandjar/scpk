@@ -585,6 +585,12 @@
             "null"
           ]
         },
+        "mainDirs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "module": {
           "type": "string"
         },
