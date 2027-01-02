@@ -14,6 +14,7 @@ use crate::{fixture_lock, shared_daemon, support, test_cache};
 mod java;
 mod live;
 mod package;
+mod pipeline;
 
 /// Prerequisites of the daemon tests: also a platform the daemon runs on.
 fn daemon_prerequisites() -> bool {

@@ -63,6 +63,20 @@ Changed variants compile via Zinc `2.1.0` inside `compile-worker` (running on th
 
 For Scala 3, scpk sets `-sourceroot` to the workspace root so source paths stay consistent across directories and worker modes. To choose a different root, set `scalacOptions: [-sourceroot, src]`. Relative paths for this option resolve from the workspace root. The same setting controls the paths recorded in SemanticDB when enabled.
 
+### Scala JVM pipelining
+
+For a chain of Scala modules, try a build with pipelining enabled:
+
+```bash
+SCPK_PIPELINING=1 scpk compile
+```
+
+A dependent Scala compiler can start as soon as Zinc produces the upstream API, while the upstream compiler finishes generating bytecode. The build still waits for all required compiles to succeed before it runs tests, packages code or marks dependent outputs reusable. A late error can cancel work that has already started.
+
+This opt-in applies to Scala-only JVM main sources on both sides of an edge, with Scala **3.9.0**, at least two compile slots, and no main generators, compiler plugins or custom pickle options on those targets. Other tasks use completed outputs, including Java, mixed Scala/Java, test compilation and bytecode-consuming generators. Zinc can also decline early output, for example when a macro needs bytecode. Partial recompiles and cache hits use the normal completed classes.
+
+On a six-module chain, clean foreground builds averaged 3.89 s with pipelining and 5.03 s without. Peak memory rose about 15%. Small edits saw little change and unchanged builds took about 1 ms longer. Leave the variable unset to disable pipelining. Changing it alone leaves the no-op check intact.
+
 ### Packaging JVM artifacts
 
 Run [`scpk package`](/cli/package) to compile and package each selected JVM variant. For example, `scpk package core --sources --output-dir dist` writes the binary and source JARs for every Scala version of `core` into `dist/`.

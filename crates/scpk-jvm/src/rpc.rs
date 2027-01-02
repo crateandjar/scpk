@@ -73,7 +73,16 @@ pub mod compile {
         pub protocol_version: u64,
         pub worker_version: String,
         pub java_version: String,
+        #[serde(default)]
+        pub early_output: bool,
         pub pid: u64,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct EarlyOutput {
+        pub jar: PathBuf,
+        pub analysis_file: PathBuf,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +103,10 @@ pub mod compile {
             compiler_bridge: PathBuf,
             #[serde(default)]
             scalac_options: Vec<String>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            early_output: Option<EarlyOutput>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pending_analysis_file: Option<PathBuf>,
         },
     }
 
@@ -187,6 +200,8 @@ pub mod compile {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(tag = "t")]
     pub enum CompileEvent {
+        #[serde(rename = "compile.earlyOutput", rename_all = "camelCase")]
+        EarlyOutput { request_id: u64, target: String, success: bool },
         #[serde(rename = "compile.progress", rename_all = "camelCase")]
         Progress { request_id: u64, target: String, phase: String, units_done: u64, units_total: u64 },
         #[serde(rename = "diagnostic", rename_all = "camelCase")]
@@ -425,6 +440,7 @@ mod tests {
         assert_eq!(response.id, request.id);
         assert_eq!(response.result.protocol_version, init.protocol_version);
         assert_eq!(response.result.pid, 12345);
+        assert!(response.result.early_output);
 
         let params = compile::CompileParams {
             target: "core@jvm-3".into(),
@@ -433,6 +449,8 @@ mod tests {
                 scala_compiler_classpath: vec!["c.jar".into()],
                 scala_library_classpath: vec!["l.jar".into()],
                 compiler_bridge: "b.jar".into(),
+                early_output: None,
+                pending_analysis_file: None,
                 scalac_options: vec!["-Werror".into()],
             },
             sources: vec!["/a.scala".into()],
@@ -456,6 +474,13 @@ mod tests {
         assert_eq!(target, params.target);
         assert_eq!(message, "boom");
         assert!(actions.is_empty());
+
+        let ready: envelope::Notification<compile::CompileEvent> =
+            serde_json::from_value(fixture!("early-output")).unwrap();
+        assert_eq!(
+            ready.params,
+            compile::CompileEvent::EarlyOutput { request_id: request.id, target: params.target.clone(), success: true }
+        );
 
         let java = compile::CompileParams {
             target: "app@jvm#compile".into(),
@@ -510,6 +535,8 @@ mod tests {
                 scala_compiler_classpath: vec![PathBuf::from("/jars/scala3-compiler.jar")],
                 scala_library_classpath: vec![PathBuf::from("/jars/scala3-library.jar")],
                 compiler_bridge: PathBuf::from("/jars/scala3-sbt-bridge.jar"),
+                early_output: None,
+                pending_analysis_file: None,
                 scalac_options: vec!["-deprecation".into()],
             },
             sources: vec![PathBuf::from("/ws/src/Main.scala")],

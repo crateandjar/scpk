@@ -61,7 +61,7 @@ belong to. Unknown fields must be ignored by both sides (forward compatibility).
 `result`:
 
 ```json
-{"protocolVersion": 2, "workerVersion": "0.0.2", "javaVersion": "25.0.2", "pid": 12345}
+{"protocolVersion": 2, "workerVersion": "0.0.2", "javaVersion": "25.0.2", "pid": 12345, "earlyOutput": true}
 ```
 
 Both the foreground worker and each daemon connection require a successful v2 handshake before `compile`. A version mismatch returns `unsupported_protocol` and blocks compilation until a compatible handshake. The daemon key includes the protocol version. The test runner protocol is unchanged.
@@ -86,7 +86,9 @@ Both the foreground worker and each daemon connection require a successful v2 ha
 | `javacOptions` | string[]? | |
 | `javaHome` | string? | For javac; defaults to the worker's JVM. |
 | `rootPaths` | object? | Portable-analysis markers, e.g. `{"WS": "/abs/ws", "CACHE": "/abs/coursier/cache"}`. When present, analysis is written with paths relative to these roots (`${WS}/src/A.scala`); paths under no root stay absolute. Events always carry absolute paths. |
-| `upstreamAnalyses` | object[]? | `[{"classesDir": "/abs/core/classes", "analysisFile": "/abs/core/analysis.zip"}]`: one entry per workspace module whose classes dir is on `classpath`. `analysisFile` may not exist yet. The worker gives Zinc these analyses (as sbt does between projects), so an API change or a removed class upstream invalidates the sources that use it. Upstream must be compiled before its dependents, so its analysis matches its classes dir; an analysis whose classes dir or any recorded class file is missing is ignored. Without an entry, a classes dir is treated like a jar: its class files are compared by name, size and modification time. |
+| `earlyOutput` | object? | Scala producer only. Fresh absolute paths `{"jar": "/build/core.jar", "analysisFile": "/build/core.zip"}` for the immutable early snapshot. |
+| `pendingAnalysisFile` | string? | Scala consumer only. Fresh analysis path for speculative results awaiting confirmation. |
+| `upstreamAnalyses` | object[]? | `[{"classesDir": "/abs/core/classes", "analysisFile": "/abs/core/analysis.zip"}]`: one entry per workspace module whose classes dir is on `classpath`. `analysisFile` may not exist yet. The worker gives Zinc these analyses (as sbt does between projects), so an API change or a removed class upstream invalidates the sources that use it. Ordinary dependencies require completed outputs. For early inputs, `classesDir` names the snapshot JAR and `analysisFile` its trimmed analysis. For final inputs, an analysis whose classes dir or any recorded class file is missing is ignored. Without an entry, a classes dir is treated like a jar: its class files are compared by name, size and modification time. |
 
 Only Scala mode accepts `scalaVersion`, `scalaCompilerClasspath`, `scalaLibraryClasspath`, `compilerBridge` and `scalacOptions`. The first four are required in that mode. Java mode rejects these fields and non-`.java` sources before queueing. Both modes use the same Zinc incremental driver, upstream lookups, target locks and rollback.
 
@@ -121,6 +123,14 @@ fatal JVM error (`VirtualMachineError`: `InternalError`, `OutOfMemoryError` when
 `-XX:+ExitOnOutOfMemoryError` did not already end the JVM) is answered `crashed`, then the worker
 exits with status 3. The CLI does not replace the worker within the same command: the remaining
 compile requests fail with the worker error. The next command starts a new worker.
+
+### Early Scala output (optional v2 extension)
+
+The client sends the two optional pipeline fields only when `initialize.result.earlyOutput` is true. Older v2 workers receive ordinary requests. Both fields require Scala mode, Scala 3.9.0 and a nonempty Scala-only source list. One request can both consume and produce early output. All staging paths are private to this build, distinct from the final analysis and outside the classes directory. The client supplies a `PIPE` root for stable Zinc paths across builds.
+
+For a producer, the worker enables Zinc pipelining, provides an early store and a private work JAR, and adds `-Ypickle-write` with the mapped JAR path. It omits Java pickling. On `CompileProgress.afterEarlyOutput` it checks that Zinc compiled every current source and wrote usable TASTy and analysis. It snapshots both before signaling success, because Zinc can roll its own files back later. A negative or missing notification means readers wait for final output. Notifications never replace the single terminal response.
+
+The client matches request ID and target, substitutes the snapshot pair for each ready input, and invalidates the consumer's fingerprint before submitting it. The worker keeps the lock keyed by `analysisFile`, reads and removes that file, and writes successful analysis to `pendingAnalysisFile` even on a Zinc no-op. Only after all inputs succeed does Rust rename it into place and record the fingerprint. On upstream failure, cancellation or disconnect, discard speculative results. A missing analysis forces a full compile next time.
 
 ### `cancel`
 
@@ -202,6 +212,9 @@ Every event has `t` (type), `requestId`, and `target`.
 ```jsonc
 // compile progress
 {"t": "compile.progress", "requestId": 1, "target": "core@jvm-3", "phase": "typer", "unitsDone": 3, "unitsTotal": 7}
+
+// optional readiness, before the terminal response
+{"t": "compile.earlyOutput", "requestId": 1, "target": "core@jvm-3", "success": true}
 
 // a compiler diagnostic
 {"t": "diagnostic", "requestId": 1, "target": "core@jvm-3",

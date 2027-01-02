@@ -12,7 +12,7 @@ class ProtocolSuite extends munit.FunSuite:
     val init = readFromString[Request](fixture("initialize"))
     assertEquals((init.id, init.method), (1L, "initialize"))
     assertEquals(init.params.decode[InitializeParams], InitializeParams(Protocol.Version))
-    val result = InitializeResult(Protocol.Version, "0.1.0", "25.0.2", 12345L)
+    val result = InitializeResult(Protocol.Version, "0.1.0", "25.0.2", 12345L, earlyOutput = true)
     val response = readFromString[ResultResponse](fixture("initialized"))
     assertEquals(response.id, init.id)
     assertEquals(response.result.decode[InitializeResult], result)
@@ -27,6 +27,8 @@ class ProtocolSuite extends munit.FunSuite:
       Some("b.jar"), List("/a.scala"),
       classesDir = "/out", analysisFile = "/out.zip", scalacOptions = Some(List("-Werror"))
     ))
+    val ready = Event.EarlyOutput(compile.id, params.target, success = true)
+    assertEquals(writeToString(Notification(ready)), fixture("early-output"))
     val event = Event.Diagnostic(compile.id, params.target, "error", None, None, None, "boom", None, Nil)
     assertEquals(writeToString(Notification(event)), fixture("diagnostic"))
   }

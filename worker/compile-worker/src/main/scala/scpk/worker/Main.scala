@@ -77,7 +77,7 @@ final class Server(out: Output, compiler: CompileService, exit: Int => Unit):
             initialized = true
             out.result(
               id,
-              InitializeResult(Protocol.Version, Server.workerVersion, Runtime.version.toString, ProcessHandle.current.pid)
+              InitializeResult(Protocol.Version, Server.workerVersion, Runtime.version.toString, ProcessHandle.current.pid, earlyOutput = true)
             )
         case "compile" if !initialized =>
           out.error(Some(id), "unsupported_protocol", "initialize with a compatible worker protocol before compiling")
