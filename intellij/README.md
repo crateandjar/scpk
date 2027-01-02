@@ -53,6 +53,10 @@ Filter by scheme violations, unknown metadata or forced selections. Select a req
 - **Memory and indexing**. The Dependencies tab reports the exact four scpk classpaths for the indexed variant. A module can only have one IDEA analysis classpath. For independent main/test versions or non-primary siblings, use scpk commands for execution.
 - **Upgrade or rollback**. Unlink before switching importer or CLI. Install a different ZIP from disk or disable the plugin, then restore your chosen importer. Use `scpk ide idea` for a generated XML project. No plugin action deletes the project directory.
 
+## Shared test helpers
+
+Choose a `workspace:test` dependency in the workspace graph to [preview a testkit extraction](../docs/ide/intellij.md#extract-shared-test-helpers). Check the move list and downstream declarations before confirming. The CLI rejects an outdated plan and attempts rollback if installation fails.
+
 ## Changelist tests
 
 With Version Control enabled, choose **Dependencies → Test changelist…** to [preview affected tests](../docs/ide/intellij.md#test-a-changelist). Use a matching CLI with `ide affected`. The plugin sends paths and before revisions of changed manifests and locks through a temporary file. It checks the confirmed selection again before launching explicit variants in the current checkout.
