@@ -15,6 +15,9 @@ import java.util.jar.JarFile;
 public final class LinkageProbe {
     private LinkageProbe() {}
 
+    // Ask the JDK index for the highest override, even if the launched VM is newer than IDEA.
+    private static final Runtime.Version ALL_VERSIONS = Runtime.Version.parse(Integer.toString(Integer.MAX_VALUE));
+
     public record Call(String caller, String method) {}
 
     public static ClassModel read(Path entry, String binaryName) throws IOException {
@@ -29,13 +32,12 @@ public final class LinkageProbe {
                 return parse(input, binaryName);
             }
         }
-        try (var jar = new JarFile(entry.toFile(), false)) {
-            if (jar.isMultiRelease() && jar.stream().anyMatch(it ->
-                    it.getName().startsWith("META-INF/versions/") && it.getName().endsWith("/" + resource))) {
-                throw new IOException("Version-dependent class in " + entry.getFileName());
-            }
+        try (var jar = new JarFile(entry.toFile(), false, JarFile.OPEN_READ, ALL_VERSIONS)) {
             var member = jar.getJarEntry(resource);
             if (member == null) return null;
+            if (!member.getRealName().equals(resource)) {
+                throw new IOException("Version-dependent class in " + entry.getFileName());
+            }
             try (var input = jar.getInputStream(member)) {
                 return parse(input, binaryName);
             }

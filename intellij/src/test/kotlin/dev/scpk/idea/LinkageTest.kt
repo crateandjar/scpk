@@ -10,6 +10,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
+import java.util.jar.Manifest
 import javax.tools.ToolProvider
 
 class LinkageTest {
@@ -29,6 +30,9 @@ class LinkageTest {
         val observed = main.observations().single()
         assertEquals("example.Api", observed.error.owner)
         assertEquals("example.Caller", observed.error.caller)
+        for (prefix in listOf("loader//", "loader/module@1/", "module@1/")) {
+            assertEquals("example.Caller", linkError(failure.replace("at example", "at ${prefix}example"))?.caller)
+        }
         assertNull(linkError("logging NoSuchMethodError: example.Api.greet()"))
         val test = LinkageRun(false)
         test.stderr(failure)
@@ -61,6 +65,19 @@ class LinkageTest {
         return jar
     }
 
+    @Test fun rejectsOverridesBeyondTheIdeRuntime() {
+        val jar = tmp.newFile("multi.jar").toPath()
+        val manifest = Manifest().apply {
+            mainAttributes.putValue("Manifest-Version", "1.0")
+            mainAttributes.putValue("Multi-Release", "true")
+        }
+        JarOutputStream(Files.newOutputStream(jar), manifest).use {
+            it.putNextEntry(JarEntry("META-INF/versions/30/example/Api.class"))
+        }
+        assertNull(LinkageProbe.read(jar, "example.Other"))
+        assertThrows(java.io.IOException::class.java) { LinkageProbe.read(jar, "example.Api") }
+    }
+
     @Test fun distinguishesMissingDeclarationsReferencesAndUnknownOwnership() {
         val root = tmp.root.toPath()
         val lock = Files.writeString(root.resolve("scpk-lock.yaml"), "current")
@@ -78,6 +95,12 @@ class LinkageTest {
         fun inspect(text: String = failure, launch: JvmTrace = trace, baseline: Path? = null) =
             Observation("run", launch, null, linkError(text)!!).inspect(root, model, data, emptyList(), baseline)
         assertFalse(inspect().text.contains("unused"))
+        for (invalid in listOf(caller, lock)) {
+            val retry = inspect(baseline = invalid)
+            assertEquals("api", retry.key)
+            assertTrue(retry.text.contains("Comparison unavailable"))
+            assertTrue(retry.text.contains("example.Caller.call()I"))
+        }
         val report = inspect(baseline = requested)
         assertEquals("api", report.key)
         assertTrue(report.text.contains("greet(J)I"))

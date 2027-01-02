@@ -290,7 +290,11 @@ internal class DependencySession(private val project: Project, private val works
     fun inspect(observation: Observation, baseline: Path? = null) {
         val data = inventory
         val model = workspace.model
-        if (data == null || model == null || working || !ready() || !saved()) {
+        if (working) {
+            showText(project, "JVM linkage", "Wait for the current dependency operation to finish and try again.")
+            return
+        }
+        if (data == null || model == null || !ready() || !saved()) {
             showText(project, "JVM linkage", "Save build files and wait for a successful sync before inspecting.")
             return
         }

@@ -27,7 +27,7 @@ internal data class LinkError(val kind: String, val symbol: String, val owner: S
 
 private val problem = Regex("""(?m)^[ \t]*(?:Exception in thread "[^"\r\n]+" |Caused by: )?(?:java\.lang\.)?(NoSuchMethodError|NoClassDefFoundError):\s*([^\r\n]+)""")
 private val signature = Regex("""([\w$.]+)\.([\w$<>]+)\(""")
-private val frame = Regex("""\s*at (?:[^/\s]+/)?([\w$.]+)\.([\w$<>]+)\(""")
+private val frame = Regex("""\s*at (?:[^/\s]+/(?:[^/\s]*/)?)?([\w$.]+)\.([\w$<>]+)\(""")
 
 internal fun linkError(text: String): LinkError? {
     val match = problem.find(text) ?: return null
@@ -158,13 +158,17 @@ internal fun Observation.inspect(base: Path, model: Snapshot, data: Inventory, c
         val relevant = declarations.filter { it.startsWith("$method(") }
         info.appendLine(relevant.joinToString("\n").ifEmpty { "No direct declaration named $method" })
     }
-    val changes = if (baseline == null) emptySet() else {
+    val changes = if (baseline == null) emptySet() else runCatching {
         require(Files.isRegularFile(baseline)) { "Select a local JAR file." }
         val requested = LinkageProbe.read(baseline, owner) ?: error("Comparison JAR has no $owner")
         val diff = LinkageProbe.declarations(requested) - declarations
         info.appendLine("\nDeclared in ${baseline.fileName}, absent from selected class · user-supplied baseline")
         info.appendLine(diff.sorted().take(100).joinToString("\n").ifEmpty { "No removed declarations" })
         diff
+    }.getOrElse {
+        // The local comparison is optional. Keep the verified classpath and retry action.
+        info.appendLine("\nComparison unavailable · " + safeMessage(it.message ?: "Cannot read baseline JAR"))
+        emptySet()
     }
     info.appendLine("\nConsumer instructions · current bytecode")
     val caller = error.caller
@@ -172,7 +176,11 @@ internal fun Observation.inspect(base: Path, model: Snapshot, data: Inventory, c
     val calls = source?.let { LinkageProbe.references(it.model, owner) }.orEmpty().filter {
         it.caller().startsWith("${error.frame}(") && (method == null || it.method().startsWith("$method("))
     }
-    if (calls.isEmpty()) info.appendLine("No matching direct invocation available in the first stack frame.")
+    when {
+        caller == null -> info.appendLine("First stack frame unavailable.")
+        source == null -> info.appendLine("Caller bytecode unavailable for $caller.")
+        calls.isEmpty() -> info.appendLine("No matching direct invocation in the first stack frame.")
+    }
     for (call in calls) {
         info.appendLine("${source?.entry?.key ?: "local"} · $caller.${call.caller()} → $owner.${call.method()}")
         if (call.method() in changes) info.appendLine("References a removed declaration.")
