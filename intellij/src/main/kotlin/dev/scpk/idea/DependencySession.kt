@@ -231,11 +231,11 @@ internal class DependencySession(private val project: Project, private val works
     private fun ready() = !disposed && !project.isDisposed && !workspace.busy && workspace.error == null &&
         workspace.model != null && TrustedProjects.isProjectTrusted(project)
 
-    private fun saved() = FileDocumentManager.getInstance().unsavedDocuments.none { doc ->
+    private fun saved(allFiles: Boolean = false) = FileDocumentManager.getInstance().unsavedDocuments.none { doc ->
         val file = FileDocumentManager.getInstance().getFile(doc)
         file != null && file.isInLocalFileSystem && workspace.reload.inputs?.let {
             val path = file.toNioPath()
-            path == it.lock || it.changed(path, false)
+            if (allFiles) path.startsWith(it.base) else path == it.lock || it.changed(path, false)
         } == true
     }
 
@@ -287,6 +287,36 @@ internal class DependencySession(private val project: Project, private val works
                     problem(message)
                 }
                 notifyViews()
+            }
+        }
+    }
+
+    fun chooseChangelist(lists: Changelists) {
+        val model = workspace.model ?: return
+        val base = workspace.reload.inputs?.base ?: return
+        query("Reading local changes…", lists::choices, problem = { showText(project, "Test changelist", it) }) { choices ->
+            if (workspace.model === model) showChangelists(project, base, model, lists, choices)
+        }
+    }
+
+    fun previewAffected(model: Snapshot, read: () -> List<FileChange>, confirm: (TestSelection) -> Boolean,
+                        run: (List<String>) -> Unit, problem: (String) -> Unit) {
+        val executable = workspace.executable
+        val token = generation
+        fun valid() = ready() && !working && !applying && generation == token && workspace.model === model &&
+            workspace.executable == executable && saved(allFiles = true)
+        if (!valid()) {
+            problem("Save workspace files and wait for sync before previewing tests.")
+            return
+        }
+        fun selection(root: Path) = TestSelection.preview(model, read()) { invoke(root, it) }
+        query("Finding affected tests…", ::selection, problem = problem) { first ->
+            check(valid()) { "Workspace changed. Save and preview again." }
+            if (!confirm(first) || first.arguments.isEmpty()) return@query
+            check(valid()) { "Workspace changed. Save and preview again." }
+            query("Rechecking changes…", ::selection, problem = problem) { latest ->
+                check(valid() && first == latest) { "Changelist or test selection changed. Preview again." }
+                run(first.arguments)
             }
         }
     }

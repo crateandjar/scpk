@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "dev.scpk"
-version = "0.1.0-preview.8"
+version = "0.1.0-preview.9"
 repositories {
     mavenCentral()
     intellijPlatform { defaultRepositories() }
@@ -20,6 +20,7 @@ dependencies {
         if (ideaHome.isPresent) local(ideaHome.get()) else intellijIdea("2026.3.2")
         bundledPlugin("com.intellij.java")
         bundledPlugin("com.intellij.platform.testRunner")
+        bundledPlugin("com.intellij.platform.vcs")
         bundledPlugin("Git4Idea")
         bundledPlugin("org.jetbrains.idea.maven")
         bundledPlugin("org.jetbrains.plugins.yaml")

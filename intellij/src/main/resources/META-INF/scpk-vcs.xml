@@ -1,0 +1,5 @@
+<idea-plugin>
+  <extensions defaultExtensionNs="com.intellij">
+    <projectService serviceInterface="dev.scpk.idea.Changelists" serviceImplementation="dev.scpk.idea.IdeaChangelists"/>
+  </extensions>
+</idea-plugin>

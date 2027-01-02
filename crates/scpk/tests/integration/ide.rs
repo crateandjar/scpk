@@ -1318,3 +1318,27 @@ fn plugin_link_accepts_symlinked_roots_but_refuses_symlinked_markers() {
     assert!(marker.is_symlink());
     assert!(moved.is_file());
 }
+
+#[test]
+fn affected_selection_runs_as_explicit_variant_targets() {
+    if !java_available() {
+        return;
+    }
+    let ws = copy_fixture("idea");
+    let dir = ws.path();
+    fs::create_dir_all(dir.join("modules/app/src/test/scala")).unwrap();
+    let changes = dir.join("changes.json");
+    fs::write(
+        &changes,
+        r#"{"schemaVersion":1,"changes":[{"after":"modules/util/src/test/scala/util/GreetingSuite.scala"}]}"#,
+    )
+    .unwrap();
+    let preview = scpk(dir).args(["--json", "ide", "affected", "--changes"]).arg(changes).assert().success();
+    let doc: Value = serde_json::from_slice(&preview.get_output().stdout).unwrap();
+    let ids: Vec<_> = doc["targets"].as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(ids, ["util@jvm-2.13", "util@jvm-3"]);
+    assert!(!dir.join("scpk-lock.yaml").exists());
+    let output = scpk(dir).envs(shared_daemon::env()).args(["--json", "test"]).args(ids).assert().success();
+    let result: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    assert_eq!(result["tests"]["passed"], 2, "{result}");
+}

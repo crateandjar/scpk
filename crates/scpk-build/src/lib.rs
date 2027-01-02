@@ -7,6 +7,7 @@
 pub mod compile;
 pub mod console;
 mod generators;
+pub use generators::changed_generator_input;
 pub mod launch_trace;
 pub mod output;
 pub mod package;

@@ -5,6 +5,7 @@
   <description>Import scpk workspaces, explore Scala and Java build targets, edit manifests and run scpk commands in IntelliJ IDEA.</description>
   <depends>com.intellij.modules.platform</depends>
   <depends optional="true" config-file="scpk-maven.xml">org.jetbrains.idea.maven</depends>
+  <depends optional="true" config-file="scpk-vcs.xml">com.intellij.platform.vcs</depends>
   <content>
     <module name="dev.scpk.idea.git"/>
   </content>

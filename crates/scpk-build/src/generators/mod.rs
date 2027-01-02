@@ -5,6 +5,7 @@
 //! and depfile/JSON manifests, and atomically syncs staged outputs into `.scpk/gen/`.
 
 mod cache;
+pub use cache::changed_generator_input;
 mod depfile;
 mod outputs;
 mod process;
