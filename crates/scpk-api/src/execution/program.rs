@@ -100,6 +100,7 @@ impl Active {
             duration_ms: started.elapsed().as_millis() as u64,
             message,
             compiled_sources: None,
+            reasons: Vec::new(),
         });
         status == TaskStatus::Ok
     }

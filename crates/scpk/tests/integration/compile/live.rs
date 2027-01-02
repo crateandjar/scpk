@@ -25,8 +25,10 @@ fn live_builds_and_failed_case_reruns() {
     let unsupported = root.join("unsupported");
     scpk(root).arg("--ide-events-v1").arg(&unsupported).arg("ci").assert().code(2);
     assert!(!unsupported.exists());
-    let (_, build) = run("build", &["compile", "--tests", "app"], true);
-    assert!(build.iter().any(|e| e["t"] == "task.end" && e["status"] == "upToDate"));
+    let (summary, build) = run("build", &["compile", "--tests", "app"], true);
+    let hit = build.iter().find(|e| e["t"] == "task.end" && e["status"] == "upToDate").unwrap();
+    assert_eq!(hit["reasons"], serde_json::json!([{"kind":"cacheHit"}]));
+    assert_eq!(&hit["reasons"], reasons(&summary, hit["task"].as_str().unwrap()));
     let (_, preview) = run("preview", &["run", "app", "--print-command"], true);
     assert!(!preview.iter().any(|e| e["t"] == "jvm.classpath"));
     let main = root.join("main.events");

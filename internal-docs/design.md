@@ -1152,11 +1152,13 @@ Every run writes `.scpk/runs/<run-id>.ndjson` and streams the same events to rep
  "failure":{"message":"…","file":"…","line":88}}
 {"t":"test.suite.end","task":"core@jvm-3#test","suite":"FooSuite","durationMs":40}
 {"t":"dependency.fact","module":"core@jvm-3","coord":"io.circe:circe-core_3:0.14.14","scope":"compile","direct":true}
-{"t":"task.end","task":"core@jvm-3#compile","status":"failed","durationMs":2140}
+{"t":"task.end","task":"core@jvm-3#compile","status":"failed","durationMs":2140,"reasons":[{"kind":"sourcesChanged"}]}
 {"t":"run.end","status":"failed","summary":{…}}
 ```
 
 Diagnostics carry Scala 3 error codes and structured actions (Scala 3's `-rewrite` / actionable diagnostics), so agents can apply fixes mechanically.
+
+Compile and generator tasks can include [build decision reasons](build-decisions.md) in `task.end`. Related task IDs refer to the same invocation.
 
 ### 9.2 Reporters
 

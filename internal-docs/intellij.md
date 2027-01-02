@@ -104,6 +104,8 @@ The `events-v1` model capability enables the following private protocol for matc
 - The hidden `test --ide-case TARGET SUITE NAME` narrows the original selected variants to one and replaces prior case and suite filters. Reject absent targets, wildcard suites and blank selections. One CLI per failed case avoids a cross product. Use the normal runner's no-match failure. No second compile or retry.
 - `--ide-debug-connect PORT` selects the reverse direction of `--debug`. IDEA opens an ephemeral loopback listener before starting scpk. The JVM connects suspended with JDWP. This avoids guessing a free port or accepting a port advertised by arbitrary process output. CLI launch preparation, stdin protocol, lock release and watchdog remain in place. Multi-variant test debugging, previews and a second debug option are rejected.
 
+The optional [`reasons` array](build-decisions.md) on `task.end` carries the CLI's cache decision (#319). Double-click **Build decision** for the recorded causes and related tasks in that invocation. Missing evidence stays unknown. The diagnostic digests are separate from the cache key. Raw source contents, environment values and compiler arguments stay out of reasons.
+
 IDEA delegates incremental module builds only for modules owned by SCPK. JPS could compile a simple Java project into the preconfigured `.scpk/idea-out/` directories. It cannot reliably reproduce generators, variant-specific sibling edges and independently resolved test libraries for the general case. Keep it out of linked builds and never point its outputs at `.scpk/out/`. The [support matrix](../docs/ide/intellij.md#build-test-and-debug) gates JS and Native until those launch paths support the requested options.
 
 ### YAML and dependency completion
@@ -159,9 +161,9 @@ Test compatible evictions, missing schemes, explicit overrides, separate main/te
 
 The optional `dev.scpk.idea.git` content module registers the creation checkbox via `Git4Idea.worktreeSettingsPanelProvider` and discovers Git roots from project content roots. The sandbox exposed the working tree holder, but Plugin Verifier could not resolve its repository superclass. Use the CLI inventory across those roots to include seed records and externally created worktrees. The public `Git.Show.WorkingTrees` toolbar action delegates switching and management to IDEA. The CLI supplies seed metadata and remains usable without Git4Idea. Both the native checkbox and the trusted existing-checkout action call `scpk worktree seed` once per confirmation. See [Runtime and worktrees](../docs/ide/intellij.md#runtime-and-worktrees).
 
-## Other workflows worth prototyping
+## Exploratory workflows
 
-| User action | How it could work |
+| User action | Implementation |
 | --- | --- |
 | **Add missing dependency** on an unresolved import | Use local class evidence to [choose and preview a dependency](../docs/ide/intellij.md#add-a-dependency-for-an-unresolved-import). Scope follows the source root. Restrict cross-build edits to the indexed JVM variant. |
 | **Test changelist…** (#317) | IDEA supplies paths and before revisions. The import snapshot lacks historical edges and generator input patterns, so [`scpk ide affected`](../docs/cli/ide.md#preview-affected-tests) expands both graphs and returns exact variant IDs with reasons. Unknown ownership or an unavailable baseline selects the full suite for confirmation. |

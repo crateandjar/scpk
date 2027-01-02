@@ -12,12 +12,31 @@ scpk compile core@jvm-3      # compile a specific variant (and its upstream deps
 
 ### Zero-JVM no-op detection
 
-Before touching a JVM, `scpk` computes a SHA-256 fingerprint for each variant from:
-- Resolved Scala & Java options, release target, compiler plugins, and SemanticDB setting
-- Upstream variant fingerprints
-- Exact source, resource, and dependency JAR contents/hashes
+Before touching a JVM, scpk computes a SHA-256 fingerprint for each main or test compile from the toolchain, compiler options and their workspace inputs, source paths and contents, ordered classpath and upstream fingerprints.
 
-If the fingerprint and output directories match the previous successful build (`.scpk/out/<variant>/fingerprint.json`), `scpk` skips the variant in Rust without launching or messaging a JVM.
+If the fingerprint matches the previous successful compile and the classes directory exists, scpk skips the worker. It still synchronizes resources. The main key lives at `.scpk/out/<variant>/fingerprint` and the test key at `test-fingerprint` in the same directory.
+
+### Why did this compile run?
+
+Run `scpk compile --json` and inspect `tasks[].reasons`. For a completed run, look at the `task.end` events in `.scpk/runs/latest.ndjson` before the next command replaces it.
+
+```json
+{
+  "task": "app@jvm-3#compile",
+  "status": "ok",
+  "durationMs": 17,
+  "compiledSources": 0,
+  "reasons": [{ "kind": "upstreamChanged", "task": "core@jvm-3#compile" }]
+}
+```
+
+Here an upstream fingerprint changed. Look up the named task in the same run for its own reasons. Zinc can still decide that no source files need recompiling. A `cacheHit` skips that compiler check entirely. An `upstreamFailed` task prevented the dependent task from running.
+
+- `sourcesChanged`, `optionsChanged`, `classpathChanged` and `toolchainChanged` identify groups of inputs. A `generatedSourcesChanged` reason names the producing generator. A generator can run and produce identical sources, leaving compilation up to date.
+- `missingOutput` means the output directory was absent. The compile check does not inspect individual class files.
+- `noFingerprint` means scpk could not read a previous successful key. With `historyUnavailable`, scpk lacks reliable details, for example after switching from an older CLI. Neither identifies a changed input.
+
+After a successful compile, scpk saves one set of group digests and related task IDs beside the key in `fingerprint.inputs.json` or `test-fingerprint.inputs.json`. These files contain no source text, compiler arguments or environment values. They are optional and only used to explain misses.
 
 ### Incremental compilation with Zinc
 

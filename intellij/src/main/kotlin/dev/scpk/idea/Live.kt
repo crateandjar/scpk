@@ -54,6 +54,7 @@ internal class BuildFeed(private val project: Project, private val root: Path, p
                         private val tests: TestTree? = null, private val linkage: LinkageRun? = null) : ProcessListener {
     private val build = BuildViewManager.createBuildProgress(project)
     private val tasks = mutableMapOf<String, BuildProgress<BuildProgressDescriptor>>()
+    private val decisions = BuildDecisions(project)
 
     override fun startNotified(event: ProcessEvent) {
         val descriptor = DefaultBuildDescriptor(Any(), title, root.toString(), System.currentTimeMillis())
@@ -95,6 +96,9 @@ internal class BuildFeed(private val project: Project, private val root: Path, p
                 val duration = e.str("durationMs")?.toLongOrNull() ?: 0
                 // Fingerprint hits skip the worker and only report task.end.
                 val node = tasks.remove(task) ?: build.startChildProgress(task)
+                decisions.record(task, e)?.let { why ->
+                    node.message("Build decision · ${why.summary}", "Double-click to see why scpk chose this action.", MessageEvent.Kind.INFO, why)
+                }
                 node.finish("$task · $status · $duration ms", result)
             }
             "diagnostic" -> {

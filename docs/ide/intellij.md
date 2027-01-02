@@ -44,6 +44,12 @@ In IDEA’s native worktree creation dialog, select **Reuse scpk build outputs**
 
 Both routes use [worktree seed](/cli/worktree#existing-checkouts). Only reuse builds from trusted siblings. A busy or already-built checkout can still compile normally. Linking, the import marker and the IDE model belong to each checkout. If copied settings still point to the original checkout, use **Link project** in the new window.
 
+### Explain a build decision
+
+In **Build**, expand a compile or generator task and double-click **Build decision**. The explanation follows upstream and generator tasks from that invocation and shows how many source files Zinc compiled when that count is available. For example, edit a library source, build a consuming module and open its decision. You can see which library fingerprint changed even when Zinc compiled zero files in the consumer.
+
+The plugin uses the [reasons recorded by scpk](/guide/build-and-test#why-did-this-compile-run). It can distinguish a cache hit from a missing output directory, a change in inputs or a skipped task after an upstream failure. Older event streams without reasons keep their usual task status.
+
 ## Explore dependencies
 
 Select a variant and choose **Dependencies → Open graph**, or invoke **scpk Dependency Graph** from the source editor. Expand the tree with the arrow keys, search by name or choose **Used by** to follow reverse paths. Press Enter to open the declaration. **Affected tests** lists testable variants in the reverse dependency closure before you start a run.

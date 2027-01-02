@@ -33,6 +33,8 @@ Use `./gradlew runIde` for a sandbox. The platform test imports a temporary copy
 
 See [Build, test and debug](../docs/ide/intellij.md#build-test-and-debug) for source actions and delegated builds. `LaunchTest` imports a mixed Java and Scala project, builds a module through IDEA and hits a Java breakpoint from both a main and a forked MUnit case. It needs the matching worker JARs and local loopback sockets.
 
+In the **Build** window, double-click **Build decision** under a compile or generator task to see the cache decision and any upstream causes scpk recorded for that invocation. A missing history entry leaves the cause unknown.
+
 In **Dependencies**, choose **Open graph** to browse scoped workspace paths and locked artifacts. The graph also opens from the editor's scpk menu. Select **Updates** for on-demand checks and shared-pin previews. See [dependency workflows](../docs/ide/intellij.md#explore-dependencies). Open **Runtime** for [shared worker history and Git worktrees](../docs/ide/intellij.md#runtime-and-worktrees). The optional Git module registers a build reuse checkbox in IDEA's creation dialog. **Reuse outputs…** also works after opening an existing trusted checkout.
 
 The plugin watches saved manifests, includes, module membership, version-specific source directories, test directories and the lock through IDEA’s virtual file system. Use **Reload** to retry an import or after external edits that IDEA has yet to detect. A failed resolution retains the last successful snapshot. Only the primary variant is indexed per module. Run other variants with scpk. Import uses cached source JARs and does not run generators.
