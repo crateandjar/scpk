@@ -681,7 +681,7 @@ mod tests {
             worker_rss_kb: Some(409600),
             socket: Some(PathBuf::from("/tmp/k1.sock")),
             log: Some(PathBuf::from("/tmp/k1.log")),
-            worker: Some(json!({"protocolVersion": 1, "pid": 5678})),
+            worker: Some(json!({"protocolVersion": crate::worker::PROTOCOL_VERSION, "pid": 5678})),
             error: None,
         };
         let wire = serde_json::to_value(&running).unwrap();

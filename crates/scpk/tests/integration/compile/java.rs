@@ -134,3 +134,26 @@ fn java_cache_is_independent_of_an_unrelated_scala_compiler() {
     let lock = fs::read_to_string(root.join("scpk-lock.yaml")).unwrap();
     assert!(lock.contains("scala-compiler@3.9.0") && !lock.contains("scala-compiler@2.13.18"));
 }
+
+#[test]
+fn java_only_rejects_scala_sources_before_starting_a_worker() {
+    if !prerequisites() {
+        return;
+    }
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    fs::write(root.join("scpk-workspace.yaml"), "modules: [app]\n").unwrap();
+    let src = root.join("app/src/main/scala");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(root.join("app/scpk.yaml"), "scala: none\n").unwrap();
+    fs::write(src.join("Oops.scala"), "object Oops").unwrap();
+    let (ok, doc) = cold_compile_json(root, &[]);
+    assert!(!ok, "{doc}");
+    let message = crate::support::error_message(&doc, "command");
+    for part in
+        ["app@jvm#compile", "app/src/main/scala/Oops.scala", "scala: none", "set a Scala version in app/scpk.yaml"]
+    {
+        assert!(message.contains(part), "{message}");
+    }
+    assert!(!root.join(".scpk/logs/worker.log").exists());
+}

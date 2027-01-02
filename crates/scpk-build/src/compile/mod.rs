@@ -225,6 +225,18 @@ fn plan(tc: &Toolchain, node: &Node, upstream: &[(String, String)], tools: &str)
     let out = VariantOut::new(&ws.root, &v.id);
     let classes = out.classes_for(node.is_test());
     let sources = source_files(&ws.root, &src_dirs)?;
+    if v.scala.is_none()
+        && let Some(source) = sources.iter().find(|p| p.extension().is_some_and(|ext| ext == "scala"))
+    {
+        let module = ws.module(&v.module).expect("variant belongs to a module");
+        let manifest = scpk_model::workspace::module_file(module);
+        return Err(CompileError::Setup(format!(
+            "{} cannot compile {} with `scala: none`\n  help: set a Scala version in {} or remove the Scala source",
+            node.task(),
+            scpk_model::diag::slash_path(source.strip_prefix(&ws.root).unwrap_or(source)),
+            scpk_model::diag::slash_path(&manifest),
+        )));
+    }
     let mut classpath: Vec<(Option<String>, PathBuf)> = tc.classpath(&v.id, kind)?;
     if node.is_test() {
         classpath.insert(0, (None, out.classes()));
