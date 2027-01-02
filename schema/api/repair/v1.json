@@ -176,7 +176,7 @@
           ]
         },
         "paths": {
-          "description": "Competing root paths, including the losing request. Match by parent and index.",
+          "description": "Competing root paths. If truncated, the losing edge may appear only in request.",
           "type": "array",
           "items": {
             "type": "array",

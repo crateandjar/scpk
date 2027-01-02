@@ -34,6 +34,10 @@ class CompatibilityTest {
         assertNull(repairPreview(example, chosen.copy(classpath = "compile"), change).token)
         assertNull(repairPreview(example, chosen.copy(system = "macos-aarch64"), change).token)
         assertTrue(runCatching { repairPreview(example, chosen, change.copy(from = "1.1.0")) }.isFailure)
+        val empty = result["persistent"]
+        result.add("persistent", result["removed"])
+        assertNull(repairPreview(result.toString(), chosen, change).token)
+        result.add("persistent", empty)
         result.add("introduced", result["removed"])
         assertNull(repairPreview(result.toString(), chosen, change).token)
         result.add("introduced", result["persistent"])

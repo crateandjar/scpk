@@ -46,6 +46,8 @@ fn failed_import_and_guarded_test_only_repair() {
     let preview = run(root, cache, &args);
     cli_contract("repair/v1.json").validate(&preview).unwrap();
     assert_eq!(preview["removed"], error["error"]["findings"]);
+    let text = scpk_cmd(root, cache).args(args).assert().success();
+    assert!(String::from_utf8_lossy(&text.get_output().stdout).contains("--json"));
     assert!(
         preview["classpaths"]
             .as_array()
@@ -102,6 +104,9 @@ fn offline_is_identical_to_live_without_cache() {
     let lock = fs::read(root.join("scpk-lock.yaml")).unwrap();
     let offline = read();
     cli_contract("conflicts/v1.json").validate(&offline).unwrap();
+    let mut invalid = offline.clone();
+    invalid["status"] = "typo".into();
+    assert!(!cli_contract("conflicts/v1.json").is_valid(&invalid));
     assert_eq!(offline["findings"], v2["findings"]);
     assert_eq!(offline["findings"], v1["findings"]);
     let findings = offline["findings"].as_array().unwrap();
@@ -260,4 +265,54 @@ fn activation_keeps_windows_only_evictions_out_of_other_systems() {
         assert_eq!(f["verdict"], "unknown");
         assert_eq!(f["severity"], "info");
     }
+}
+
+#[test]
+fn changing_the_origin_of_an_unknown_eviction_requires_a_new_review() {
+    let mut repo = Repo::default();
+    repo.module("org.fix:leaf:1.0.0", &[], None)
+        .module("org.fix:leaf:2.0.0", &[], None)
+        .module("org.fix:other:1.0.0", &[], None)
+        .module("org.fix:other:2.0.0", &[], None)
+        .module("org.fix:parent:1", &["org.fix:other:1.0.0", "org.fix:leaf:1.0.0"], None)
+        .module("org.fix:parent:2", &["org.fix:leaf:1.0.0"], None)
+        .module("org.fix:parent:3", &["org.fix:bridge:1"], None)
+        .module("org.fix:bridge:1", &["org.fix:leaf:1.0.0"], None);
+    let server = Server::maven(repo.files, None);
+    let ws = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    fs::write(
+        root.join("scpk.yaml"),
+        format!(
+            "name: app\nscala: none\nrepositories: [{{id: local, url: '{}'}}]\npolicy: {{versionConflicts: warn}}\n\
+         dependencies: {{org.fix:parent: 1, org.fix:leaf: 2.0.0, org.fix:other: 2.0.0}}\n",
+            server.url("/maven")
+        ),
+    )
+    .unwrap();
+    let id = scpk_api::deps::inventory(root, &[], false)
+        .unwrap()
+        .dependencies
+        .into_iter()
+        .find(|dep| dep.coord == "org.fix:parent")
+        .unwrap()
+        .id
+        .unwrap();
+    let preview = |version: &str| run(root, cache.path(), &["repair", "--id", &id, "--from", "1", "--to", version]);
+    // Updating the parent drops 'other' and renumbers edges without moving 'leaf'.
+    let stable = preview("2");
+    assert!(stable["confirmation"].is_string(), "{stable}");
+    assert!(!stable["persistent"].as_array().unwrap().is_empty());
+    assert!(stable["introduced"].as_array().unwrap().is_empty());
+
+    // The same losing and winning versions now come through a different dependency.
+    let moved = preview("3");
+    assert_eq!(moved["policyPassed"], true);
+    assert!(moved["confirmation"].is_null());
+    assert!(moved["persistent"].as_array().unwrap().is_empty());
+    let new = moved["introduced"].as_array().unwrap();
+    assert!(!new.is_empty());
+    assert!(new.iter().all(|f| f["request"]["module"] == "org.fix:leaf" && f["verdict"] == "unknown"));
+    assert!(!root.join("scpk-lock.yaml").exists());
 }

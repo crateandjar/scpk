@@ -35,6 +35,20 @@ internal data class Report(val offers: Map<String, Offer>, val summary: String) 
 internal data class Change(val id: String, val from: String, val to: String)
 internal data class Preview(val changes: List<Change>, val description: String, val evidence: String)
 
+internal data class AppliedRepair(val root: Path, val digest: String, val change: Change,
+                                  val variants: Set<String>, val revision: String? = null) {
+    // The first successful import after apply establishes the dependency revision.
+    // Later reads may retain the action only for that same revision.
+    fun reloaded(base: Path?, model: Snapshot, data: Inventory, stamp: String): AppliedRepair? {
+        if (base != root || model.lockDigest != digest || data.status != "current" ||
+            data.byId[change.id]?.current != change.to || (revision != null && revision != stamp)) return null
+        return copy(revision = stamp)
+    }
+
+    fun tests(model: Snapshot): List<String> = if (revision == null || model.lockDigest != digest) emptyList()
+        else model.variants.filter { it.hasTests && it.id in variants }.map { it.id }
+}
+
 internal fun <T> withPins(changes: List<Change>, preview: Boolean, block: (List<String>) -> T): T {
     require(changes.isNotEmpty() && changes.distinctBy { it.id }.size == changes.size)
     val flags = if (preview) listOf("--dry-run") else emptyList()
@@ -85,8 +99,11 @@ internal class DependencySession(private val project: Project, private val works
     @Volatile var inventory: Inventory? = null
         private set
     @Volatile private var offline: List<Finding>? = null
-    var affected = emptyList<String>()
-        private set
+    private var appliedRepair: AppliedRepair? = null
+    val affectedTests: List<String> get() {
+        val model = workspace.model ?: return emptyList()
+        return if (applying || !ready()) emptyList() else appliedRepair?.tests(model).orEmpty()
+    }
     val conflictRoot get() = workspace.failedAttempt?.first ?: workspace.reload.inputs?.base
     val conflicts: List<Finding> get() = when {
         workspace.busy -> emptyList()
@@ -168,6 +185,7 @@ internal class DependencySession(private val project: Project, private val works
         report = null
         hints = null
         offline = null
+        appliedRepair = null
         inventory = null
         revision = null
         message = ""
@@ -180,6 +198,7 @@ internal class DependencySession(private val project: Project, private val works
         if (applying) return
         val previous = revision
         val cached = report
+        val repair = appliedRepair
         reset()
         val model = workspace.model ?: return
         if (model.variants.none { it.id == selected }) selected = model.variants.firstOrNull()?.id
@@ -197,6 +216,7 @@ internal class DependencySession(private val project: Project, private val works
             highlight()
             inventory = data
             revision = stamp
+            appliedRepair = repair?.reloaded(workspace.reload.inputs?.base, model, data, stamp)
             if (previous == stamp && cached != null) {
                 report = cached
                 highlight()
@@ -328,7 +348,7 @@ internal class DependencySession(private val project: Project, private val works
                 savedForRepair(base) && chosen in conflicts) { "Save build inputs and refresh before simulating a repair." }
         }
         updateResult = ""
-        affected = emptyList()
+        appliedRepair = null
         query("Simulating both resolutions…", { root ->
             validate()
             repairPreview(invoke(root, args), chosen, change)
@@ -346,6 +366,8 @@ internal class DependencySession(private val project: Project, private val works
                     validate()
                     val result = contract(invoke(root, args + listOf("--apply", confirmation), write = true))
                     check(result["install"]?.isJsonObject == true)
+                    val variants = result["affectedVariants"].asJsonArray.map { it.asString }.toSet()
+                    lockDigest(root.resolve("scpk-lock.yaml"))?.let { AppliedRepair(root, it, change, variants) }
                 }
                 try {
                     val files = listOf(root.resolve("scpk-lock.yaml").toFile()) +
@@ -356,8 +378,8 @@ internal class DependencySession(private val project: Project, private val works
                         applying = false
                         if (disposed || project.isDisposed || generation != token) return@invokeLater
                         updateResult = outcome.fold({
-                            affected = preview.variants
-                            "Repair applied. Run affected tests after reload."
+                            appliedRepair = it
+                            "Repair applied."
                         }, { safeMessage(it.message ?: "Repair failed") })
                         if (TrustedProjects.isProjectTrusted(project)) workspace.sync(root) else workspace.update()
                     }
@@ -387,6 +409,7 @@ internal class DependencySession(private val project: Project, private val works
         query("Previewing changes…", ::preview) { first ->
             if (!ready() || !saved() || !confirm(first)) return@query
             check(generation == token && ready() && !working && !workspace.frozen && saved()) { "Workspace changed. Preview again." }
+            appliedRepair = null
             applying = true
             workspace.update()
             query("Rechecking and applying changes…", { root ->

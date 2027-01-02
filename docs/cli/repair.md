@@ -11,7 +11,7 @@ The batch uses the [targeted update format](/cli/update#targeted-updates). Every
 
 The preview resolves both current and proposed application classpaths and compiler plugins using the workspace repositories, systems and release-age rules. It can contact repositories and populate the artifact cache. It leaves manifests, locks, generated files and IDE metadata alone. The two resolutions share a two-minute budget. A timeout or unavailable resolution returns an error, so there is no confirmation to apply.
 
-See the [test-only parent upgrade example](https://github.com/crateandjar/scpk/blob/main/schema/examples/repair.json) for one resolution context. Compare `removed`, `persistent` and `introduced` findings, ordered classpath differences, affected variants and pin consumers. The baseline can fail conflict policy. A successful simulation can still have `policyPassed: false`. A confirmation requires a removed eviction, a passing proposed policy and no new incompatible or unknown evictions. Review all remaining risks and run affected tests.
+See the [test-only parent upgrade example](https://github.com/crateandjar/scpk/blob/main/schema/examples/repair.json) for one resolution context. Compare `removed`, `persistent` and `introduced` findings, ordered classpath differences, affected variants and pin consumers. The baseline can fail conflict policy. A successful simulation can still have `policyPassed: false`. A confirmation requires complete paths, a removed eviction, a passing proposed policy and no new incompatible or unknown evictions. Review all remaining risks and run affected tests.
 
 After reviewing the result, repeat the same request with the returned confirmation.
 

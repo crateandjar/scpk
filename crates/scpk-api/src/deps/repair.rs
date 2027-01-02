@@ -14,6 +14,26 @@ use serde::Serialize;
 
 use super::{DepsError, EditPlan, TargetedPin, UpdateChange, UpdateOptions, update::plan_pins};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictStatus {
+    Missing,
+    Stale,
+    Unavailable,
+    Current,
+}
+
+impl std::fmt::Display for ConflictStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Missing => "missing",
+            Self::Stale => "stale",
+            Self::Unavailable => "unavailable",
+            Self::Current => "current",
+        })
+    }
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictReport {
@@ -21,7 +41,7 @@ pub struct ConflictReport {
     pub ok: bool,
     #[schemars(extend("const"=1))]
     pub schema_version: u32,
-    pub status: &'static str,
+    pub status: ConflictStatus,
     pub findings: Vec<Finding>,
 }
 
@@ -31,11 +51,11 @@ pub fn conflicts(start: &Path, filters: &[String]) -> Result<ConflictReport, Dep
     let cwd = start.canonicalize().map_err(|e| DepsError::Usage(e.to_string()))?;
     let selected = filter::select(&ws, &graph, filters, &cwd)?;
     let (status, findings) = match Lockfile::read(&ws.root).map_err(InstallError::from)? {
-        None => ("missing", vec![]),
-        Some(lock) if !install::variant_inputs_current(&ws, &graph, &lock)? => ("stale", vec![]),
+        None => (ConflictStatus::Missing, vec![]),
+        Some(lock) if !install::variant_inputs_current(&ws, &graph, &lock)? => (ConflictStatus::Stale, vec![]),
         Some(lock) => match conflicts::offline(&ws, &graph, &lock, &selected).map_err(InstallError::from)? {
-            None => ("unavailable", vec![]),
-            Some(findings) => ("current", findings),
+            None => (ConflictStatus::Unavailable, vec![]),
+            Some(findings) => (ConflictStatus::Current, findings),
         },
     };
     Ok(ConflictReport { ok: true, schema_version: 1, status, findings })
@@ -68,17 +88,66 @@ pub struct RepairReport {
     pub warnings: Vec<String>,
 }
 
-// Node indices and parent versions can move across graphs. Match occurrences as a
-// multiset within one resolution context, never across classpaths or systems.
-fn identity(f: &Finding) -> [String; 6] {
-    [
-        f.variant.clone(),
-        f.classpath.into(),
-        f.system.clone(),
-        f.request.module.clone(),
-        f.request.requested.clone(),
-        f.request.selected.clone(),
-    ]
+// Node indices and parent versions can change during a repair. Compare the
+// actual route to each losing occurrence, independently of other incoming edges.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Occurrence<'a> {
+    variant: &'a str,
+    classpath: &'a str,
+    system: &'a str,
+    module: &'a str,
+    declared: &'a str,
+    requested: &'a str,
+    selected: &'a str,
+    management: Option<&'a str>,
+    managed_version: Option<&'a str>,
+    verdict: Verdict,
+    scheme: Option<&'a str>,
+    scheme_source: &'a str,
+    force: Option<&'a str>,
+    severity: &'a str,
+    routes: Vec<Vec<Origin<'a>>>,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Origin<'a> {
+    module: &'a str,
+    owner: Option<(&'a str, &'a str, &'a str)>,
+}
+
+fn identity(f: &Finding) -> Occurrence<'_> {
+    let r = &f.request;
+    let mut routes = f
+        .paths
+        .iter()
+        .filter(|path| path.last().is_some_and(|step| step.parent == r.parent && step.index == r.index))
+        .map(|path| {
+            path.iter()
+                .map(|s| Origin {
+                    module: &s.module,
+                    owner: s.owner.as_ref().map(|o| (o.id.as_str(), o.variant.as_str(), o.scope)),
+                })
+                .collect()
+        })
+        .collect::<Vec<_>>();
+    routes.sort_unstable();
+    Occurrence {
+        variant: &f.variant,
+        classpath: f.classpath,
+        system: &f.system,
+        module: &r.module,
+        declared: &r.declared,
+        requested: &r.requested,
+        selected: &r.selected,
+        management: r.management.as_deref(),
+        managed_version: r.managed_version.as_deref(),
+        verdict: f.verdict,
+        scheme: f.scheme.as_deref(),
+        scheme_source: f.scheme_source,
+        force: f.force,
+        severity: f.severity,
+        routes,
+    }
 }
 
 /// With no confirmation this is read-only apart from the shared artifact cache.
@@ -119,8 +188,12 @@ pub fn repair(
     }
     let mut persistent = vec![];
     let mut introduced = vec![];
-    for f in after.findings {
-        if old.get_mut(&identity(&f)).and_then(Vec::pop).is_some() { persistent.push(f) } else { introduced.push(f) }
+    for f in &after.findings {
+        if old.get_mut(&identity(f)).and_then(Vec::pop).is_some() {
+            persistent.push(f.clone())
+        } else {
+            introduced.push(f.clone())
+        }
     }
     let removed: Vec<_> = old.into_values().flatten().cloned().collect();
     let mut affected_variants: BTreeSet<_> = changes.iter().flat_map(|c| c.variants.iter().cloned()).collect();
@@ -136,7 +209,12 @@ pub fn repair(
     if !previous.is_empty() {
         return Err(DepsError::Command("missing proposed classpath".into()));
     }
-    let verified = policy_passed && !removed.is_empty() && introduced.iter().all(|f| f.verdict == Verdict::Compatible);
+    let complete = !before.findings.iter().chain(&after.findings).any(|f| f.truncated);
+    if !complete {
+        warnings.push("Incomplete eviction paths. Cannot verify a repair for this resolution.".into());
+    }
+    let verified =
+        complete && policy_passed && !removed.is_empty() && introduced.iter().all(|f| f.verdict == Verdict::Compatible);
     let mut report = RepairReport {
         ok: true,
         schema_version: 1,

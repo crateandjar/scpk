@@ -20,7 +20,7 @@
       "minimum": 0
     },
     "status": {
-      "type": "string"
+      "$ref": "#/$defs/ConflictStatus"
     }
   },
   "required": [
@@ -30,6 +30,15 @@
     "findings"
   ],
   "$defs": {
+    "ConflictStatus": {
+      "type": "string",
+      "enum": [
+        "missing",
+        "stale",
+        "unavailable",
+        "current"
+      ]
+    },
     "Finding": {
       "type": "object",
       "properties": {
@@ -43,7 +52,7 @@
           ]
         },
         "paths": {
-          "description": "Competing root paths, including the losing request. Match by parent and index.",
+          "description": "Competing root paths. If truncated, the losing edge may appear only in request.",
           "type": "array",
           "items": {
             "type": "array",

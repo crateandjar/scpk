@@ -49,7 +49,7 @@ pub struct Step {
     pub owner: Option<Owner>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Verdict {
     Compatible,
@@ -70,7 +70,7 @@ pub struct Finding {
     pub policy: VersionConflictPolicy,
     pub severity: &'static str,
     pub force: Option<&'static str>,
-    /// Competing root paths, including the losing request. Match by parent and index.
+    /// Competing root paths. If truncated, the losing edge may appear only in request.
     pub paths: Vec<Vec<Step>>,
     pub truncated: bool,
 }

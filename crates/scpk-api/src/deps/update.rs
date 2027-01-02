@@ -194,7 +194,7 @@ fn targeted_pins(
     Ok(targets)
 }
 
-/// Apply explicit pins and compatible updates, preserving ownership of shared declarations.
+/// Stage exact version pins in the edit plan without writing files.
 pub(super) fn plan_pins(
     ws: &Workspace,
     plan: &mut EditPlan,
@@ -215,6 +215,7 @@ pub(super) fn plan_pins(
     Ok(changes)
 }
 
+/// Apply explicit pins and compatible updates, preserving ownership of shared declarations.
 pub fn update(start: &Path, opts: &UpdateOptions) -> Result<UpdateReport, DepsError> {
     let (ws, mut plan) = EditPlan::load(start)?;
     let graph = Graph::build(&ws)?;

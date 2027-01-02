@@ -15,7 +15,6 @@ mod outdated;
 mod ownership;
 mod remove;
 mod repair;
-pub use repair::{ConflictReport, RepairReport, conflicts, repair};
 mod scheme;
 mod transaction;
 mod update;
@@ -27,6 +26,7 @@ pub use eject::{EjectChange, EjectOptions, EjectReport, eject};
 pub use inventory::{Consumer, Declaration, Inventory, Resolution, SelectedArtifact, inventory};
 pub use outdated::{OutdatedEntry, OutdatedOptions, OutdatedReport, outdated};
 pub use remove::{RemoveChange, RemoveOptions, RemoveReport, remove};
+pub use repair::{ClasspathChange, ConflictReport, ConflictStatus, RepairReport, conflicts, repair};
 pub use update::{TargetedPin, UpdateChange, UpdateOptions, UpdateReport, update};
 
 pub use convert::{TestkitReport, TestkitRequest, convert_testkit, convert_workspace};

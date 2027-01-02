@@ -225,6 +225,13 @@ pub(super) fn repair(start: &Path, args: super::args::PinArgs, token: Option<&st
     if json {
         render::print_json(&report)?;
     } else {
+        // Applying a repair also copies the install warnings into the report.
+        let mut printed = std::collections::HashSet::new();
+        for warning in &report.warnings {
+            if printed.insert(warning) {
+                eprintln!("warning: {warning}");
+            }
+        }
         println!(
             "{} removed, {} persistent, {} introduced, {} changed classpaths",
             report.removed.len(),
@@ -232,12 +239,14 @@ pub(super) fn repair(start: &Path, args: super::args::PinArgs, token: Option<&st
             report.introduced.len(),
             report.classpaths.len()
         );
-        if let Some(summary) = report.install {
+        if let Some(mut summary) = report.install {
+            summary.warnings.retain(|warning| !printed.contains(warning));
             render::print_install_summary(&summary)?;
         } else if let Some(token) = report.confirmation {
-            println!("Review the JSON details before repeating with --apply {token}");
+            println!("Repeat the same command with --json to review the changes before using --apply {token}");
         } else {
             println!("Repair not verified. No changes applied.");
+            println!("Repeat the same command with --json to review the details.");
         }
     }
     Ok(())

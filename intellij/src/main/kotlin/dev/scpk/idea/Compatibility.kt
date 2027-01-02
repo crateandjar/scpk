@@ -77,9 +77,11 @@ internal fun repairPreview(json: String, chosen: Finding, change: Change): Repai
     require(Gson().fromJson(actual, Change::class.java) == change && obj["install"].isJsonNull)
     val variants = obj["affectedVariants"].asJsonArray.map { it.asString }
     val removed = findings(obj, "removed")
+    val persistent = findings(obj, "persistent")
     val introduced = findings(obj, "introduced")
+    fun matches(f: Finding) = f.group == chosen.group && f.context == chosen.context && f.verdict == chosen.verdict
     val verified = obj["policyPassed"].asBoolean && introduced.all { it.verdict == "compatible" } &&
-        removed.any { it.group == chosen.group && it.context == chosen.context && it.verdict == chosen.verdict }
+        removed.any(::matches) && persistent.none(::matches)
     val token = obj["confirmation"]?.takeIf { verified && !it.isJsonNull }?.asString
     val details = buildString {
         appendLine("${actual["coord"].asString}   ${change.from} → ${change.to}")
@@ -87,7 +89,7 @@ internal fun repairPreview(json: String, chosen: Finding, change: Change): Repai
         appendLine("Affected test targets · ${variants.joinToString()}")
         appendLine(if (obj["policyPassed"].asBoolean) "Conflict policy passed" else "Blocked by conflict policy")
         if (token == null) appendLine("Unverified repair. Apply is disabled.")
-        for ((label, rows) in listOf("Removed" to removed, "Persistent" to findings(obj, "persistent"), "Introduced" to introduced)) {
+        for ((label, rows) in listOf("Removed" to removed, "Persistent" to persistent, "Introduced" to introduced)) {
             appendLine("\n$label · ${rows.size}")
             rows.forEach { appendLine("  ${it.group} · $it${it.force?.let { reason -> " · forced by $reason" }.orEmpty()}") }
         }
@@ -135,10 +137,10 @@ internal class Compatibility(private val project: Project) : JPanel(BorderLayout
     private val tests = button("Run affected tests…") {
         val model = workspace.model ?: return@button
         val root = workspace.reload.inputs?.base ?: return@button
-        val targets = model.variants.filter { it.hasTests && it.id in session.affected }.map { it.id }
-        if (targets.isEmpty()) return@button showText(project, "Affected tests", "No affected targets with tests.")
+        val targets = session.affectedTests
+        if (targets.isEmpty()) return@button
         if (confirmText(project, "Run affected tests?", targets.joinToString("\n"), "Run tests") &&
-            workspace.model === model && !workspace.busy && workspace.error == null && !session.applying)
+            workspace.model === model && session.affectedTests == targets)
             launch(project, root, listOf("test") + targets, false)
     }
     private fun owner() = pins.selectedItem as? ConflictOwner
@@ -197,7 +199,7 @@ internal class Compatibility(private val project: Project) : JPanel(BorderLayout
         groups.model = DefaultComboBoxModel(keys.toTypedArray())
         if (old in keys) groups.selectedItem = old
         selectGroup()
-        tests.isEnabled = session.affected.isNotEmpty() && workspace.error == null && !workspace.busy && !session.applying
+        tests.isEnabled = session.affectedTests.isNotEmpty()
     }
 
     private fun selectGroup() {

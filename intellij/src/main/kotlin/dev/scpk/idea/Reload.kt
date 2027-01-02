@@ -24,6 +24,17 @@ class RestoreLinks : ProjectActivity {
     }
 }
 
+// Read off the event thread. A lock rewrite can preserve both length and mtime.
+internal fun lockDigest(lock: Path): String? = try {
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    java.security.DigestInputStream(java.nio.file.Files.newInputStream(lock), digest).use {
+        it.transferTo(java.io.OutputStream.nullOutputStream())
+    }
+    java.util.HexFormat.of().formatHex(digest.digest())
+} catch (_: java.io.IOException) {
+    null
+}
+
 /** Track saved inputs and directory membership, including paths which did not exist at import. */
 internal class Inputs(val base: Path, model: Snapshot) {
     val lock = base.resolve("scpk-lock.yaml")
@@ -37,16 +48,7 @@ internal class Inputs(val base: Path, model: Snapshot) {
     }
     private val fallback = patterns.size != model.moduleGlobs.size
 
-    // Compare bytes off the event thread. A lock rewrite can preserve both length and mtime.
-    fun lockChanged(): Boolean = try {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        java.security.DigestInputStream(java.nio.file.Files.newInputStream(lock), digest).use {
-            it.transferTo(java.io.OutputStream.nullOutputStream())
-        }
-        java.util.HexFormat.of().formatHex(digest.digest()) != revision
-    } catch (_: java.io.IOException) {
-        true
-    }
+    fun lockChanged(): Boolean = lockDigest(lock) != revision
 
     fun changed(file: Path, directory: Boolean): Boolean {
         if (!file.startsWith(base) || file == base) return false
