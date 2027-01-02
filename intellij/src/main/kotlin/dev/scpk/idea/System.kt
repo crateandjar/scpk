@@ -38,13 +38,16 @@ class Link : ExternalProjectSettings() {
 
 interface LinkListener : ExternalSystemSettingsListener<Link>
 
+internal fun localLink(root: Path?, saved: String?): Boolean =
+    root != null && saved != null && runCatching { Path.of(saved).normalize() == root.normalize() }.getOrDefault(false)
+
 class Links {
     var projects: MutableList<Link> = mutableListOf()
 }
 
 @State(name = "ScpkLinkedProjects", storages = [Storage(StoragePathMacros.WORKSPACE_FILE)])
-class Settings(project: Project) :
-    AbstractExternalSystemSettings<Settings, Link, LinkListener>(TOPIC, project), PersistentStateComponent<Links> {
+class Settings(private val owner: Project) :
+    AbstractExternalSystemSettings<Settings, Link, LinkListener>(TOPIC, owner), PersistentStateComponent<Links> {
     companion object {
         private val TOPIC = Topic.create("scpk links", LinkListener::class.java)
     }
@@ -63,6 +66,10 @@ class Settings(project: Project) :
     override fun checkSettings(old: Link, new: Link) {}
     override fun getState() = Links().also { it.projects.addAll(linkedProjectsSettings) }
     override fun loadState(state: Links) {
+        // A copied workspace.xml may still name the original checkout. Never
+        // import or unlink it from this project. Re-link locally on demand.
+        val local = owner.basePath?.let { findRoot(Path.of(it)) }
+        state.projects.removeIf { link -> !localLink(local, link.externalProjectPath) }
         // The normal setter publishes link events synchronously and re-enters this service
         // during initialization. The platform restoration path defers those notifications.
         super.loadState(object : AbstractExternalSystemSettings.State<Link> {

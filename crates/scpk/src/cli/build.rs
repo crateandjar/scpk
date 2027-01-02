@@ -300,6 +300,35 @@ pub(super) fn doctor(start: &Path, json: bool) -> Result<(), Failure> {
 
 pub(super) fn worktree(start: &Path, json: bool, action: WorktreeAction) -> Result<(), Failure> {
     match action {
+        WorktreeAction::Ls => {
+            let report = worktree::list(start).map_err(Failure::Report)?;
+            if json {
+                render::print_json(&report)?;
+            } else {
+                let mut out = std::io::stdout().lock();
+                for wt in report.worktrees {
+                    writeln!(
+                        out,
+                        "{}  {}  {}{}",
+                        wt.path.display(),
+                        wt.branch.as_deref().unwrap_or("detached"),
+                        wt.head.as_deref().unwrap_or("-"),
+                        if wt.stale { " (stale)" } else { "" }
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        WorktreeAction::Seed { from } => {
+            let report = worktree::seed(start, from.as_deref()).map_err(Failure::Report)?;
+            if json {
+                render::print_json(&report)?;
+            } else {
+                let mut out = std::io::stdout().lock();
+                writeln!(out, "{}", report.message())?;
+            }
+            Ok(())
+        }
         WorktreeAction::Add { path, branch, new_branch, force_branch, detach, no_seed, from } => {
             let report = worktree::add(
                 start,

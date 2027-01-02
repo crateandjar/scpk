@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "sharedSupported": true,
+  "timestampEpochSecs": 1800000000,
+  "daemons": [
+    {
+      "key": "0123456789abcdef",
+      "state": "starting",
+      "pid": 121
+    }
+  ]
+}

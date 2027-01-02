@@ -524,6 +524,14 @@ impl From<VersionSchemeArg> for scpk_api::deps::VersionScheme {
 
 #[derive(Debug, Subcommand)]
 pub(super) enum WorktreeAction {
+    /// List Git checkouts, including missing worktrees and recorded seed sources.
+    Ls,
+    /// Reuse portable compiler outputs in the current empty checkout.
+    Seed {
+        /// Choose a sibling Git worktree root instead of the nearest build.
+        #[arg(long, value_name = "WORKTREE")]
+        from: Option<PathBuf>,
+    },
     /// Create a git worktree and copy-on-write seed `.scpk/out/` from the nearest sibling worktree.
     Add {
         /// Path where the new worktree will be created.

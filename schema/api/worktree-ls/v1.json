@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Inventory",
+  "type": "object",
+  "properties": {
+    "current": {
+      "type": "string"
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "format": "uint32",
+      "const": 1,
+      "minimum": 0
+    },
+    "worktrees": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Checkout"
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "current",
+    "worktrees"
+  ],
+  "$defs": {
+    "Checkout": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeedMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "seededFrom": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "branch",
+        "head",
+        "stale",
+        "seededFrom",
+        "mode"
+      ]
+    },
+    "SeedMode": {
+      "type": "string",
+      "enum": [
+        "cow",
+        "copy",
+        "none"
+      ]
+    }
+  }
+}

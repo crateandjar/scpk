@@ -2,7 +2,7 @@
 
 use crate::CommandError;
 use scpk_jvm::daemon;
-pub use scpk_jvm::daemon::top::{TopSnapshot, collect_snapshot, render_table};
+pub use scpk_jvm::daemon::top::{DaemonSnapshot, TopSnapshot, collect_snapshot, render_table};
 pub use scpk_jvm::daemon::{ServeArgs, enabled, list, serve};
 use serde::Serialize;
 use std::path::{Path, PathBuf};

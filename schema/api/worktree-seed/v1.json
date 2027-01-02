@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SeedResult",
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "$ref": "#/$defs/Outcome"
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "format": "uint32",
+      "const": 1,
+      "minimum": 0
+    },
+    "seed": {
+      "$ref": "#/$defs/SeedReport"
+    },
+    "workspace": {
+      "type": "string"
+    },
+    "worktree": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "worktree",
+    "workspace",
+    "outcome",
+    "seed"
+  ],
+  "$defs": {
+    "Outcome": {
+      "type": "string",
+      "enum": [
+        "seeded",
+        "noOutputs",
+        "alreadyBuilt",
+        "sourceBusy",
+        "destinationBusy"
+      ]
+    },
+    "SeedMode": {
+      "type": "string",
+      "enum": [
+        "cow",
+        "copy",
+        "none"
+      ]
+    },
+    "SeedReport": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "mode": {
+          "$ref": "#/$defs/SeedMode"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "mode",
+        "files"
+      ]
+    }
+  }
+}

@@ -2022,6 +2022,7 @@ version = "0.0.3"
 dependencies = [
  "ignore",
  "libc",
+ "schemars",
  "scpk-fs",
  "scpk-runtime",
  "serde",

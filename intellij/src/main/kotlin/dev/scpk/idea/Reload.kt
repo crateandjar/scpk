@@ -18,6 +18,8 @@ class RestoreLinks : ProjectActivity {
         ApplicationManager.getApplication().invokeLater {
             if (project.isDisposed || !TrustedProjects.isProjectTrusted(project)) return@invokeLater
             val root = project.service<Settings>().linkedProjectsSettings.singleOrNull() ?: return@invokeLater
+            val base = project.basePath?.let { findRoot(Path.of(it)) }
+            if (!localLink(base, root.externalProjectPath)) return@invokeLater
             val workspace = project.service<Workspace>()
             if (workspace.model == null && !workspace.busy) workspace.sync(Path.of(root.externalProjectPath))
         }

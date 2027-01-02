@@ -4,7 +4,9 @@
 //! compiled classes, and fingerprints) from the nearest sibling worktree, and prunes stale
 //! worktree metadata and daemon workspace registrations.
 
+mod checkout;
 mod cow;
+pub use checkout::{Checkout, Inventory, Outcome, SeedResult, list, seed};
 mod git;
 
 use std::collections::BTreeSet;
@@ -46,6 +48,7 @@ pub struct AddOptions {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(schemars::JsonSchema)]
 pub enum SeedMode {
     Cow,
     Copy,
@@ -64,6 +67,7 @@ impl std::fmt::Display for SeedMode {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[derive(schemars::JsonSchema)]
 pub struct SeedReport {
     pub mode: SeedMode,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -379,6 +383,17 @@ fn choose_seed_source(
         return None;
     }
 
+    nearest_source(new_wt, new_commit, current_wt, rel_ws, existing, |_, out| has_seedable_outputs(out))
+}
+
+fn nearest_source(
+    new_wt: &Path,
+    new_commit: &str,
+    current_wt: &Path,
+    rel_ws: &Path,
+    existing: &[GitWorktree],
+    eligible: impl Fn(&Path, &Path) -> bool,
+) -> Option<(PathBuf, PathBuf)> {
     let mut candidates: Vec<(u64, bool, PathBuf, PathBuf)> = Vec::new();
     for wt in existing {
         if wt.bare || wt.prunable {
@@ -389,7 +404,7 @@ fn choose_seed_source(
             continue;
         }
         let out_dir = out_dir_for(&wt_path, rel_ws);
-        if !has_seedable_outputs(&out_dir) {
+        if !eligible(&wt_path, &out_dir) {
             continue;
         }
         let distance =
@@ -403,20 +418,24 @@ fn choose_seed_source(
 
 /// Returns true if `dir` exists and contains at least one seedable file.
 fn has_seedable_outputs(dir: &Path) -> bool {
-    has_seedable_files(dir, dir)
+    has_seedable_files(dir, dir, false)
 }
 
-fn has_seedable_files(out: &Path, dir: &Path) -> bool {
+fn has_seedable_files(out: &Path, dir: &Path, portable: bool) -> bool {
     let Ok(entries) = fs::read_dir(dir) else { return false };
     for entry in entries.flatten() {
-        if should_skip_entry(out, &entry) {
+        let Ok(ft) = entry.file_type() else { continue };
+        if portable {
+            if !cow::portable_entry(out, &entry.path(), ft) {
+                continue;
+            }
+        } else if should_skip_entry(out, &entry) {
             continue;
         }
-        let Ok(ft) = entry.file_type() else { continue };
         if ft.is_file() {
             return true;
         }
-        if ft.is_dir() && has_seedable_files(out, &entry.path()) {
+        if ft.is_dir() && has_seedable_files(out, &entry.path(), portable) {
             return true;
         }
     }
@@ -449,7 +468,7 @@ fn record_metadata(common_dir: &Path, wt_path: &Path, seed: &SeedReport) {
     };
     let path = dir.join(metadata_file_name(wt_path));
     if let Ok(bytes) = serde_json::to_vec_pretty(&meta) {
-        let _ = fs::write(path, bytes);
+        let _ = fs_util::atomic_write(&path, &bytes);
     }
 }
 

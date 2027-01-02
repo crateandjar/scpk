@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "dev.scpk"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 repositories {
     mavenCentral()
     intellijPlatform { defaultRepositories() }
@@ -19,6 +19,7 @@ dependencies {
         val ideaHome = providers.environmentVariable("IDEA_HOME")
         if (ideaHome.isPresent) local(ideaHome.get()) else intellijIdea("2026.3.2")
         bundledPlugin("com.intellij.java")
+        bundledPlugin("Git4Idea")
         bundledPlugin("org.jetbrains.idea.maven")
         bundledPlugin("org.jetbrains.plugins.yaml")
         bundledPlugin("com.intellij.modules.json")
@@ -48,7 +49,9 @@ tasks.processResources {
 
 tasks.test {
     inputs.file("../target/debug/scpk")
-    inputs.file("../schema/examples/repair.json")
+    systemProperty("scpk.withoutGit", providers.gradleProperty("withoutGit").isPresent)
+    inputs.dir("../schema/examples")
+    systemProperty("scpk.examples", file("../schema/examples").absolutePath)
     systemProperty("scpk.repair", file("../schema/examples/repair.json").absolutePath)
     inputs.dir("../crates/scpk/tests/fixtures/idea")
     environment.remove("CI")
@@ -60,4 +63,5 @@ tasks.test {
 // The importer must work in POM-free projects without the bundled Maven plugin.
 tasks.named<org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask>("prepareTestSandbox") {
     disabledPlugins.add("org.jetbrains.idea.maven")
+    if (providers.gradleProperty("withoutGit").isPresent) disabledPlugins.add("Git4Idea")
 }

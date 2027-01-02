@@ -1,0 +1,13 @@
+<idea-plugin package="dev.scpk.idea.git">
+  <dependencies>
+    <plugin id="Git4Idea"/>
+    <module name="intellij.vcs.git.backend"/>
+    <module name="intellij.platform.vcs.dvcs"/>
+  </dependencies>
+  <extensions defaultExtensionNs="com.intellij">
+    <projectService serviceInterface="dev.scpk.idea.NativeTrees" serviceImplementation="dev.scpk.idea.git.GitTrees"/>
+  </extensions>
+  <extensions defaultExtensionNs="Git4Idea">
+    <worktreeSettingsPanelProvider implementation="dev.scpk.idea.git.ReusePanel"/>
+  </extensions>
+</idea-plugin>

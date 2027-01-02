@@ -48,13 +48,13 @@ pub(super) fn git_output(dir: &Path, args: &[&str]) -> Result<String, WorktreeEr
 
 pub(super) fn git_toplevel(dir: &Path) -> Result<PathBuf, WorktreeError> {
     let raw = git_output(dir, &["rev-parse", "--show-toplevel"])?;
-    let path = PathBuf::from(raw.trim());
+    let path = PathBuf::from(raw.strip_suffix('\n').unwrap_or(&raw));
     Ok(canonical_clean(&path).unwrap_or(path))
 }
 
 pub(super) fn git_common_dir(dir: &Path) -> Result<PathBuf, WorktreeError> {
     let raw = git_output(dir, &["rev-parse", "--git-common-dir"])?;
-    let p = PathBuf::from(raw.trim());
+    let p = PathBuf::from(raw.strip_suffix('\n').unwrap_or(&raw));
     let resolved = if p.is_absolute() { p } else { dir.join(p) };
     Ok(canonical_clean(&resolved).unwrap_or(resolved))
 }
@@ -69,7 +69,7 @@ pub(super) fn git_current_branch(dir: &Path) -> Option<String> {
 }
 
 pub(super) fn git_worktrees(dir: &Path) -> Result<Vec<GitWorktree>, WorktreeError> {
-    let raw = git_output(dir, &["worktree", "list", "--porcelain"])?;
+    let raw = git_output(dir, &["worktree", "list", "--porcelain", "-z"])?;
     Ok(parse_worktree_porcelain(&raw))
 }
 
@@ -77,7 +77,8 @@ pub(super) fn git_worktrees(dir: &Path) -> Result<Vec<GitWorktree>, WorktreeErro
 pub(super) fn parse_worktree_porcelain(text: &str) -> Vec<GitWorktree> {
     let mut out = Vec::new();
     let mut current: Option<GitWorktree> = None;
-    for line in text.lines() {
+    // With -z, even newlines and non-ASCII bytes in checkout paths are literal.
+    for line in text.split(if text.contains('\0') { '\0' } else { '\n' }) {
         if line.is_empty() {
             if let Some(wt) = current.take() {
                 out.push(wt);

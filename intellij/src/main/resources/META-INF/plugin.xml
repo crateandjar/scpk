@@ -5,11 +5,15 @@
   <description>Import scpk workspaces, explore Scala and Java build targets, edit manifests and run scpk commands in IntelliJ IDEA.</description>
   <depends>com.intellij.modules.platform</depends>
   <depends optional="true" config-file="scpk-maven.xml">org.jetbrains.idea.maven</depends>
+  <content>
+    <module name="dev.scpk.idea.git"/>
+  </content>
   <depends>com.intellij.java</depends>
   <depends>org.intellij.scala</depends>
   <depends>org.jetbrains.plugins.yaml</depends>
   <depends>com.intellij.modules.json</depends>
   <extensions defaultExtensionNs="com.intellij">
+    <notificationGroup id="scpk Worktrees" displayType="BALLOON"/>
     <postStartupActivity implementation="dev.scpk.idea.RestoreLinks"/>
     <registryKey key="SCPK.system.in.process" defaultValue="true" description="Resolve scpk projects in IDEA using the local scpk CLI"/>
     <externalSystemManager implementation="dev.scpk.idea.Manager"/>

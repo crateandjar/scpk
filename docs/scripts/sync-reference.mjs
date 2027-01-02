@@ -250,7 +250,7 @@ const CLI_PAGES = [
   { file: 'cli/schema.md', marker: 'CLI:schema', calls: [['schema']] },
   { file: 'cli/ide.md', marker: 'CLI:ide', calls: [['ide'], ['ide', 'metals-v2'], ['ide', 'bsp'], ['ide', 'idea'], ['ide', 'model'], ['ide', 'link'], ['ide', 'unlink']] },
   { file: 'cli/doctor.md', marker: 'CLI:doctor', calls: [['doctor']] },
-  { file: 'cli/worktree.md', marker: 'CLI:worktree', calls: [['worktree'], ['worktree', 'add'], ['worktree', 'prune']] },
+  { file: 'cli/worktree.md', marker: 'CLI:worktree', calls: [['worktree'], ['worktree', 'add'], ['worktree', 'ls'], ['worktree', 'seed'], ['worktree', 'prune']] },
   { file: 'cli/add.md', marker: 'CLI:add', calls: [['add']] },
   { file: 'cli/remove.md', marker: 'CLI:remove', calls: [['remove']] },
   { file: 'cli/eject.md', marker: 'CLI:eject', calls: [['eject']] },

@@ -17,6 +17,25 @@ scpk daemon stop --force
 - Shared compile daemons are Unix-only today (Windows runs foreground workers).
 - `scpk daemon top` polls running daemons (use `--once` or `--json` for non-interactive snapshots).
 
+## Read-only snapshot
+
+Run `scpk daemon top --once --json` for one [v1 snapshot](https://github.com/crateandjar/scpk/blob/main/schema/api/daemon-top/v1.json). Sampling never starts or stops a daemon, cleans up stale files or resets the idle timer. `timestampEpochSecs` is the Unix time in seconds at the start of the sample. On Windows and other foreground-only platforms `sharedSupported` is false. On a supported host, an empty `daemons` array means no shared daemon was observed.
+
+Each entry describes one shared worker. Treat missing or null measurements as unknown. Use the tuple `key`, `pid` (daemon) and `workerPid` (JVM) for history. Reset when any identifier changes, a process ID is unavailable, the entry disappears or `uptimeSeconds` decreases. The configuration key can survive a restart.
+
+| Fields | Meaning |
+| --- | --- |
+| `state` | Running, starting, stopping or unresponsive |
+| `cpuPercent` | Text from the system process monitor for the worker, falling back to the daemon when the worker PID is unavailable. Can exceed 100 on multiple cores. |
+| `workerRssKb` | Worker resident memory in KiB |
+| `heapUsedBytes`, `heapCommittedBytes`, `heapMaxBytes` | JVM heap measurements in bytes. Zero or the maximum signed 64-bit value indicates no usable maximum. |
+| `activeRequests`, `requests` | In-flight and cumulative build requests |
+| `clients`, `clientsTotal` | Connected clients excluding the observer, and lifetime connections including observers |
+| `uptimeSeconds`, `idleSeconds` | Seconds since startup and seconds idle, with zero idle during work |
+| `workspaces` | Recent workspace paths. A single worker can serve several worktrees and repositories. |
+
+Examples cover [two workspaces](https://github.com/crateandjar/scpk/blob/main/schema/examples/daemon-shared.json), [missing measurements](https://github.com/crateandjar/scpk/blob/main/schema/examples/daemon-unknown.json) and [no daemons](https://github.com/crateandjar/scpk/blob/main/schema/examples/daemon-empty.json).
+
 ## Reference
 
 <!-- BEGIN:CLI:daemon -->

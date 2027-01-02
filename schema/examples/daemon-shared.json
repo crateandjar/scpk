@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "sharedSupported": true,
+  "timestampEpochSecs": 1800000000,
+  "daemons": [
+    {
+      "key": "0123456789abcdef",
+      "state": "running",
+      "pid": 121,
+      "workerPid": 123,
+      "workerRssKb": 262144,
+      "heapUsedBytes": 100663296,
+      "heapMaxBytes": 1073741824,
+      "activeRequests": 1,
+      "clients": 2,
+      "requests": 42,
+      "uptimeSeconds": 120,
+      "idleSeconds": 0,
+      "cpuPercent": "27.5",
+      "workspaces": [
+        "/repo/app",
+        "/checkouts/feature/app"
+      ]
+    }
+  ]
+}

@@ -6,14 +6,18 @@ use serde::Serialize;
 
 use crate::rpc::daemon::DaemonStatus;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TopSnapshot {
+    #[schemars(extend("const" = 1))]
+    pub schema_version: u32,
+    /// Whether this platform supports persistent shared workers.
+    pub shared_supported: bool,
     pub timestamp_epoch_secs: u64,
     pub daemons: Vec<DaemonSnapshot>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonSnapshot {
     #[serde(flatten)]
@@ -25,7 +29,7 @@ pub struct DaemonSnapshot {
 /// Captures the current status (plus worker CPU% when available) of all known daemons.
 pub fn collect_snapshot() -> TopSnapshot {
     let timestamp_epoch_secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    let daemons = super::list()
+    let daemons = super::list_read_only()
         .into_iter()
         .map(|status| {
             let cpu_percent =
@@ -33,7 +37,7 @@ pub fn collect_snapshot() -> TopSnapshot {
             DaemonSnapshot { status, cpu_percent }
         })
         .collect();
-    TopSnapshot { timestamp_epoch_secs, daemons }
+    TopSnapshot { schema_version: 1, shared_supported: super::SUPPORTED, timestamp_epoch_secs, daemons }
 }
 
 fn format_duration(secs: u64) -> String {
@@ -79,6 +83,9 @@ fn format_heap(status: &DaemonStatus) -> String {
 
 /// Renders a human-readable table for a [`TopSnapshot`].
 pub fn render_table(snapshot: &TopSnapshot) -> String {
+    if !snapshot.shared_supported {
+        return "foreground workers only on this platform\n".into();
+    }
     if snapshot.daemons.is_empty() {
         return "no running scpk daemons\n".to_string();
     }
@@ -114,10 +121,13 @@ mod tests {
 
     #[test]
     fn renders_empty_and_populated_snapshots() {
-        let empty = TopSnapshot { timestamp_epoch_secs: 1, daemons: Vec::new() };
+        let empty =
+            TopSnapshot { schema_version: 1, shared_supported: true, timestamp_epoch_secs: 1, daemons: Vec::new() };
         assert_eq!(render_table(&empty), "no running scpk daemons\n");
 
         let snap = TopSnapshot {
+            schema_version: 1,
+            shared_supported: true,
             timestamp_epoch_secs: 10,
             daemons: vec![DaemonSnapshot {
                 status: DaemonStatus {
