@@ -12,6 +12,24 @@ After IDEA imports the model, the plugin runs `scpk ide link --json` from the wo
 
 Use the plugin's **Unlink** action to resume XML generation. If the plugin is unavailable, run `scpk ide unlink --json` in the affected checkout. It removes only scpk's own marker and returns `{"linked":false}`, even if a branch switch removed the manifests while the marker was present.
 
+## Preview affected tests
+
+`scpk ide affected --changes changes.json --json` reads the saved workspace without installing dependencies, running generators or writing a lock. Use workspace-relative paths. Omit `before` for additions and `after` for deletions. Give both paths for a move.
+
+```json
+{
+  "schemaVersion": 1,
+  "changes": [
+    { "before": "core/src/test/scala/Old.scala", "after": "api/src/test/scala/New.scala" },
+    { "before": "api/scpk.yaml", "after": "api/scpk.yaml", "previous": "scala: 3.9.0\n" }
+  ]
+}
+```
+
+For an edited manifest, included YAML file or lockfile, supply its full previous text in `previous`. Keep this request private. Source edits need only the paths. scpk expands the old and current definitions, matches both sides of moves against source, resource and generator inputs, and follows reverse dependencies with their test scopes.
+
+The result maps exact test variant IDs to reasons in `targets`. Nonempty `fallback` lists why all current test variants were selected, for example a deleted module, an unknown file or a generator with dynamic inputs. Review the selection before passing the keys to `scpk test`. Stop if the map is empty because bare `scpk test` runs the workspace.
+
 ## Examples
 
 ```bash
@@ -36,6 +54,7 @@ Usage: scpk ide [OPTIONS] <COMMAND>
 
 Commands:
   model      Print the versioned project model for native IntelliJ import as JSON
+  affected   Preview affected test variants from a JSON changelist without installing or building
   link       Suspend IDEA XML generation at the workspace root after a successful plugin import
   unlink     Allow IDEA XML generation again after unlinking the plugin in this checkout
   metals-v2  Write `.metals/mbt.json`, the build description Metals v2 reads
@@ -119,6 +138,22 @@ Options:
       --frozen             Require a current lock. Missing locked artifacts may still be downloaded
       --json               Machine-readable JSON output (including errors)
       --link               Link this checkout to the plugin after successful model preparation, suppressing IDEA XML generation
+      --no-daemon          Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)
+  -F, --filter <SELECTOR>  Select modules/variants with pnpm-style selectors (repeatable): `core`, `core...`, `...core`, `core@jvm-3`, `./modules/**`, `[origin/main]`, `!core`
+  -h, --help               Print help
+```
+
+### `scpk ide affected --help`
+
+```text
+Preview affected test variants from a JSON changelist without installing or building
+
+Usage: scpk ide affected [OPTIONS] --changes <FILE>
+
+Options:
+  -C, --dir <DIR>          Run as if started in this directory
+      --changes <FILE>     JSON file with workspace-relative paths and previous build definitions
+      --json               Machine-readable JSON output (including errors)
       --no-daemon          Don't use the shared compile daemon; run a worker for this command only (also `SCPK_NO_DAEMON=1`; always the case in CI)
   -F, --filter <SELECTOR>  Select modules/variants with pnpm-style selectors (repeatable): `core`, `core...`, `...core`, `core@jvm-3`, `./modules/**`, `[origin/main]`, `!core`
   -h, --help               Print help

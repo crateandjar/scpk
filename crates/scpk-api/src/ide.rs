@@ -98,5 +98,7 @@ pub fn idea(
     })
 }
 
+mod affected;
+pub use affected::{Affected, affected};
 mod model;
 pub use model::{Model, link, model, unlink};

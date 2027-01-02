@@ -116,6 +116,13 @@ pub(super) fn launch(
 
 pub(super) fn ide(start: &Path, json: bool, target: IdeTarget) -> Result<(), Failure> {
     match target {
+        IdeTarget::Affected { changes } => {
+            let input = std::fs::read(&changes)
+                .map_err(|e| Failure::usage(format!("cannot read {}: {e}", changes.display())))?;
+            let result = ide::affected(start, &input).map_err(Failure::Report)?;
+            render::print_json(&result)?;
+            Ok(())
+        }
         IdeTarget::Model { frozen, link } => {
             let model = ide::model(start, frozen, link).map_err(Failure::Report)?;
             render::print_json(&model)?;

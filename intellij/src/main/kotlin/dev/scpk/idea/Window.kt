@@ -67,10 +67,15 @@ internal class Browser(private val project: Project, private val base: Path) :
     private val diagnose = button("Diagnose conflicts") { tabs.selectedComponent = compatibility }
     private val explore = button("Open graph") { current?.let { openGraph(project, it.id) } }
     private val session = workspace.dependencies
+    private val changelists = project.getService(Changelists::class.java)
+    private val affected = button("Test changelist…") {
+        changelists?.let(session::chooseChangelist)
+    }.apply { isVisible = changelists != null }
     private val refreshDeps = button("Read lock") { session.load() }
     private val updateControls: () -> Unit = {
         refreshDeps.isEnabled = !session.working && !session.applying && !workspace.busy &&
             workspace.error == null && workspace.model != null
+        affected.isEnabled = refreshDeps.isEnabled
     }
     private val link = button("Link project") { if (workspace.busy) workspace.cancel() else sync() }
     private val frozen = JBCheckBox("Frozen lock", workspace.frozen).apply {
@@ -122,7 +127,7 @@ internal class Browser(private val project: Project, private val base: Path) :
         }
         tabs.addTab("Workspace", JPanel(BorderLayout()).apply { add(split); add(commands, BorderLayout.SOUTH) })
         tabs.addTab("Dependencies", JPanel(BorderLayout()).apply {
-            add(row(explore, refreshDeps), BorderLayout.NORTH)
+            add(row(explore, refreshDeps, affected), BorderLayout.NORTH)
             add(JBScrollPane(dependencies))
         })
         tabs.addTab("Runtime", runtime)

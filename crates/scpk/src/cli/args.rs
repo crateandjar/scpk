@@ -645,6 +645,12 @@ pub(super) enum IdeTarget {
         #[arg(long)]
         link: bool,
     },
+    /// Preview affected test variants from a JSON changelist without installing or building.
+    Affected {
+        /// JSON file with workspace-relative paths and previous build definitions.
+        #[arg(long, value_name = "FILE")]
+        changes: PathBuf,
+    },
     /// Suspend IDEA XML generation at the workspace root after a successful plugin import.
     Link,
     /// Allow IDEA XML generation again after unlinking the plugin in this checkout.

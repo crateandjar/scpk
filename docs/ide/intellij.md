@@ -62,6 +62,14 @@ Check the requesting paths separately. A version warning alone cannot establish 
 
 A changed lock, missing files or multiple definitions prevent reliable attribution. Reload and reproduce with the same classpath. For a class that failed to initialize, look for the original initializer exception. A scan can miss inherited methods, reflective calls or changes in class loading.
 
+### Test a changelist
+
+Save your files and open **scpk → Dependencies → Test changelist…**. Pick an IDEA changelist or **Unversioned files**. The preview shows the exact command, the changed paths and a reason for each test target. It labels variants IDEA doesn't index. For example, editing a cross-built library's tests includes its other Scala versions and consumers of its test outputs (`workspace:test`). Ordinary library consumers are unaffected by that edit.
+
+The [affected-target query](/cli/ide#preview-affected-tests) compares saved files with the selected before revisions. If ownership or the previous graph is uncertain, review the reason before choosing **Test full workspace**. An empty selection runs nothing. The plugin checks the selection again after confirmation.
+
+Tests run against the saved checkout, including changes from other lists. A file split across lists is considered as a whole. The action requires IDEA's Version Control plugin.
+
 ### Add a dependency for an unresolved import
 
 In a linked JVM project, place the caret on a simple Java or Scala import such as `import munit.FunSuite`. Open **Show Context Actions** (Alt+Enter) and choose **Add missing dependency with scpk…**. Wait for indexing to finish if the action is unavailable.
