@@ -9,17 +9,44 @@ import java.net.URLClassLoader
 import java.nio.file.Path
 
 /** Everything that identifies a Scala compiler: version, jars and compiler bridge. */
-final case class Toolchain(version: String, compilerJars: Seq[Path], libraryJars: Seq[Path], bridge: Path):
-  def isScala3: Boolean = version.startsWith("3.")
+final case class Toolchain(version: String, compilerJars: Seq[Path], libraryJars: Seq[Path], bridge: Path)
 
 object Toolchain:
-  def of(params: CompileParams): Toolchain =
-    Toolchain(
-      params.scalaVersion,
-      params.scalaCompilerClasspath.map(Path.of(_)),
-      params.scalaLibraryClasspath.map(Path.of(_)),
-      Path.of(params.compilerBridge)
-    )
+  /** Called after request validation. Java targets never acquire a compiler cache lease. */
+  def of(params: CompileParams): Option[Toolchain] = params.mode match
+    case CompileMode.Java => None
+    case CompileMode.Scala =>
+      Some(Toolchain(
+        params.scalaVersion.get,
+        params.scalaCompilerClasspath.get.map(Path.of(_)),
+        params.scalaLibraryClasspath.get.map(Path.of(_)),
+        Path.of(params.compilerBridge.get)
+      ))
+
+/**
+ * Zinc reads compiler metadata even when its mixed driver only calls javac. Keep the
+ * setup identity distinct from real Scala versions, including old Java analyses.
+ */
+private[worker] object JavaOnly extends xsbti.compile.ScalaCompiler:
+  private val platform = ClassLoader.getPlatformClassLoader
+  override val scalaInstance = new ScalaInstance(
+    version = "java-only-v1",
+    loader = platform,
+    loaderCompilerOnly = platform,
+    loaderLibraryOnly = platform,
+    libraryJars = Array.empty,
+    compilerJars = Array.empty,
+    allJars = Array.empty,
+    explicitActual = Some("java-only-v1")
+  )
+  override val classpathOptions = ClasspathOptionsUtil.javac(false)
+
+  override def compile(
+      sources: Array[xsbti.VirtualFile], classpath: Array[xsbti.VirtualFile], converter: xsbti.FileConverter,
+      changes: xsbti.compile.DependencyChanges, options: Array[String], output: xsbti.compile.Output,
+      callback: xsbti.AnalysisCallback, reporter: xsbti.Reporter,
+      progress: java.util.Optional[xsbti.compile.CompileProgress], logger: xsbti.Logger
+  ): Unit = throw IllegalStateException("Zinc attempted to run scalac in Java mode")
 
 /**
  * Scala compilers, kept between requests: keeping the compiler class loaders alive is what makes

@@ -19,31 +19,33 @@ class ServerSuite extends munit.FunSuite:
         case "soe"  => throw StackOverflowError()
         case _      => CompileResult(CompileStatus.Ok, 1, 1, noop = false)
 
+  private val initialize = s"""{"id":0,"method":"initialize","params":{"protocolVersion":${Protocol.Version}}}"""
+
   private def serve(lines: String*): (List[String], List[Int]) =
     val out = ByteArrayOutputStream()
     val exits = List.newBuilder[Int]
     Server(Output(out), FakeCompiler, exits += _)
-      .serve(ByteArrayInputStream(lines.mkString("", "\n", "\n").getBytes(UTF_8)))
-    (out.toString(UTF_8).linesIterator.toList, exits.result())
+      .serve(ByteArrayInputStream(lines.mkString(initialize + "\n", "\n", "\n").getBytes(UTF_8)))
+    (out.toString(UTF_8).linesIterator.drop(1).toList, exits.result())
 
   private val jar = Files.createTempFile("scpk", ".jar")
   private def compile(id: Int, target: String) =
-    s"""{"id":$id,"method":"compile","params":{"target":"$target","scalaVersion":"3.9.0",
+    s"""{"id":$id,"method":"compile","params":{"target":"$target","mode":"scala","scalaVersion":"3.9.0",
        |"scalaCompilerClasspath":["$jar"],"scalaLibraryClasspath":[],"compilerBridge":"$jar",
        |"sources":[],"classesDir":"/tmp/scpk-test/classes","analysisFile":"/tmp/scpk-test/a.zip"}}""".stripMargin
       .replace("\n", "")
 
   test("answers initialize, rejects bad requests and stops at shutdown") {
     val (responses, _) = serve(
-      """{"id":1,"method":"initialize","params":{"protocolVersion":1}}""",
+      """{"id":1,"method":"initialize","params":{"protocolVersion":2}}""",
       """not json""",
       """{"id":3,"method":"nope"}""",
       """{"id":4,"method":"cancel","params":{"requestId":99}}""",
       """{"id":5,"method":"shutdown"}""",
-      """{"id":6,"method":"initialize","params":{"protocolVersion":1}}"""
+      """{"id":6,"method":"initialize","params":{"protocolVersion":2}}"""
     )
     assertEquals(responses.length, 5)
-    assert(responses(0).startsWith("""{"id":1,"result":{"protocolVersion":1,"workerVersion":"""), responses(0))
+    assert(responses(0).startsWith("""{"id":1,"result":{"protocolVersion":2,"workerVersion":"""), responses(0))
     assert(responses(1).startsWith("""{"id":null,"error":{"code":"bad_request""""), responses(1))
     assert(responses(2).startsWith("""{"id":3,"error":{"code":"unknown_method""""), responses(2))
     assertEquals(responses(3), """{"id":4,"result":{}}""")
@@ -98,7 +100,7 @@ class ServerSuite extends munit.FunSuite:
     val serverThread = Thread(() => Server(Output(out), blockingCompiler, _ => ()).serve(inReader), "test-server")
     serverThread.start()
     try
-      inWriter.write((compile(1, "slow") + "\n").getBytes(UTF_8))
+      inWriter.write((initialize + "\n" + compile(1, "slow") + "\n").getBytes(UTF_8))
       inWriter.flush()
       assert(compileStarted.await(5, TimeUnit.SECONDS))
       inWriter.write("""{"id":2,"method":"stats"}""" .getBytes(UTF_8))
@@ -118,4 +120,13 @@ class ServerSuite extends munit.FunSuite:
       inWriter.write('\n')
       inWriter.close()
       serverThread.join(5000)
+  }
+
+  test("a failed handshake blocks compilation until a compatible initialize") {
+    val (responses, _) = serve(
+      """{"id":1,"method":"initialize","params":{"protocolVersion":1}}""", compile(2, "ok"),
+      initialize, compile(3, "ok")
+    )
+    assert(responses.take(2).forall(_.contains("unsupported_protocol")), responses)
+    assert(responses.last.contains(""""status":"ok""""), responses)
   }

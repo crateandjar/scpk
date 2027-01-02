@@ -515,7 +515,7 @@ fn train_cache(
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()?;
 
     if let Some(mut stdin) = child.stdin.take() {
-        let protocol_version = 1;
+        let protocol_version = crate::worker::PROTOCOL_VERSION;
         let probe = format!(
             "{{\"id\":1,\"method\":\"initialize\",\"params\":{{\"protocolVersion\":{protocol_version}}}}}\n\
              {{\"id\":2,\"method\":\"shutdown\",\"params\":{{}}}}\n"

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use super::fetch::repo_for_url;
 use super::lock::NativeFindings;
-use super::plan::{JAVA_ONLY_SCALA, boot_roots, semanticdb_version};
+use super::plan::{boot_roots, semanticdb_version};
 use super::*;
 use crate::fetch::{self as net_fetch};
 use crate::repo::Auth;
@@ -320,11 +320,6 @@ fn an_up_to_date_lock_with_several_systems_only_restores() {
     let ctx = lock_context(&ws, &Lockfile::default(), false, false).ctx;
     assert_eq!(ctx.systems.len(), 2);
     let mut lock = header(&["linux-x86_64", "macos-aarch64"], None);
-    lock.boot_inputs = Some(boot_inputs_hash(&repos, &ctx));
-    let boot: Vec<BootSpec> = boot_roots(JAVA_ONLY_SCALA);
-    for b in &boot {
-        lock.boot.insert(b.name.clone(), Classpath::default());
-    }
     let v = ws.variant("a@jvm").unwrap();
     lock.variants.insert(
         v.id.clone(),
@@ -344,25 +339,25 @@ fn an_up_to_date_lock_with_several_systems_only_restores() {
 /// A refused restore leaves the lock as it was: the checks run before it is written.
 #[test]
 fn a_refused_restore_writes_no_lock() {
-    let (dir, ws2, graph) = workspace(&[("a", "scala: none\n")]);
+    let (dir, ws2, graph) = workspace(&[("a", "scala: 2.13.18\n")]);
     let (repos, _) = repositories(&ws2).unwrap();
     let ctx = lock_context(&ws2, &Lockfile::default(), false, false).ctx;
     // An up-to-date lock whose header differs from what this install writes (no
     // `defaultSystems`), with a system-specific boot entry for another system.
     let mut lock = header(&["linux-x86_64"], None);
     lock.boot_inputs = Some(boot_inputs_hash(&repos, &ctx));
-    for b in boot_roots(JAVA_ONLY_SCALA) {
+    for b in boot_roots("2.13.18") {
         lock.boot.insert(b.name, Classpath::default());
     }
     lock.boot.insert(
-        bridge_boot(JAVA_ONLY_SCALA),
+        bridge_boot("2.13.18"),
         Classpath::List(vec![LockEntry {
             entry: ClasspathEntry::Artifact("g:n:1".into()),
             systems: Some(vec!["linux-x86_64".into()]),
         }]),
     );
     lock.artifacts.insert("g:n:1".into(), ArtifactLock { repo: "central".into(), sha256: "0".into(), size: 1 });
-    let v = ws2.variant("a@jvm").unwrap();
+    let v = ws2.variant("a@jvm-2.13").unwrap();
     lock.variants.insert(
         v.id.clone(),
         VariantLock { inputs_hash: inputs_hash(&ws2, &graph, v, &repos, &ctx), ..Default::default() },
@@ -1056,10 +1051,6 @@ fn frozen_install_does_not_take_or_block_on_install_lock() {
     let ctx = lock_context(&ws, &Lockfile::default(), false, false).ctx;
     let sys: Vec<&str> = ctx.systems.iter().map(String::as_str).collect();
     let mut lock = header(&sys, ctx.default_systems);
-    lock.boot_inputs = Some(boot_inputs_hash(&repos, &ctx));
-    for b in boot_roots(JAVA_ONLY_SCALA) {
-        lock.boot.insert(b.name, Classpath::default());
-    }
     let v = ws.variant("a@jvm").unwrap();
     lock.variants.insert(
         v.id.clone(),
@@ -1091,10 +1082,6 @@ fn install_rejects_an_old_selection_but_install_current_adopts_the_new_snapshot(
     let sys: Vec<&str> = ctx.systems.iter().map(String::as_str).collect();
     let mut lock = header(&sys, ctx.default_systems);
     lock.native_mappings = Some(scpk_model::natives::BUILT_IN.version);
-    lock.boot_inputs = Some(boot_inputs_hash(&repos, &ctx));
-    for b in boot_roots(JAVA_ONLY_SCALA) {
-        lock.boot.insert(b.name, Classpath::default());
-    }
     for id in ["a@jvm", "b@jvm"] {
         let v = ws_old.variant(id).unwrap();
         lock.variants.insert(
@@ -1219,21 +1206,21 @@ fn upstream_targets_and_inputs_hash_follow_workspace_test_transitively() {
 
 #[test]
 fn frozen_install_reports_a_missing_bridge_by_name() {
-    let (dir, ws, graph) = workspace(&[("a", "scala: none\n")]);
+    let (dir, ws, graph) = workspace(&[("a", "scala: 2.13.18\n")]);
     let (repos, _) = repositories(&ws).unwrap();
     let ctx = lock_context(&ws, &Lockfile::default(), false, false).ctx;
     let sys: Vec<&str> = ctx.systems.iter().map(String::as_str).collect();
     let mut lock = header(&sys, ctx.default_systems);
     lock.boot_inputs = Some(boot_inputs_hash(&repos, &ctx));
-    for b in boot_roots(JAVA_ONLY_SCALA) {
+    for b in boot_roots("2.13.18") {
         lock.boot.insert(b.name, Classpath::default());
     }
-    let v = ws.variant("a@jvm").unwrap();
+    let v = ws.variant("a@jvm-2.13").unwrap();
     lock.variants.insert(
         v.id.clone(),
         VariantLock { inputs_hash: inputs_hash(&ws, &graph, v, &repos, &ctx), ..Default::default() },
     );
-    let bridge = bridge_boot(JAVA_ONLY_SCALA);
+    let bridge = bridge_boot("2.13.18");
     lock.boot.remove(&bridge);
     lock.write(dir.path()).unwrap();
     let opts = InstallOptions { frozen: true, ..Default::default() };

@@ -6,9 +6,6 @@ import java.util.concurrent.atomic.{ AtomicBoolean, AtomicReference }
 class ZincJdkInvalidationSuite extends munit.FunSuite:
   private val tmpDir = FunFixture[Path](_ => Files.createTempDirectory("scpk-jdk-inv"), d => sbt.io.IO.delete(d.toFile))
 
-  private def scalaLibraryJar: Path =
-    Path.of(classOf[Option[?]].getProtectionDomain.getCodeSource.getLocation.toURI)
-
   test("jdkFeature reads JAVA_VERSION from release file and handles 1.8 and modern versions") {
     val dir = Files.createTempDirectory("scpk-rel")
     try
@@ -38,13 +35,9 @@ class ZincJdkInvalidationSuite extends munit.FunSuite:
     )
     val classesDir = dir.resolve("classes")
     val analysisFile = dir.resolve("analysis.zip")
-    val lib = scalaLibraryJar.toString
     val params = CompileParams(
       target = "javalib@jvm#compile",
-      scalaVersion = "3.9.0",
-      scalaCompilerClasspath = List(lib),
-      scalaLibraryClasspath = List(lib),
-      compilerBridge = lib,
+      mode = CompileMode.Java,
       sources = List(javaFile.toString),
       classesDir = classesDir.toString,
       analysisFile = analysisFile.toString,

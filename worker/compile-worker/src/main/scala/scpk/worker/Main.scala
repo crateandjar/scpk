@@ -28,6 +28,7 @@ object Main:
 final class Server(out: Output, compiler: CompileService, exit: Int => Unit):
   private final class Job(val thread: Thread, val cancelled: AtomicBoolean)
 
+  private var initialized = false
   private val jobs = ConcurrentHashMap[Long, Job]()
 
   /** Handles requests until `shutdown` or end of input, then waits for running compilations. */
@@ -68,14 +69,18 @@ final class Server(out: Output, compiler: CompileService, exit: Int => Unit):
     try
       request.method match
         case "initialize" =>
+          initialized = false
           val params = request.params.decode[InitializeParams]
           if params.protocolVersion != Protocol.Version then
             out.error(Some(id), "unsupported_protocol", s"worker speaks protocol ${Protocol.Version}")
           else
+            initialized = true
             out.result(
               id,
               InitializeResult(Protocol.Version, Server.workerVersion, Runtime.version.toString, ProcessHandle.current.pid)
             )
+        case "compile" if !initialized =>
+          out.error(Some(id), "unsupported_protocol", "initialize with a compatible worker protocol before compiling")
         case "compile" =>
           val params = request.params.decode[CompileParams]
           CompileParams.nullLists(request.params) ++ Validation.compile(params) match

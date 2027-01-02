@@ -69,7 +69,7 @@ java $FLAGS --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=a
 then type requests, one per line:
 
 ```json
-{"id":1,"method":"initialize","params":{"protocolVersion":1}}
+{"id":1,"method":"initialize","params":{"protocolVersion":2}}
 {"id":2,"method":"shutdown","params":{}}
 ```
 
@@ -101,6 +101,9 @@ Scala 3 versions before 3.8 (`LazyVals`).
 
 ## How the compile worker works
 
+- **Java-only targets.** In `java` mode Zinc calls javac directly. A guarded adapter supplies
+  empty compiler metadata and a stable setup version for incremental analysis. It never
+  loads a Scala toolchain. The ordered project classpath includes any real Scala dependencies.
 - **One Zinc, many Scala versions.** Each `(scalaVersion, compiler classpath, library classpath,
   bridge)` gets one `AnalyzingCompiler`, kept across requests so the compiler stays JIT-warm. Up
   to 8 toolchains are kept, least recently used out. An evicted toolchain's class loaders are
@@ -110,7 +113,7 @@ Scala 3 versions before 3.8 (`LazyVals`).
   agree on the interfaces even when the compiler classpath carries its own `compiler-interface`
   jar (Scala 3 does). Nothing else of the worker, including its own Scala 3.9 library, is visible
   to the compiler.
-- **Bridges.** The request supplies a binary bridge jar: `scala3-sbt-bridge` for Scala 3 (tested
+- **Bridges.** A Scala request supplies a binary bridge jar: `scala3-sbt-bridge` for Scala 3 (tested
   with 3.3.9 and 3.9.0), `scala2-sbt-bridge` for 2.13.12+ (tested with 2.13.18), and
   `compiler-bridge_2.13:2.1.0` for earlier 2.13 releases. The worker
   never compiles a bridge from sources, so Scala 2.12 is not supported.

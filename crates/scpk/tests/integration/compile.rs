@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::{fixture_lock, shared_daemon, support, test_cache};
 
+mod java;
 mod live;
 mod package;
 
@@ -2568,7 +2569,7 @@ fn daemon_protocol_and_top_snapshots() {
         let sock = snap["daemons"][0]["socket"].as_str().unwrap();
         let mut conn = std::os::unix::net::UnixStream::connect(sock).unwrap();
         conn.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
-        for (id, version) in [(1, serde_json::json!(99)), (2, serde_json::Value::Null)] {
+        for (id, version) in [(1, serde_json::json!(1)), (2, serde_json::Value::Null)] {
             writeln!(
                 conn,
                 "{}",
@@ -2576,11 +2577,12 @@ fn daemon_protocol_and_top_snapshots() {
             )
             .unwrap();
         }
-        writeln!(conn, "{}", serde_json::json!({"id": 3, "method": "initialize", "params": {"protocolVersion": 1}}))
+        writeln!(conn, "{}", serde_json::json!({"id": 3, "method": "compile", "params": {}})).unwrap();
+        writeln!(conn, "{}", serde_json::json!({"id": 4, "method": "initialize", "params": {"protocolVersion": 2}}))
             .unwrap();
         let mut reader = BufReader::new(conn);
         let mut replies = Vec::new();
-        while replies.len() < 3 {
+        while replies.len() < 4 {
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
             let v: Value = serde_json::from_str(&line).unwrap();
@@ -2590,7 +2592,8 @@ fn daemon_protocol_and_top_snapshots() {
         }
         assert_eq!(replies[0]["error"]["code"], "unsupported_protocol", "{replies:#?}");
         assert_eq!(replies[1]["error"]["code"], "unsupported_protocol", "{replies:#?}");
-        assert_eq!(replies[2]["result"]["protocolVersion"], 1, "{replies:#?}");
+        assert_eq!(replies[2]["error"]["code"], "unsupported_protocol", "{replies:#?}");
+        assert_eq!(replies[3]["result"]["protocolVersion"], 2, "{replies:#?}");
     }
 
     // Invalid --interval returns usage exit 2.

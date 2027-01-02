@@ -24,7 +24,7 @@ use crate::report::{Diagnostic, Event, TaskReason, TaskStatus};
 use scpk_fs::cache;
 use scpk_fs::fs_util;
 use scpk_jvm::helpers::Helper;
-use scpk_jvm::rpc::compile::{CompileParams, CompileStatus, UpstreamAnalysis};
+use scpk_jvm::rpc::compile::{CompileMode, CompileParams, CompileStatus, UpstreamAnalysis};
 use scpk_jvm::worker;
 use scpk_model::config::GeneratorOutputKind;
 use scpk_model::graph::Graph;
@@ -217,7 +217,6 @@ fn plan(tc: &Toolchain, node: &Node, upstream: &[(String, String)], tools: &str)
     let ws = tc.ws;
     let Node::Compile { variant, .. } = node else { unreachable!("generator passed to compile plan") };
     let v = ws.variant(variant).expect("scheduled nodes are variants");
-    let scala = install::compiler_scala(ws, v);
     let (src_dirs, kind) = if node.is_test() {
         (v.all_test_sources(), ClasspathKind::TestCompile)
     } else {
@@ -226,6 +225,18 @@ fn plan(tc: &Toolchain, node: &Node, upstream: &[(String, String)], tools: &str)
     let out = VariantOut::new(&ws.root, &v.id);
     let classes = out.classes_for(node.is_test());
     let sources = source_files(&ws.root, &src_dirs)?;
+    if v.scala.is_none()
+        && let Some(source) = sources.iter().find(|p| p.extension().is_some_and(|ext| ext == "scala"))
+    {
+        let module = ws.module(&v.module).expect("variant belongs to a module");
+        let manifest = scpk_model::workspace::module_file(module);
+        return Err(CompileError::Setup(format!(
+            "{} cannot compile {} with `scala: none`\n  help: set a Scala version in {} or remove the Scala source",
+            node.task(),
+            scpk_model::diag::slash_path(source.strip_prefix(&ws.root).unwrap_or(source)),
+            scpk_model::diag::slash_path(&manifest),
+        )));
+    }
     let mut classpath: Vec<(Option<String>, PathBuf)> = tc.classpath(&v.id, kind)?;
     if node.is_test() {
         classpath.insert(0, (None, out.classes()));
@@ -238,8 +249,12 @@ fn plan(tc: &Toolchain, node: &Node, upstream: &[(String, String)], tools: &str)
     // and sources are hashed by content sha256 so a CoW-seeded worktree at a different path with
     // fresh git checkout mtimes gets a fast no-op hit without starting a JVM.
     let mut h = Sha256::new();
-    // The variant's own compiler bridge (its boot name carries the Zinc version for Scala 2).
-    h.update(format!("v3\n{}\n{scala}\n{}\n{tools}", node.task(), install::bridge_boot(&scala)));
+    // Keep existing Scala fingerprints. Java used to borrow a Scala version and bridge.
+    if let Some(s) = &v.scala {
+        h.update(format!("v3\n{}\n{}\n{}\n{tools}", node.task(), s.full, install::bridge_boot(&s.full)));
+    } else {
+        h.update(format!("v3\n{}\njava-only-v1\n{tools}", node.task()));
+    }
     let toolchain = h.clone();
     let mut ordinary = Sha256::new();
     let generated_kind = if node.is_test() { GeneratorOutputKind::TestSources } else { GeneratorOutputKind::Sources };
@@ -293,12 +308,19 @@ fn plan(tc: &Toolchain, node: &Node, upstream: &[(String, String)], tools: &str)
         options: fs_util::hex(&options.finalize()),
     });
 
-    // Only Scala variants pass libraries separately to Zinc. Java variants borrow a compiler
-    // for Zinc, but any Scala libraries on their locked classpath are ordinary dependencies.
-    let library = if v.scala.is_some() {
-        classpath.extract_if(.., |(k, _)| k.as_deref().is_some_and(is_scala_library)).map(|(_, p)| p).collect()
+    // Java keeps real Scala dependencies in their ordinary classpath positions.
+    let mode = if let Some(s) = &v.scala {
+        let scala_library_classpath =
+            classpath.extract_if(.., |(k, _)| k.as_deref().is_some_and(is_scala_library)).map(|(_, p)| p).collect();
+        CompileMode::Scala {
+            scala_version: s.full.clone(),
+            scala_compiler_classpath: tc.boot(&format!("scala-compiler@{}", s.full))?,
+            scala_library_classpath,
+            compiler_bridge: tc.boot(&install::bridge_boot(&s.full))?.first().cloned().unwrap_or_default(),
+            scalac_options,
+        }
     } else {
-        Vec::new()
+        CompileMode::Java
     };
     let cache = cache::cache_dir();
     // Upstream modules' analyses let Zinc see their API changes (like sbt's inter-project
@@ -314,15 +336,11 @@ fn plan(tc: &Toolchain, node: &Node, upstream: &[(String, String)], tools: &str)
         .collect();
     let params = CompileParams {
         target: node.task(),
-        scala_version: scala.clone(),
-        scala_compiler_classpath: tc.boot(&format!("scala-compiler@{scala}"))?,
-        scala_library_classpath: library,
-        compiler_bridge: tc.boot(&install::bridge_boot(&scala))?.first().cloned().unwrap_or_default(),
+        mode,
         sources: sources.clone(),
         classpath: classpath.into_iter().map(|(_, p)| p).collect(),
         classes_dir: classes.clone(),
         analysis_file: out.analysis_for(node.is_test()),
-        scalac_options,
         javac_options,
         java_home: None,
         root_paths: BTreeMap::from([
@@ -829,14 +847,15 @@ mod tests {
             fs::write(dir.path().join("scpk.yaml"), format!("name: app\nscala: {scala}\n")).unwrap();
             let ws = scpk_model::workspace::load(dir.path()).unwrap();
             let v = ws.variants().next().unwrap();
-            let compiler = install::compiler_scala(&ws, v);
             let mut lock = Lockfile::default();
             for key in [LIB, LIB3, DEP, OTHER, COMPILER] {
                 lock.artifacts
                     .insert(key.into(), ArtifactLock { repo: "central".into(), sha256: "0".repeat(64), size: 0 });
             }
-            lock.boot.insert(format!("scala-compiler@{compiler}"), classpath(&[COMPILER, LIB]));
-            lock.boot.insert(install::bridge_boot(&compiler), classpath(&[]));
+            if let Some(s) = &v.scala {
+                lock.boot.insert(format!("scala-compiler@{}", s.full), classpath(&[COMPILER, LIB]));
+                lock.boot.insert(install::bridge_boot(&s.full), classpath(&[]));
+            }
             lock.variants.insert(
                 v.id.clone(),
                 VariantLock {
@@ -856,7 +875,13 @@ mod tests {
                     expected.insert(0, VariantOut::new(&ws.root, &v.id).classes());
                 }
                 assert_eq!(params.classpath, expected, "{}", node.task());
-                assert_eq!(params.scala_library_classpath, paths(&libraries), "{}", node.task());
+                match params.mode {
+                    CompileMode::Java => assert_eq!(scala, "none"),
+                    CompileMode::Scala { scala_version, scala_library_classpath, .. } => {
+                        assert_eq!(scala_version, scala);
+                        assert_eq!(scala_library_classpath, paths(&libraries), "{}", node.task());
+                    }
+                }
             }
         }
     }

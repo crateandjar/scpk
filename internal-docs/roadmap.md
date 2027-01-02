@@ -70,6 +70,7 @@ For performance comparisons with sbt and Bleep, follow the [JVM benchmark method
 - [x] The full v1 schema (design §4) is accepted. Keys for features not built yet are an error, "the `js` platform is not supported yet (#46)", whenever they would change behaviour; never silently ignored.
 - [x] Workspace + module config: catalogs (default and named), BOMs, overrides, the `workspace:*` protocol, presets with the normative resolution order (§4.4), and four dependency scopes.
 - [x] Exact-only versions in dependencies, catalogs, BOMs, and overrides (manifest semver ranges rejected at load time; `VersionSource` provenance tracked in resolved config, §5.5).
+- [x] [Java-only Zinc compilation (#453)](https://github.com/crateandjar/scpk/issues/453) uses javac for `scala: none` without resolving a project Scala toolchain.
 - [x] Module settings: sbt/Maven source layout plus `sources`/`resources`/`testSources`/`testResources`, `scala: none` (Java-only), `compilerPlugins`, `javacOptions`, `release`, `mainClass`, `jvmOptions`, `env`.
 - [x] `scpk install` / `--frozen` and `scpk-lock.yaml` (§5.4): variant ids even for single-variant modules, four classpaths per variant, joint resolution over the workspace closure, per-variant `inputsHash`, a fixed resolution context, the boot section, sha256 values.
 - [x] Stale lock: locally `compile`/`test`/`run` install first and print what changed; with `CI=true` or `--frozen` it is an error.

@@ -22,7 +22,7 @@ pub use crate::jdk::{
 };
 use crate::rpc;
 
-pub(crate) const PROTOCOL_VERSION: u64 = 1;
+pub(crate) const PROTOCOL_VERSION: u64 = 2;
 
 /// Release-pinned dependencies of the two JVM helpers. A workspace never selects these.
 const HELPER_LOCK: &str = include_str!("../../../worker/deps/helpers.lock.json");

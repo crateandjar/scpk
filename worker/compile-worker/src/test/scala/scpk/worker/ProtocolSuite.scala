@@ -23,8 +23,9 @@ class ProtocolSuite extends munit.FunSuite:
     assertEquals((compile.id, compile.method), (2L, "compile"))
     val params = compile.params.decode[CompileParams]
     assertEquals(params, CompileParams(
-      "core@jvm-3", "3.9.0", List("c.jar"), List("l.jar"), "b.jar", List("/a.scala"),
-      classesDir = "/out", analysisFile = "/out.zip", scalacOptions = List("-Werror")
+      "core@jvm-3", CompileMode.Scala, Some("3.9.0"), Some(List("c.jar")), Some(List("l.jar")),
+      Some("b.jar"), List("/a.scala"),
+      classesDir = "/out", analysisFile = "/out.zip", scalacOptions = Some(List("-Werror"))
     ))
     val event = Event.Diagnostic(compile.id, params.target, "error", None, None, None, "boom", None, Nil)
     assertEquals(writeToString(Notification(event)), fixture("diagnostic"))
@@ -38,7 +39,7 @@ class ProtocolSuite extends munit.FunSuite:
 
   test("compile params fill in optional fields") {
     val json =
-      """{"target":"core@jvm-3","scalaVersion":"3.9.0","scalaCompilerClasspath":["c.jar"],
+      """{"target":"core@jvm-3","mode":"scala","scalaVersion":"3.9.0","scalaCompilerClasspath":["c.jar"],
         |"scalaLibraryClasspath":["l.jar"],"compilerBridge":"b.jar","sources":["/a.scala"],
         |"classesDir":"/out","analysisFile":"/out.zip","future":true}""".stripMargin
     val params = readFromString[Request](s"""{"id":1,"method":"compile","params":$json}""").params.decode[CompileParams]
@@ -49,7 +50,7 @@ class ProtocolSuite extends munit.FunSuite:
 
   test("compile params require sources, but accept an empty list") {
     val base =
-      """"target":"t","scalaVersion":"3.9.0","scalaCompilerClasspath":["c.jar"],
+      """"target":"t","mode":"scala","scalaVersion":"3.9.0","scalaCompilerClasspath":["c.jar"],
         |"scalaLibraryClasspath":["l.jar"],"compilerBridge":"b.jar","classesDir":"/out","analysisFile":"/out.zip"""".stripMargin
     intercept[JsonReaderException](readFromString[CompileParams](s"{$base}"))
     val empty = readFromString[CompileParams](s"""{$base,"sources":[]}""")
@@ -59,11 +60,11 @@ class ProtocolSuite extends munit.FunSuite:
   test("a null required list is reported; an empty one is not") {
     def raw(json: String): RawJson = readFromString[Request](s"""{"id":1,"method":"compile","params":$json}""").params
     assertEquals(
-      CompileParams.nullLists(raw("""{"sources":null,"scalaCompilerClasspath":["c.jar"],"scalaLibraryClasspath":null}""")),
-      List("sources: must be an array, not null", "scalaLibraryClasspath: must be an array, not null")
+      CompileParams.nullLists(raw("""{"sources":null}""")),
+      List("sources: must be an array, not null")
     )
     assertEquals(
-      CompileParams.nullLists(raw("""{"sources":[],"scalaCompilerClasspath":["c.jar"],"scalaLibraryClasspath":[]}""")),
+      CompileParams.nullLists(raw("""{"sources":[]}""")),
       Nil
     )
   }
@@ -87,4 +88,12 @@ class ProtocolSuite extends munit.FunSuite:
     val encoded = writeToString(stats)
     assertEquals(encoded, """{"heapUsedBytes":1024,"heapCommittedBytes":2048,"heapMaxBytes":4096}""")
     assertEquals(readFromString[StatsResult](encoded), stats)
+  }
+
+  test("shared Java request has no Scala toolchain") {
+    val req = readFromString[Request](fixture("compile-java"))
+    assertEquals(req.params.decode[CompileParams], CompileParams(
+      "app@jvm#compile", CompileMode.Java, sources = List("/Main.java"),
+      classesDir = "/out", analysisFile = "/out.zip", javacOptions = List("--release", "17")
+    ))
   }

@@ -9,16 +9,6 @@ systems:
 defaultSystems: 1
 nativeMappings: 1
 jdk: '25'
-bootInputs: sha256:a048499ba8f860539b1f25b1f86e78926a654d62e894a60c92a9ca96c74d3ce9
-boot:
-  compiler-bridge@2.13.18:
-  - org.scala-lang:scala2-sbt-bridge:2.13.18
-  scala-compiler@2.13.18:
-  - org.scala-lang:scala-compiler:2.13.18
-  - org.scala-lang:scala-library:2.13.18
-  - org.scala-lang:scala-reflect:2.13.18
-  - io.github.java-diff-utils:java-diff-utils:4.16
-  - org.jline:jline:3.29.0:jdk8
 variants:
   linkage-benchmark@jvm:
     inputsHash: sha256:e30e3abfcd24459053394653bfa71bda4dbd672ff7a34d224b148a8c95a4123f
@@ -39,31 +29,7 @@ artifacts:
     repo: central
     sha256: 4adf69a201557283578bb349c3ec24b6da8ed4dd4d9ffff0c79f935a3b37c633
     size: 652029
-  io.github.java-diff-utils:java-diff-utils:4.16:
-    repo: central
-    sha256: 620403030d676a4a27f780a3acec7438dee1b1651a1c804fa6bb11bb07399a6f
-    size: 78743
-  org.jline:jline:3.29.0:jdk8:
-    repo: central
-    sha256: ed2680487642df95379f220c09c0f77e25095713387e2bc00c2d6581bb79c804
-    size: 1371851
-  org.scala-lang:scala-compiler:2.13.18:
-    repo: central
-    sha256: 2f15891fcae7aad30a3892194fb2abb6224cf7ce5d2bd90fba7f1c48682fca21
-    size: 12343847
   org.scala-lang:scala-library:2.12.21:
     repo: central
     sha256: e2f4040c95cc4dd1cfeaae38bdde596e4b36933632451efa7d8564c6a359510c
     size: 5437467
-  org.scala-lang:scala-library:2.13.18:
-    repo: central
-    sha256: 4e85d96ff7bc7dc627985523c3541b9917aaa08e956391380c42db21a2c4e5a0
-    size: 5940741
-  org.scala-lang:scala-reflect:2.13.18:
-    repo: central
-    sha256: 6935ff1982b2ac93d695f15aa66921be2f602921277afe002f018fd8c7d6e29b
-    size: 3814367
-  org.scala-lang:scala2-sbt-bridge:2.13.18:
-    repo: central
-    sha256: 353e62142fea31901b01f229df2e0ab7c5b210b4d194d4e1badf1a92ad206262
-    size: 272889

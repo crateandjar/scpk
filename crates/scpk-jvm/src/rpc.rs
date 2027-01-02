@@ -84,20 +84,30 @@ pub mod compile {
     }
 
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(tag = "mode", rename_all = "lowercase", rename_all_fields = "camelCase")]
+    pub enum CompileMode {
+        Java,
+        Scala {
+            scala_version: String,
+            scala_compiler_classpath: Vec<PathBuf>,
+            scala_library_classpath: Vec<PathBuf>,
+            compiler_bridge: PathBuf,
+            #[serde(default)]
+            scalac_options: Vec<String>,
+        },
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub struct CompileParams {
         pub target: String,
-        pub scala_version: String,
-        pub scala_compiler_classpath: Vec<PathBuf>,
-        pub scala_library_classpath: Vec<PathBuf>,
-        pub compiler_bridge: PathBuf,
+        #[serde(flatten)]
+        pub mode: CompileMode,
         pub sources: Vec<PathBuf>,
         #[serde(default)]
         pub classpath: Vec<PathBuf>,
         pub classes_dir: PathBuf,
         pub analysis_file: PathBuf,
-        #[serde(default)]
-        pub scalac_options: Vec<String>,
         #[serde(default)]
         pub javac_options: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -418,15 +428,17 @@ mod tests {
 
         let params = compile::CompileParams {
             target: "core@jvm-3".into(),
-            scala_version: "3.9.0".into(),
-            scala_compiler_classpath: vec!["c.jar".into()],
-            scala_library_classpath: vec!["l.jar".into()],
-            compiler_bridge: "b.jar".into(),
+            mode: compile::CompileMode::Scala {
+                scala_version: "3.9.0".into(),
+                scala_compiler_classpath: vec!["c.jar".into()],
+                scala_library_classpath: vec!["l.jar".into()],
+                compiler_bridge: "b.jar".into(),
+                scalac_options: vec!["-Werror".into()],
+            },
             sources: vec!["/a.scala".into()],
             classpath: vec![],
             classes_dir: "/out".into(),
             analysis_file: "/out.zip".into(),
-            scalac_options: vec!["-Werror".into()],
             javac_options: vec![],
             java_home: None,
             root_paths: BTreeMap::new(),
@@ -444,6 +456,16 @@ mod tests {
         assert_eq!(target, params.target);
         assert_eq!(message, "boom");
         assert!(actions.is_empty());
+
+        let java = compile::CompileParams {
+            target: "app@jvm#compile".into(),
+            mode: compile::CompileMode::Java,
+            sources: vec!["/Main.java".into()],
+            javac_options: vec!["--release".into(), "17".into()],
+            ..params
+        };
+        let request = envelope::Request { id: 3, method: "compile", params: &java };
+        assert_eq!(serde_json::to_value(&request).unwrap(), fixture!("compile-java"));
     }
 
     #[test]
@@ -483,15 +505,17 @@ mod tests {
     fn compile_params_and_result_golden_contract() {
         let params = compile::CompileParams {
             target: "app:jvm#compile".into(),
-            scala_version: "3.3.4".into(),
-            scala_compiler_classpath: vec![PathBuf::from("/jars/scala3-compiler.jar")],
-            scala_library_classpath: vec![PathBuf::from("/jars/scala3-library.jar")],
-            compiler_bridge: PathBuf::from("/jars/scala3-sbt-bridge.jar"),
+            mode: compile::CompileMode::Scala {
+                scala_version: "3.3.4".into(),
+                scala_compiler_classpath: vec![PathBuf::from("/jars/scala3-compiler.jar")],
+                scala_library_classpath: vec![PathBuf::from("/jars/scala3-library.jar")],
+                compiler_bridge: PathBuf::from("/jars/scala3-sbt-bridge.jar"),
+                scalac_options: vec!["-deprecation".into()],
+            },
             sources: vec![PathBuf::from("/ws/src/Main.scala")],
             classpath: vec![PathBuf::from("/ws/.scpk/out/lib/classes")],
             classes_dir: PathBuf::from("/ws/.scpk/out/app/classes"),
             analysis_file: PathBuf::from("/ws/.scpk/out/app/analysis.zip"),
-            scalac_options: vec!["-deprecation".into()],
             javac_options: vec![],
             java_home: None,
             root_paths: BTreeMap::from([
@@ -508,6 +532,7 @@ mod tests {
             wire,
             json!({
                 "target": "app:jvm#compile",
+                "mode": "scala",
                 "scalaVersion": "3.3.4",
                 "scalaCompilerClasspath": ["/jars/scala3-compiler.jar"],
                 "scalaLibraryClasspath": ["/jars/scala3-library.jar"],
@@ -656,7 +681,7 @@ mod tests {
             worker_rss_kb: Some(409600),
             socket: Some(PathBuf::from("/tmp/k1.sock")),
             log: Some(PathBuf::from("/tmp/k1.log")),
-            worker: Some(json!({"protocolVersion": 1, "pid": 5678})),
+            worker: Some(json!({"protocolVersion": crate::worker::PROTOCOL_VERSION, "pid": 5678})),
             error: None,
         };
         let wire = serde_json::to_value(&running).unwrap();

@@ -1,4 +1,4 @@
-# scpk worker protocol (v1)
+# scpk worker protocol (compile worker v2)
 
 The Rust CLI (`scpk`) talks to JVM helpers over **JSON lines**: one JSON object per line,
 UTF-8, `\n`-terminated. The helper reads requests on **stdin** and writes responses and
@@ -56,13 +56,15 @@ belong to. Unknown fields must be ignored by both sides (forward compatibility).
 
 ### `initialize`
 
-`params`: `{"protocolVersion": 1}`
+`params`: `{"protocolVersion": 2}`
 
 `result`:
 
 ```json
-{"protocolVersion": 1, "workerVersion": "0.0.2", "javaVersion": "25.0.2", "pid": 12345}
+{"protocolVersion": 2, "workerVersion": "0.0.2", "javaVersion": "25.0.2", "pid": 12345}
 ```
+
+Both the foreground worker and each daemon connection require a successful v2 handshake before `compile`. A version mismatch returns `unsupported_protocol` and blocks compilation until a compatible handshake. The daemon key includes the protocol version. The test runner protocol is unchanged.
 
 ### `compile`
 
@@ -71,12 +73,13 @@ belong to. Unknown fields must be ignored by both sides (forward compatibility).
 | Field | Type | Notes |
 |---|---|---|
 | `target` | string | Variant id, e.g. `core@jvm-3`. Used only for labelling events. |
+| `mode` | string | `java` for Java-only targets or `scala` for Scala and mixed targets. Selected from configuration, independent of the source list. |
 | `scalaVersion` | string | Full version, e.g. `3.7.4`, `2.13.18`. |
 | `scalaCompilerClasspath` | string[] | Jars for the compiler itself: scala3-compiler + deps, or scala-compiler + scala-reflect + scala-library. |
 | `scalaLibraryClasspath` | string[] | The library jars that belong on the user classpath (scala-library, scala3-library). |
 | `compilerBridge` | string | Binary bridge jar: `org.scala-lang:scala3-sbt-bridge:<scalaVersion>` for Scala 3, `org.scala-lang:scala2-sbt-bridge:<scalaVersion>` for Scala 2.13.12+, and `org.scala-sbt:compiler-bridge_2.13:<zinc version>` for older 2.13 releases. |
 | `sources` | string[] | Absolute paths to `.scala` and `.java` files. |
-| `classpath` | string[]? | Dependency jars plus upstream modules' classes dirs, in order. Excludes the scala library (added from `scalaLibraryClasspath`) and `classesDir` (the worker puts it first). |
+| `classpath` | string[]? | Dependency jars plus upstream modules' classes dirs, in order. In Scala mode the worker adds `scalaLibraryClasspath` separately. In Java mode all libraries stay in order here. The worker puts `classesDir` first in both modes. |
 | `classesDir` | string | Output directory. Created if missing. |
 | `analysisFile` | string | Zinc analysis store path. Missing → full compile. |
 | `scalacOptions` | string[]? | The client passes Scala 3 `-sourceroot` and its absolute path as separate arguments. The worker maps workspace-local source roots through `${WS}` in saved compiler options. |
@@ -85,7 +88,11 @@ belong to. Unknown fields must be ignored by both sides (forward compatibility).
 | `rootPaths` | object? | Portable-analysis markers, e.g. `{"WS": "/abs/ws", "CACHE": "/abs/coursier/cache"}`. When present, analysis is written with paths relative to these roots (`${WS}/src/A.scala`); paths under no root stay absolute. Events always carry absolute paths. |
 | `upstreamAnalyses` | object[]? | `[{"classesDir": "/abs/core/classes", "analysisFile": "/abs/core/analysis.zip"}]`: one entry per workspace module whose classes dir is on `classpath`. `analysisFile` may not exist yet. The worker gives Zinc these analyses (as sbt does between projects), so an API change or a removed class upstream invalidates the sources that use it. Upstream must be compiled before its dependents, so its analysis matches its classes dir; an analysis whose classes dir or any recorded class file is missing is ignored. Without an entry, a classes dir is treated like a jar: its class files are compared by name, size and modification time. |
 
-Fields without `?` are required, lists included: `"sources": []` is allowed, an omitted or
+Only Scala mode accepts `scalaVersion`, `scalaCompilerClasspath`, `scalaLibraryClasspath`, `compilerBridge` and `scalacOptions`. The first four are required in that mode. Java mode rejects these fields and non-`.java` sources before queueing. Both modes use the same Zinc incremental driver, upstream lookups, target locks and rollback.
+
+For Java the worker supplies Zinc with private setup identity `java-only-v1`, empty JAR arrays, the platform loader and `ClasspathOptionsUtil.javac(false)`. Java pickling is disabled. An unexpected scalac invocation fails immediately. No Scala compiler or bridge loader is acquired. This setup replaces the old borrowed compiler version on the first successful rebuild.
+
+Other fields without `?` are required, lists included: `"sources": []` is allowed, an omitted or
 `null` `sources` is not. Optional lists default to empty. All paths must be absolute. The request is checked before it is queued: a missing compiler,
 library or bridge jar, a missing source, a relative path, or a source inside `classesDir` (after
 resolving `.`, `..` and symbolic links) is a `bad_request` naming the field and path.
