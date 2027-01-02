@@ -93,6 +93,8 @@ internal class DependencySession(private val project: Project, private val works
     private val timer = Alarm(workspace)
     val listeners = mutableListOf<() -> Unit>()
     val graphFile by lazy { GraphFile() }
+    var linkage: LinkReport? = null
+        private set
     var selected: String? = null
         private set
     var selectInBrowser: ((String) -> Unit)? = null
@@ -186,6 +188,7 @@ internal class DependencySession(private val project: Project, private val works
         hints = null
         offline = null
         appliedRepair = null
+        linkage = null
         inventory = null
         revision = null
         message = ""
@@ -281,6 +284,26 @@ internal class DependencySession(private val project: Project, private val works
                 runCatching { done(result.getOrThrow()) }.onFailure { message = safeMessage(it.message ?: "scpk failed") }
                 notifyViews()
             }
+        }
+    }
+
+    fun inspect(observation: Observation, baseline: Path? = null) {
+        val data = inventory
+        val model = workspace.model
+        if (data == null || model == null || working || !ready() || !saved()) {
+            showText(project, "JVM linkage", "Save build files and wait for a successful sync before inspecting.")
+            return
+        }
+        val findings = conflicts
+        query("Inspecting JVM linkage…", { root ->
+            runCatching { observation.inspect(root, model, data, findings, baseline) }.getOrElse {
+                LinkReport(observation, null, observation.heading() + "\n" + safeMessage(it.message ?: "Cannot inspect classpath"))
+            }
+        }) { result ->
+            if (workspace.model !== model || inventory !== data || !ready() || !saved()) return@query
+            linkage = result.takeIf { it.key != null }
+            if (result.key == null) showText(project, "JVM linkage", result.text)
+            else openGraph(project, observation.trace.variant)
         }
     }
 

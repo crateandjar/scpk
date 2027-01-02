@@ -51,7 +51,7 @@ internal class Tail(private val file: Path, private val accept: (JsonObject) -> 
 }
 
 internal class BuildFeed(private val project: Project, private val root: Path, private val title: String,
-                        private val tests: TestTree? = null) : ProcessListener {
+                        private val tests: TestTree? = null, private val linkage: LinkageRun? = null) : ProcessListener {
     private val build = BuildViewManager.createBuildProgress(project)
     private val tasks = mutableMapOf<String, BuildProgress<BuildProgressDescriptor>>()
 
@@ -73,13 +73,15 @@ internal class BuildFeed(private val project: Project, private val root: Path, p
     override fun onTextAvailable(event: ProcessEvent, outputType: Key<*>) {
         // The handler's initial SYSTEM line can contain private program arguments.
         if (!project.isDisposed && outputType != ProcessOutputTypes.SYSTEM) {
+            if (ProcessOutputType.isStderr(outputType)) linkage?.stderr(event.text)
             build.output(event.text, outputType as? ProcessOutputType ?: ProcessOutputType.STDOUT)
         }
     }
 
     fun accept(e: JsonObject) {
-        val task = e.str("task") ?: return
         if (project.isDisposed) return
+        linkage?.event(e)
+        val task = e.str("task") ?: return
         val owner = tasks[task] ?: build
         when (e.str("t")) {
             "task.start" -> tasks[task] = build.startChildProgress(task)
@@ -114,6 +116,7 @@ internal class BuildFeed(private val project: Project, private val root: Path, p
     }
 
     override fun processTerminated(event: ProcessEvent) {
+        linkage?.finish()
         val cancelled = (event.processHandler as? LiveProcess)?.cancelled == true
         val result = when {
             cancelled -> SkippedResultImpl()

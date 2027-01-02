@@ -27,13 +27,29 @@ fn live_builds_and_failed_case_reruns() {
     assert!(!unsupported.exists());
     let (_, build) = run("build", &["compile", "--tests", "app"], true);
     assert!(build.iter().any(|e| e["t"] == "task.end" && e["status"] == "upToDate"));
-    run("preview", &["run", "app", "--print-command"], true);
+    let (_, preview) = run("preview", &["run", "app", "--print-command"], true);
+    assert!(!preview.iter().any(|e| e["t"] == "jvm.classpath"));
+    let main = root.join("main.events");
+    scpk(root).arg("--ide-events-v1").arg(&main).args(["run", "app", "--", "private-argument"]).assert().success();
+    let stream = events(&main);
+    let launch = stream.iter().find(|e| e["t"] == "jvm.classpath").unwrap();
+    assert_eq!(launch["scope"], "runtime");
+    assert_eq!(launch["variant"], "app@jvm-3");
+    assert_eq!(launch["lockDigest"].as_str().unwrap().len(), 64);
+    assert!(!launch.to_string().contains("private-argument"));
+    assert!(!fs::read_to_string(root.join(".scpk/runs/latest.ndjson")).unwrap().contains("jvm.classpath"));
     // Close an ephemeral loopback listener so a suspended test cannot connect.
     let addr = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap();
     run("attach-failed", &["test", "app", "--ide-debug-connect", &addr.port().to_string(), "--timeout", "10"], false);
     let path = root.join("modules/app/src/test/scala/app/Other.scala");
     fs::write(&path, "package app\nclass Other extends munit.FunSuite:\n  test(\"greets\") { assert(false) }\n  test(\"other\") { assert(true) }\n").unwrap();
     let (doc, all) = run("all", &["test", "app"], false);
+    let launch = all.iter().find(|e| e["t"] == "jvm.classpath").unwrap();
+    assert_eq!(launch["scope"], "test-runtime");
+    let entries = launch["entries"].as_array().unwrap();
+    assert!(entries.iter().any(|e| e["key"].is_null() && e["path"].as_str().unwrap().ends_with(".jar")));
+    assert!(entries.iter().any(|e| e["key"].is_string() && e["sha256"].as_str().unwrap().len() == 64));
+    assert!(!doc.to_string().contains("jvm.classpath"));
     assert_eq!(doc["tests"]["passed"], 3);
     assert_eq!(all.iter().filter(|e| e["t"] == "test.case" && e["name"] == "greets").count(), 2);
     for tag in ["test.suite.start", "test.suite.end"] {

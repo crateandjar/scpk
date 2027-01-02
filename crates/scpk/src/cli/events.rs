@@ -25,7 +25,7 @@ struct Control {
 }
 
 struct Stream {
-    file: Arc<File>,
+    file: Arc<std::sync::Mutex<File>>,
     control: Arc<Control>,
     done: mpsc::Sender<()>,
     watcher: Option<std::thread::JoinHandle<()>>,
@@ -58,7 +58,10 @@ impl Invocation {
                 }
             }
         });
-        Ok(Self { use_daemon, stream: Some(Stream { file: Arc::new(file), control, done, watcher: Some(watcher) }) })
+        Ok(Self {
+            use_daemon,
+            stream: Some(Stream { file: Arc::new(std::sync::Mutex::new(file)), control, done, watcher: Some(watcher) }),
+        })
     }
 
     pub(super) fn execution(&self, mode: Mode) -> Execution<'_> {
@@ -67,14 +70,10 @@ impl Invocation {
         };
         let ctrl = &stream.control;
         let mut execution = Execution::shared(&ctrl.worker, &ctrl.cancelled, &ctrl.tests).with_mode(mode);
-        let file = stream.file.clone();
-        // Reporter serializes callbacks. A disconnected view must never fail the build.
-        execution.progress = Some(Box::new(move |event| {
-            if let Ok(mut line) = serde_json::to_vec(event) {
-                line.push(b'\n');
-                let _ = (&*file).write_all(&line);
-            }
-        }));
+        let output = stream.file.clone();
+        let events = output.clone();
+        execution.progress = Some(Box::new(move |event| write_line(&events, event)));
+        execution.launch_observer = Some(Arc::new(move |trace| write_line(&output, trace)));
         execution
     }
 
@@ -93,5 +92,14 @@ impl Drop for Invocation {
         if let Some(watcher) = self.stream.as_mut().and_then(|s| s.watcher.take()) {
             let _ = watcher.join();
         }
+    }
+}
+
+// The reporter and parallel fork callbacks share a single record boundary. A disconnected
+// view must never fail the build.
+fn write_line(file: &std::sync::Mutex<File>, value: &impl serde::Serialize) {
+    if let Ok(mut line) = serde_json::to_vec(value) {
+        line.push(b'\n');
+        let _ = scpk_fs::lock(file).write_all(&line);
     }
 }

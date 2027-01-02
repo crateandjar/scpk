@@ -1,0 +1,4 @@
+name: linkage-benchmark
+scala: none
+dependencies:
+  com.typesafe:mima-core_2.12: 1.2.1

@@ -146,6 +146,7 @@ pub struct Execution<'a> {
     shared: Option<Shared<'a>>,
     pub messages: Option<&'a dyn Fn(Message<'_>)>,
     pub progress: Option<Listener>,
+    pub launch_observer: Option<scpk_build::launch_trace::Observer>,
     /// Adapters may name their own filter controls in the error.
     pub no_match_message: &'static str,
 }
@@ -158,7 +159,15 @@ impl Default for Execution<'_> {
 
 impl<'a> Execution<'a> {
     pub fn standalone(mode: Mode, use_daemon: bool) -> Self {
-        Self { mode, use_daemon, shared: None, messages: None, progress: None, no_match_message: "no tests matched" }
+        Self {
+            mode,
+            use_daemon,
+            shared: None,
+            messages: None,
+            progress: None,
+            launch_observer: None,
+            no_match_message: "no tests matched",
+        }
     }
 
     pub fn shared(server: &'a BuildServer, cancelled: &'a AtomicBool, test_cancel: &'a CancelToken) -> Self {
@@ -220,6 +229,9 @@ impl<'a> Execution<'a> {
             // CI must use a foreground worker even on hosts without CI=true.
             _ => BuildSession::start(root, command, self.mode, self.use_daemon && !ci)?,
         };
+        if let Some(observer) = &self.launch_observer {
+            let _ = session.reporter().launch_observer.set(observer.clone());
+        }
         if let Some(listener) = self.progress.take() {
             session.reporter().set_listener(listener);
         }
