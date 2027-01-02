@@ -34,7 +34,8 @@ internal data class CheckoutTarget(val tree: TreeInfo, val settings: Effective, 
             for (pin in lock.pins) for (consumer in pin.consumers) {
                 if (consumer.variant != id) continue
                 val classifier = consumer.classifier?.let { " · $it" }.orEmpty()
-                val key = "${consumer.scope} · ${consumer.mavenModule}$classifier"
+                val type = consumer.type?.let { " · type=$it" }.orEmpty()
+                val key = "${consumer.scope} · ${consumer.mavenModule}$classifier$type"
                 requests.getOrPut(key) { sortedSetOf() }.add(pin.current ?: "BOM-managed")
             }
             for ((key, versions) in requests) values[key] = versions.joinToString()
@@ -101,13 +102,20 @@ internal fun readComparison(base: Path, current: TreeInfo, sibling: TreeInfo, va
         trees.issue ?: "Checkout missing or changed. Refresh the worktree list."
     }
     val dest = seedDestination(opened, current.path, sibling.path)
-    check(sibling.path.toRealPath() == sibling.path && dest.toRealPath() == dest &&
-        TrustedProjects.isProjectTrusted(sibling.path) && TrustedProjects.isProjectTrusted(dest)) {
-        "Open and trust the sibling checkout in IDEA before comparing targets."
+    fun checkSibling() {
+        check(sibling.path.toRealPath() == sibling.path && dest.toRealPath() == dest &&
+            TrustedProjects.isProjectTrusted(sibling.path) && TrustedProjects.isProjectTrusted(dest)) {
+            "Open and trust the sibling checkout in IDEA before comparing targets."
+        }
     }
     fun snapshot(tree: TreeInfo, root: Path): CheckoutTarget {
         check(findRoot(root) == root) { "No scpk workspace at $root." }
         return CheckoutTarget.parse(tree, root, variant, read(root, listOf("ide", "snapshot", variant)))
     }
-    return WorktreeComparison(snapshot(current, opened), snapshot(sibling, dest))
+    checkSibling()
+    val left = snapshot(current, opened)
+    checkSibling()
+    val right = snapshot(sibling, dest)
+    checkSibling()
+    return WorktreeComparison(left, right)
 }

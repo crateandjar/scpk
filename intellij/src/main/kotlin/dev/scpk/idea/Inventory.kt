@@ -19,7 +19,7 @@ data class Location(val file: String, val keys: List<String>) {
 }
 
 internal data class Consumer(val variant: String, val scope: String, val mavenModule: String,
-                             val file: String, val path: List<String>, val classifier: String?)
+                             val file: String, val path: List<String>, val classifier: String?, val type: String? = null)
 internal data class Pin(val coord: String, val current: String?, val id: String?, val file: String,
                         val path: List<String>, val consumers: List<Consumer>) {
     val owner get() = Location(file, path + coord)

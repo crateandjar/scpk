@@ -72,7 +72,21 @@ class WorktreeComparisonTest : HeavyPlatformTestCase() {
         val flag = TrustedProjects.TRUST_HEADLESS_DISABLED_PROPERTY
         val previous = System.setProperty(flag, "false")
         try {
-            TrustedProjects.setProjectTrusted(sibling.path, false)
+            TrustedProjects.setProjectTrusted(sibling.path, true)
+            var readCurrent = false
+            val revoked = runCatching {
+                readComparison(base, checkout, sibling, "demo@jvm") { root, args ->
+                    assertEquals(base, root)
+                    read(root, args).also {
+                        if (args.first() == "ide") {
+                            readCurrent = true
+                            TrustedProjects.setProjectTrusted(sibling.path, false)
+                        }
+                    }
+                }
+            }.exceptionOrNull()
+            assertTrue(readCurrent)
+            assertTrue(revoked?.message.orEmpty().contains("trust the sibling"))
             assertTrue(runCatching { compare() }.exceptionOrNull()?.message.orEmpty().contains("trust the sibling"))
         } finally {
             TrustedProjects.setProjectTrusted(sibling.path, true)

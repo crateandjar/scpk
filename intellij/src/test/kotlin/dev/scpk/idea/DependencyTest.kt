@@ -41,13 +41,16 @@ class DependencyTest {
     @Test fun compareScopedRequestsAndOpaqueArtifactKeys() {
         val inventory = com.google.gson.JsonParser.parseString(fixture).asJsonObject
         val pins = inventory["dependencies"].asJsonArray
-        pins[1].asJsonObject["consumers"].asJsonArray.add(pins[0].asJsonObject["consumers"].asJsonArray[0])
+        val consumer = pins[0].asJsonObject["consumers"].asJsonArray[0].asJsonObject
+        pins[1].asJsonObject["consumers"].asJsonArray.add(consumer)
+        pins[1].asJsonObject["consumers"].asJsonArray.add(consumer.deepCopy().apply { addProperty("type", "aar") })
         inventory.add("workspaceDependencies", com.google.gson.JsonObject())
         val root = Path.of("/tmp")
         val json = """{"schemaVersion":1,"ok":true,"root":"/tmp","variant":"lib@jvm-3",
             "target":{"settings":{"id":"lib@jvm-3"},"overrides":{},"inventory":$inventory}}"""
         val side = CheckoutTarget.parse(TreeInfo(root, "main", null, false), root, "lib@jvm-3", json)
-        assertEquals(mapOf("dependencies · org:lib_3" to "1.0, 1.1"), side.settings.values)
+        assertEquals(mapOf("dependencies · org:lib_3" to "1.0, 1.1", "dependencies · org:lib_3 · type=aar" to "1.1"),
+            side.settings.values)
         val ordered = WorktreeComparison(side, side).ordered("compile", linux.system)
         assertTrue(ordered.contains("1   org:lib_3:1.2"))
         assertTrue(ordered.contains("2   org:util:2.0"))

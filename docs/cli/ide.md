@@ -14,7 +14,7 @@ Use the plugin's **Unlink** action to resume XML generation. If the plugin is un
 
 ## Read one target offline
 
-From a workspace root, run `scpk ide snapshot app@jvm-3 --json` with an exact variant ID. Use `-C` to read another checkout. This command reads the saved manifests and lock without resolving dependencies, downloading artifacts, running generators, building or refreshing IDE files.
+From a workspace root, run `scpk ide snapshot app@jvm-3 --json` with an exact variant ID. Use `-C` to read another checkout. A global `-F` filter must include the requested variant. This command reads the saved manifests and lock without resolving dependencies, downloading artifacts, running generators, building or refreshing IDE files.
 
 The response identifies the workspace root and variant. A missing variant returns `target: null`. Otherwise `target` includes effective build settings and their shared origins, workspace overrides and a [dependency inventory](/cli/deps) scoped to this variant. The inventory reports declarations even when the lock is missing or stale. Only a current lock supplies selected versions and ordered classpaths. Settings omit environment values, JVM arguments and generator commands.
 

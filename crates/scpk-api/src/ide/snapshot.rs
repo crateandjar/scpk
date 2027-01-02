@@ -28,7 +28,7 @@ struct Target {
     inventory: deps::Inventory,
 }
 
-pub fn snapshot(start: &Path, variant: &str) -> Result<Snapshot, CommandError> {
+pub fn snapshot(start: &Path, variant: &str, filters: &[String]) -> Result<Snapshot, CommandError> {
     let (root, _) = workspace::find_root(start)?;
     if start.canonicalize().map_err(|e| CommandError::new(e.to_string()))? != root {
         return Err(CommandError::usage("read the snapshot from the workspace root"));
@@ -39,6 +39,9 @@ pub fn snapshot(start: &Path, variant: &str) -> Result<Snapshot, CommandError> {
     }
     let graph = Graph::build(&ws)?;
     let target = if let Some(v) = ws.variant(variant) {
+        if !filters.is_empty() {
+            crate::query::select_single_variant(&ws, &graph, Some(variant.to_owned()), filters, start, "inspect")?;
+        }
         // Match the settings shown in IDEA. Do not emit process environment, JVM
         // arguments or generator commands from either checkout.
         let mut settings = serde_json::to_value(v).map_err(|e| CommandError::new(e.to_string()))?;

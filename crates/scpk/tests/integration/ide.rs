@@ -1359,6 +1359,11 @@ fn plugin_snapshot_reads_saved_settings_and_only_current_locked_artifacts() {
     .unwrap();
     scpk(&module).args(args).arg("--json").assert().code(2);
     let missing = run_json(root, &args);
+    assert_eq!(run_json(root, &["-F", "app", "ide", "snapshot", target]), missing);
+    let excluded = scpk(root).args(["-F", "util", "ide", "snapshot", target, "--json"]).assert().code(2);
+    let error: Value = serde_json::from_slice(&excluded.get_output().stdout).unwrap();
+    assert_eq!(error["error"]["kind"], "usage");
+    assert!(error["error"]["message"].as_str().unwrap().contains("excluded by --filter"));
     assert_eq!(missing["target"]["inventory"]["resolution"]["status"], "missing");
     assert_eq!(missing["target"]["settings"]["release"], "17");
     assert!(!missing.to_string().contains("hidden"));

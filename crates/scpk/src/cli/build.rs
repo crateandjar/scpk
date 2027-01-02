@@ -114,10 +114,10 @@ pub(super) fn launch(
     }
 }
 
-pub(super) fn ide(start: &Path, json: bool, target: IdeTarget) -> Result<(), Failure> {
+pub(super) fn ide(start: &Path, filter: &[String], json: bool, target: IdeTarget) -> Result<(), Failure> {
     match target {
         IdeTarget::Snapshot { variant } => {
-            let result = ide::snapshot(start, &variant).map_err(Failure::Report)?;
+            let result = ide::snapshot(start, &variant, filter).map_err(Failure::Report)?;
             render::print_json(&result)?;
             Ok(())
         }

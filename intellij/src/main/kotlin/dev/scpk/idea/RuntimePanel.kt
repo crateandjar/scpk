@@ -99,7 +99,11 @@ internal class RuntimePanel(private val project: Project, private val base: Path
         if (closed) return
         val key = if (isShowing && !project.isDisposed && TrustedProjects.isProjectTrusted(project))
             project.service<Workspace>().executable else null
-        if (key == executable && (key != null || metrics.text.isNotEmpty())) return
+        if (key == executable && (key != null || metrics.text.isNotEmpty())) {
+            // Workspace notifications call bind even when the CLI stays the same.
+            if (key != null) describe()
+            return
+        }
         generation++
         subscription?.invoke()
         subscription = null
@@ -224,9 +228,12 @@ internal class RuntimePanel(private val project: Project, private val base: Path
             }
             app.invokeLater {
                 if (closed || generation != token || project.isDisposed) return@invokeLater
+                if (!TrustedProjects.isProjectTrusted(project)) {
+                    bind() // Clears the pending status and hides all data when trust is revoked.
+                    return@invokeLater
+                }
                 loading = false
                 describe()
-                if (!TrustedProjects.isProjectTrusted(project)) return@invokeLater
                 if (workspace.model !== model || selected() != other) {
                     diagnostics.text = "Selection or model changed. Compare again."
                     return@invokeLater
