@@ -1,0 +1,8 @@
+name: consumer
+scala: none
+release: 17
+mainClass: Main
+dependencies:
+  org.scala-lang:scala-library: 2.13.18
+testDependencies:
+  com.github.sbt:junit-interface: 0.13.3

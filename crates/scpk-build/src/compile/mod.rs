@@ -293,14 +293,13 @@ fn plan(tc: &Toolchain, node: &Node, upstream: &[(String, String)], tools: &str)
         options: fs_util::hex(&options.finalize()),
     });
 
-    // The Scala library goes to the worker separately (after hashing, so a library change
-    // still changes the fingerprint).
-    let library: Vec<PathBuf> = if v.scala.is_some() {
-        classpath.iter().filter(|(k, _)| k.as_deref().is_some_and(is_scala_library)).map(|(_, p)| p.clone()).collect()
+    // Only Scala variants pass libraries separately to Zinc. Java variants borrow a compiler
+    // for Zinc, but any Scala libraries on their locked classpath are ordinary dependencies.
+    let library = if v.scala.is_some() {
+        classpath.extract_if(.., |(k, _)| k.as_deref().is_some_and(is_scala_library)).map(|(_, p)| p).collect()
     } else {
         Vec::new()
     };
-    classpath.retain(|(k, _)| !k.as_deref().is_some_and(is_scala_library));
     let cache = cache::cache_dir();
     // Upstream modules' analyses let Zinc see their API changes (like sbt's inter-project
     // lookup) instead of treating their classes directories as opaque libraries.
@@ -807,6 +806,60 @@ fn compile_plan(plan: &Plan, worker: &WorkerHandle) -> Result<Option<String>, Co
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_scala_variants_send_library_jars_separately() {
+        use scpk_model::lockfile::{ArtifactLock, Classpath, ClasspathEntry, Lockfile, VariantLock};
+
+        const LIB: &str = "org.scala-lang:scala-library:2.13.18";
+        const LIB3: &str = "org.scala-lang:scala3-library_3:3.3.7";
+        const DEP: &str = "com.example:dep:1.0";
+        const OTHER: &str = "com.example:other:1.0";
+        const COMPILER: &str = "com.example:bootstrap-compiler:1.0";
+        let classpath =
+            |keys: &[&str]| Classpath::plain(keys.iter().map(|key| ClasspathEntry::Artifact(key.to_string())));
+
+        for (scala, locked, libraries, ordinary) in [
+            ("none", vec![], vec![], vec![]),
+            ("none", vec![DEP, LIB3, OTHER, LIB], vec![], vec![DEP, LIB3, OTHER, LIB]),
+            ("2.13.18", vec![DEP, LIB], vec![LIB], vec![DEP]),
+            ("3.3.7", vec![LIB3, OTHER, LIB, DEP], vec![LIB3, LIB], vec![OTHER, DEP]),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join("scpk.yaml"), format!("name: app\nscala: {scala}\n")).unwrap();
+            let ws = scpk_model::workspace::load(dir.path()).unwrap();
+            let v = ws.variants().next().unwrap();
+            let compiler = install::compiler_scala(&ws, v);
+            let mut lock = Lockfile::default();
+            for key in [LIB, LIB3, DEP, OTHER, COMPILER] {
+                lock.artifacts
+                    .insert(key.into(), ArtifactLock { repo: "central".into(), sha256: "0".repeat(64), size: 0 });
+            }
+            lock.boot.insert(format!("scala-compiler@{compiler}"), classpath(&[COMPILER, LIB]));
+            lock.boot.insert(install::bridge_boot(&compiler), classpath(&[]));
+            lock.variants.insert(
+                v.id.clone(),
+                VariantLock {
+                    compile_classpath: classpath(&locked),
+                    test_compile_classpath: classpath(&locked),
+                    ..Default::default()
+                },
+            );
+            let lock = lock.project("linux-x86_64").unwrap();
+            let tc = Toolchain::with_cache(&ws, &lock, dir.path()).unwrap();
+            let paths = |keys: &[&str]| keys.iter().map(|key| tc.file(key).unwrap()).collect::<Vec<_>>();
+            for test in [false, true] {
+                let node = Node::Compile { variant: v.id.clone(), test };
+                let params = plan(&tc, &node, &[], "tools").unwrap().params;
+                let mut expected = paths(&ordinary);
+                if test {
+                    expected.insert(0, VariantOut::new(&ws.root, &v.id).classes());
+                }
+                assert_eq!(params.classpath, expected, "{}", node.task());
+                assert_eq!(params.scala_library_classpath, paths(&libraries), "{}", node.task());
+            }
+        }
+    }
 
     #[test]
     fn source_files_skips_absent_roots_and_reports_unreadable_ones() {

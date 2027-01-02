@@ -189,6 +189,31 @@ fn compiled_app_copies_are_private_and_up_to_date() {
 }
 
 #[test]
+fn java_consumer_uses_locked_scala_library_for_main_and_tests() {
+    if !prerequisites() {
+        return;
+    }
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/java-scala");
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    copy_dir(&src, root);
+    fixture_lock::seed_lock("java-scala", &src, root, &test_cache::coursier_cache());
+
+    scpk(root).args(["compile", "--frozen"]).assert().success();
+    let result = scpk(root).args(["test", "--frozen", "--json"]).assert().success();
+    let doc: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+    assert_eq!(doc["tests"]["passed"], 1, "{doc:#}");
+    scpk(root).args(["run", "--frozen"]).assert().success().stdout("(java,scala)");
+    scpk(root).args(["package", "--frozen", "--assembly", "-o", "app.jar"]).assert().success();
+    Command::new(scpk_jvm::worker::java().unwrap().path)
+        .current_dir(root)
+        .args(["-jar", "app.jar"])
+        .assert()
+        .success()
+        .stdout("(java,scala)");
+}
+
+#[test]
 fn compiles_cross_built_and_java_modules_then_skips_unchanged_ones() {
     if !prerequisites() {
         return;
