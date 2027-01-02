@@ -40,7 +40,8 @@ data class Snapshot(
     val capabilities: List<String>?, val automaticIdeaXml: Boolean,
     val moduleGlobs: List<String>, val lockDigest: String, val sourceDirs: List<String>,
     val edges: List<Edge>, val modules: List<IdeModule>, val libraries: Map<String, Library>,
-    val sdks: Map<String, Sdk>, val warnings: List<String>
+    val sdks: Map<String, Sdk>, val warnings: List<String>,
+    val findings: List<Finding>? = null
 ) {
     fun path(base: Path, value: String): Path {
         val p = Path.of(value)

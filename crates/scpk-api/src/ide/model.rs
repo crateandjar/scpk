@@ -39,6 +39,8 @@ pub struct Model {
     libraries: BTreeMap<String, Library>,
     sdks: BTreeMap<String, Sdk>,
     warnings: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    findings: Vec<scpk_resolve::install::conflicts::Finding>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -168,7 +170,7 @@ fn ide_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
 pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandError> {
     // Reject a nested link before import can update the lock or download artifacts.
     let requested_root = link.then(|| link_root(start)).transpose()?;
-    let current = project::prepare_import(start, frozen, &|_| {}).map_err(|error| match error {
+    let current = project::prepare_import(start, frozen, true, &|_| {}).map_err(|error| match error {
         ProjectError::Config(e) => CommandError::from(e),
         ProjectError::Install(e) => CommandError::from(e),
         ProjectError::Toolchain(e) => compile_error(*e),
@@ -338,6 +340,7 @@ pub fn model(start: &Path, frozen: bool, link: bool) -> Result<Model, CommandErr
         libraries,
         sdks,
         warnings,
+        findings: installed.summary.findings,
     };
     result.snapshot = sha256_hex(&serde_json::to_vec(&result).map_err(|e| CommandError::new(e.to_string()))?);
     if let Some(root) = requested_root {

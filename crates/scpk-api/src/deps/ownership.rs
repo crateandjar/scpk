@@ -2,69 +2,16 @@
 //! by the one version entry they would change, across the entire workspace.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 use scpk_model::coord::Coord;
 use scpk_model::diag::slash_path;
 use scpk_model::version::VersionSpec;
-use scpk_model::workspace::{DeclarationOwner, Dependency, Variant, VersionSource, Workspace};
+use scpk_model::workspace::{Dependency, Variant, VersionSource, Workspace};
 
 use super::update::UpdateChange;
 use super::{DepsError, matches_dep_filter};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum VersionOwner {
-    Module,
-    Workspace,
-    Catalog,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct VersionTarget {
-    pub file: PathBuf,
-    pub path: Vec<String>,
-    pub source: String,
-    pub owner: VersionOwner,
-}
-
-impl VersionTarget {
-    // A version bump (or a formatting edit) must not change the identity.
-    // Encode the tuple structurally so delimiters in keys and paths cannot alias.
-    pub(super) fn id(&self, coord: &Coord) -> String {
-        let key =
-            serde_json::to_vec(&(slash_path(&self.file), &self.path, coord.to_string())).expect("strings serialize");
-        format!("dep1-{}", scpk_fs::fs_util::sha256_hex(&key))
-    }
-
-    pub(super) fn of(ws: &Workspace, v: &Variant, dep: &Dependency) -> Self {
-        if let Some(VersionSource::Catalog { name, .. }) = dep.source.last() {
-            let (path, source) = if name == "default" {
-                (vec!["catalog".into()], "catalog".into())
-            } else {
-                (vec!["catalogs".into(), name.clone()], format!("catalog:{name}"))
-            };
-            return Self {
-                file: ws.setting_file(&super::catalog_key(name)).into(),
-                path,
-                source,
-                owner: VersionOwner::Catalog,
-            };
-        }
-        let decl = &dep.declaration;
-        let source = match &decl.owner {
-            DeclarationOwner::Module => v.module.clone(),
-            DeclarationOwner::Preset(name) => format!("presets.{name}"),
-            DeclarationOwner::Workspace => "workspace.boms".into(),
-            DeclarationOwner::Bundle { name, .. } => format!("bundles.{name}"),
-        };
-        Self {
-            file: decl.file.clone(),
-            path: decl.path().into_iter().map(str::to_owned).collect(),
-            source,
-            owner: if decl.owner == DeclarationOwner::Module { VersionOwner::Module } else { VersionOwner::Workspace },
-        }
-    }
-}
+pub(super) use scpk_model::workspace::owner::{VersionOwner, VersionTarget};
 
 #[derive(Default)]
 pub(super) struct ScopeConsumers {

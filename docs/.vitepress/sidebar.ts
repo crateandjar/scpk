@@ -67,6 +67,8 @@ export const sidebar: DefaultTheme.Sidebar = [
       { text: 'scpk remove', link: '/cli/remove' },
       { text: 'scpk eject', link: '/cli/eject' },
       { text: 'scpk update', link: '/cli/update' },
+      { text: 'scpk conflicts', link: '/cli/conflicts' },
+      { text: 'scpk repair', link: '/cli/repair' },
       { text: 'scpk deps', link: '/cli/deps' },
       { text: 'scpk candidates', link: '/cli/candidates' },
       { text: 'scpk outdated', link: '/cli/outdated' },

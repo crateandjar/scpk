@@ -51,7 +51,7 @@ pub struct Import {
 
 /// Import for a live IDE. Avoid overwriting IntelliJ's active BSP import.
 pub fn import(start: &Path, warn: &dyn Fn(String)) -> Result<Import, ProjectError> {
-    let install::InstalledWorkspace { workspace: ws, graph, installed } = prepare_import(start, false, warn)?;
+    let install::InstalledWorkspace { workspace: ws, graph, installed } = prepare_import(start, false, false, warn)?;
     let install::Installed { lock, summary, lock_stamp: lock_seen, .. } = installed;
     ws.warnings.iter().for_each(|w| warn(w.clone()));
     summary.warnings.iter().for_each(|w| warn(w.clone()));
@@ -65,6 +65,7 @@ pub fn import(start: &Path, warn: &dyn Fn(String)) -> Result<Import, ProjectErro
 pub(crate) fn prepare_import(
     start: &Path,
     frozen: bool,
+    explain_evictions: bool,
     warn: &dyn Fn(String),
 ) -> Result<install::InstalledWorkspace, ProjectError> {
     let ws = workspace::load(start)?;
@@ -75,6 +76,7 @@ pub(crate) fn prepare_import(
     })?;
     let mut options = toolchain::install_options();
     options.frozen = frozen || scpk_fs::fs_util::in_ci();
+    options.explain_evictions = explain_evictions;
     toolchain::install_current(ws, graph, options).map_err(|e| {
         initial_warnings.into_iter().for_each(warn);
         ProjectError::Install(crate::InstallError::from(e))

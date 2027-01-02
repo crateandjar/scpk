@@ -9,6 +9,7 @@ use std::str::FromStr;
 mod discover;
 mod expand;
 mod include;
+pub mod owner;
 mod settings;
 mod validate;
 

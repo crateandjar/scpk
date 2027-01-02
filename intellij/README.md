@@ -36,6 +36,12 @@ The plugin watches saved manifests, includes, module membership, version-specifi
 
 Use **Unlink** before returning to generated XML. If the plugin is unavailable, disable it and run `scpk ide unlink` in the affected checkout. This removes the scpk link marker and leaves existing IDE files in place. See [IntelliJ integration](../docs/ide/intellij.md) and [the roadmap](../internal-docs/intellij.md) for scope and ownership.
 
+## Compatibility
+
+Open **Compatibility** from a selected artifact, an editor risk hint or **Diagnose conflicts** after a failed import. The failed attempt supplies its own evidence even when no lock exists. A previous model is stale until the next successful reload. For offline investigation use a current v2 lock created with `scpk install --lock-graphs`. A v1 lock only supplies findings for variants actually resolved during sync.
+
+Filter by scheme violations, unknown metadata or forced selections. Select a requested and selected pair, then a variant, classpath and system. Follow the losing and competing paths, select an editable parent or BOM and use **Open pin**. Enter a candidate or use **Versions…**. **Simulate…** compares the actual resolutions before offering **Recheck and apply**. After reload use **Run affected tests…**. Keep the project trusted and build inputs saved. Frozen mode disables repairs.
+
 ## Troubleshooting
 
 - **Unknown command or schema**. The stock 0.0.3 CLI predates this import contract. Select the executable built from this branch. The CLI version alone cannot distinguish a development build. Confirm that `scpk ide model --help` and `scpk ide link --help` work.

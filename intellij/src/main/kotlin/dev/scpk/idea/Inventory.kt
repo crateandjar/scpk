@@ -55,6 +55,7 @@ internal class Inventory private constructor(
     val byCoordinate = pins.groupBy { it.coord }
     val byArtifact = artifacts.values.groupBy { it.module }
     val variantsAvailable get() = variants.keySet()
+    val hasGraphs get() = graphs != null
     val evidence get() = when {
         status != "current" -> "Lock $status · declarations only"
         graphs == null -> "Ordered classpaths only · install with --lock-graphs for paths"

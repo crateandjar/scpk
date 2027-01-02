@@ -18,6 +18,7 @@ mod includes;
 mod inventory;
 mod ownership;
 mod release_age;
+mod repair;
 mod settings;
 mod transactions;
 mod updates;

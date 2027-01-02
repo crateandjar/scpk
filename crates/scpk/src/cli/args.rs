@@ -26,7 +26,7 @@ pub(super) struct Cli {
 }
 
 #[derive(Debug, clap::Args)]
-pub(super) struct UpdateArgs {
+pub(super) struct PinArgs {
     /// Target one version owner from `scpk deps --json` (requires --from and --to).
     #[arg(long)]
     pub(super) id: Option<String>,
@@ -39,6 +39,12 @@ pub(super) struct UpdateArgs {
     /// Read a JSON array of {id, from, to} pins from a file relative to -C.
     #[arg(long, value_name = "FILE")]
     pub(super) batch: Option<PathBuf>,
+}
+
+#[derive(Debug, clap::Args)]
+pub(super) struct UpdateArgs {
+    #[command(flatten)]
+    pub(super) pins: PinArgs,
     /// Mix automatic updates (`org::name`) and exact pins (`org::name:version`). Omit to update all.
     #[arg(value_name = "DEP")]
     pub(super) dependencies: Vec<String>,
@@ -392,6 +398,20 @@ pub(super) enum Command {
     Eject(EjectArgs),
     /// Update exact dependency versions within `versionScheme` compatibility bounds and re-lock.
     Update(UpdateArgs),
+    /// Explain dependency evictions from the current v2 lock without resolving.
+    Conflicts {
+        /// Only read local evidence (the default and only mode).
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Simulate guarded dependency pins or apply a revalidated repair.
+    Repair {
+        #[command(flatten)]
+        pins: PinArgs,
+        /// Apply only if a fresh simulation matches this preview token.
+        #[arg(long, value_name = "TOKEN")]
+        apply: Option<String>,
+    },
     /// List dependency declarations and any current locked selections offline.
     Deps {
         /// Require a current scpk-lock.yaml without resolving or downloading.

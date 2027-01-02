@@ -68,8 +68,7 @@ class DependencyTest {
         assertThrows(IllegalArgumentException::class.java) { Inventory.parse(fixture.replace("Version\":1", "Version\":2")) }
     }
 
-    @Test fun affectedTestsRespectVariantAndCycles() {
-        val model = Snapshot.parse("""{
+    private val crossBuild = Snapshot.parse("""{
           "schemaVersion":1,"root":"/tmp","cliVersion":"test","snapshot":"a","system":"macos-aarch64",
           "sourceDirs":[],"lockDigest":"a","moduleGlobs":[],"manifests":[],"warnings":[],"libraries":{},"sdks":{},
           "modules":[{"name":"lib","dir":"lib"},{"name":"app","dir":"app"}],
@@ -78,11 +77,28 @@ class DependencyTest {
           "edges":[{"from":"app@jvm-3","to":"lib@jvm-3","scope":"test","targetTest":true},
             {"from":"lib@jvm-3","to":"app@jvm-3","scope":"test","targetTest":true,
                 "declaration":{"file":"lib/scpk.yaml","keys":["variants","3","testDependencies","app"]}}]}""")
+
+    @Test fun affectedTestsRespectVariantAndCycles() {
+        val model = crossBuild
         val graph = WorkspaceGraph(model)
         assertEquals(listOf("lib@jvm-3", "app@jvm-3"), graph.affected(target.id))
         assertEquals(listOf("testDependencies", "lib"), graph.declaration(model.edges.first())?.keys)
         assertEquals(Location("lib/scpk.yaml", listOf("variants", "3", "testDependencies", "app")),
             graph.declaration(model.edges.last()))
+    }
+
+    @Test fun affectedTestsBelongToTheAppliedRepair() {
+        val root = Path.of(crossBuild.root)
+        val repair = AppliedRepair(root, "a", Change("one", "0.9", "1.0"), setOf(target.id, "gone"))
+        assertTrue(repair.tests(crossBuild).isEmpty())
+        val loaded = requireNotNull(repair.reloaded(root, crossBuild, inventory, "after"))
+        assertEquals(listOf(target.id), loaded.tests(crossBuild))
+        assertEquals(loaded, loaded.reloaded(root, crossBuild, inventory, "after"))
+        assertNull(loaded.reloaded(root, crossBuild, inventory, "later"))
+        assertNull(repair.reloaded(root.resolve("other"), crossBuild, inventory, "after"))
+        assertNull(repair.reloaded(root, crossBuild.copy(lockDigest = "b"), inventory, "after"))
+        val changed = Inventory.parse(fixture.replace("\"1.0\"", "\"1.5\""))
+        assertNull(repair.reloaded(root, crossBuild, changed, "after"))
     }
 
     @Test fun localCoordinatesAndIncompleteValues() {

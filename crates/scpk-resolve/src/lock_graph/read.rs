@@ -121,7 +121,7 @@ impl Index {
     }
 
     // Let inventory project the validated groups without decoding them a second time.
-    pub(super) fn inspect(
+    pub(crate) fn inspect(
         lock: &Lockfile,
         mut inspect: impl FnMut(usize, &str, &str, &LockedFetch),
     ) -> std::result::Result<Option<Self>, LockError> {

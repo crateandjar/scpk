@@ -10,7 +10,7 @@ use rustier::core::{
     ActivationOs, BomDependency, Classifier, Configuration, Dependency, MinimizedExclusions, Module, ModuleName,
     Organization, Requester, Resolution, SelectionSource,
 };
-use rustier::lock::LockedFetch;
+use rustier::lock::{LockedFetch, LockedResolution};
 use rustier::versions::{Version, VersionCompatibility, VersionConstraint};
 use rustier::{
     Artifacts, ChecksumAlgorithm, Error, Extension, Fetch, FileCache, ProxyConfig, RepositoryError, ResolutionError,
@@ -37,8 +37,10 @@ pub(crate) struct CacheSpec<'a> {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Capture {
+pub(crate) enum Capture {
     Skip,
+    Conflicts,
+    Violations,
     Fetch,
 }
 
@@ -46,6 +48,7 @@ struct SystemResult {
     entries: Vec<Entry>,
     evictions: Vec<EvictionInfo>,
     evidence: Option<LockedFetch>,
+    diagnostics: Option<Result<LockedResolution, String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +68,7 @@ pub(super) struct RequestResult {
     classpaths: Result<Vec<Entry>, BTreeMap<String, Vec<Entry>>>,
     evictions: Vec<EvictionInfo>,
     evidence: BTreeMap<String, LockedFetch>,
+    diagnostics: BTreeMap<String, Result<LockedResolution, String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -110,7 +114,12 @@ impl RequestResult {
                     .collect::<Result<_, String>>()?,
             ),
         };
-        Ok(super::CapturedResolution { resolution, evictions: self.evictions, evidence: self.evidence })
+        Ok(super::CapturedResolution {
+            resolution,
+            evictions: self.evictions,
+            evidence: self.evidence,
+            diagnostics: self.diagnostics,
+        })
     }
 }
 
@@ -346,9 +355,18 @@ fn build_resolve(resolver: &Resolver, req: &RequestSpec, system: &str) -> Result
     Ok(resolver.resolve(deps).with_resolution_params(params).add_boms(boms))
 }
 
-fn parse_version_scheme(s: &str) -> Option<VersionCompatibility> {
+pub(crate) fn parse_version_scheme(s: &str) -> Option<VersionCompatibility> {
     let normalized = s.trim().to_ascii_lowercase();
     VersionCompatibility::parse(&normalized).ok().flatten()
+}
+
+pub(crate) fn scheme(selected: Option<&str>, requested: Option<&str>) -> (Option<String>, &'static str) {
+    for (value, source) in [(selected, "selected"), (requested, "requested")] {
+        if let Some(s) = value.map(str::trim).filter(|s| !s.is_empty()) {
+            return (Some(s.to_ascii_lowercase()), source);
+        }
+    }
+    (None, "unknown")
 }
 
 fn evictions_of(res: &Resolution) -> Vec<EvictionInfo> {
@@ -370,12 +388,7 @@ fn evictions_of(res: &Resolution) -> Vec<EvictionInfo> {
         if !uniq.insert((module.clone(), from_opt.clone(), requested.clone(), selected_str.clone())) {
             continue;
         }
-        let version_scheme = selected
-            .version_scheme
-            .as_ref()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| edge.requested_version_scheme.as_ref().filter(|s| !s.trim().is_empty()))
-            .map(|s| s.trim().to_ascii_lowercase());
+        let (version_scheme, _) = scheme(selected.version_scheme.as_deref(), edge.requested_version_scheme.as_deref());
         let forced = matches!(selected.source, SelectionSource::ConfiguredForce);
         let compatible = version_scheme
             .as_deref()
@@ -733,14 +746,41 @@ async fn resolve_system(
         }
     }
 
-    let evidence = match capture {
-        Capture::Skip => None,
-        Capture::Fetch => Some(
+    let evictions = evictions_of(result.resolution());
+    // Plain installs do not require portable publication records. A missing diagnostic
+    // must not change the install outcome or suppress policy enforcement via evictions.
+    let diagnostic_needed = match capture {
+        Capture::Conflicts => !evictions.is_empty(),
+        Capture::Violations => evictions.iter().any(|e| !e.compatible && !e.forced),
+        Capture::Fetch | Capture::Skip => false,
+    };
+    let diagnostics =
+        diagnostic_needed.then(|| LockedResolution::capture(result.resolution()).map_err(|error| error.to_string()));
+    let evidence = if matches!(capture, Capture::Fetch) {
+        Some(
             LockedFetch::capture(&result)
                 .map_err(|err| ErrorBody::plain("graph_capture", format!("{} on {system}: {err}", req.label)))?,
-        ),
+        )
+    } else {
+        None
     };
-    Ok(SystemResult { entries, evictions: evictions_of(result.resolution()), evidence })
+    Ok(SystemResult { entries, evictions, evidence, diagnostics })
+}
+
+// Dropping a Tokio JoinHandle detaches its task. Propagate preview cancellation
+// through both levels of concurrent resolution instead.
+async fn joined<T: Send + 'static>(
+    future: impl Future<Output = T> + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    struct Abort(tokio::task::AbortHandle);
+    impl Drop for Abort {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let task = tokio::spawn(future);
+    let _guard = Abort(task.abort_handle());
+    task.await
 }
 
 async fn resolve_request(
@@ -761,7 +801,7 @@ async fn resolve_request(
         let req = Arc::clone(&req);
         let sys_name = s.clone();
         async move {
-            match tokio::spawn(async move {
+            match joined(async move {
                 let outcome = resolve_system(&resolver, &req, &s, offline, capture).await;
                 (s, outcome)
             })
@@ -778,10 +818,14 @@ async fn resolve_request(
     let mut evictions: Vec<EvictionInfo> = Vec::new();
     let mut seen_evictions = HashSet::new();
     let mut evidence = BTreeMap::new();
+    let mut diagnostics = BTreeMap::new();
     for (system, res) in results {
         let resolved = res?;
         if let Some(fetch) = resolved.evidence {
             evidence.insert(system.clone(), fetch);
+        }
+        if let Some(graph) = resolved.diagnostics {
+            diagnostics.insert(system.clone(), graph);
         }
         classpaths.insert(system, resolved.entries);
         for ev in resolved.evictions {
@@ -799,7 +843,7 @@ async fn resolve_request(
         ))
     });
 
-    Ok(RequestResult { classpaths: merge::merge(classpaths), evictions, evidence })
+    Ok(RequestResult { classpaths: merge::merge(classpaths), evictions, evidence, diagnostics })
 }
 
 pub(super) async fn resolve_raw(
@@ -837,7 +881,7 @@ pub(super) async fn resolve_raw(
     let handles = req_specs.into_iter().map(|r| {
         let resolver = resolver.clone();
         async move {
-            tokio::spawn(resolve_request(resolver, r, spec.offline, capture))
+            joined(resolve_request(resolver, r, spec.offline, capture))
                 .await
                 .map_err(|e| ErrorBody::plain("internal", format!("resolver request task failed: {e}")))?
         }
@@ -1036,6 +1080,13 @@ pub(crate) async fn sources(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scheme_precedence_preserves_unknown_selected_metadata() {
+        assert_eq!(scheme(Some("Unrecognized"), Some("strict")), (Some("unrecognized".into()), "selected"));
+        assert_eq!(scheme(Some(" "), Some(" Strict ")), (Some("strict".into()), "requested"));
+        assert_eq!(scheme(None, None), (None, "unknown"));
+    }
 
     #[test]
     fn maven_intervals_parse_and_match() {

@@ -240,7 +240,7 @@ fn order_roots(req: &mut ResolveRequest) {
     req.roots.sort_by_key(|dep| !dep.transitive);
 }
 
-fn workspace_forced_overrides(ws: &Workspace, v: &Variant) -> Vec<String> {
+pub(super) fn workspace_forced_overrides(ws: &Workspace, v: &Variant) -> Vec<String> {
     ws.config
         .overrides
         .iter()
@@ -264,32 +264,54 @@ pub fn plugin_request(ws: &Workspace, v: &Variant, jdk: &str) -> ResolveRequest 
     req
 }
 
-/// The joint coursier request for one classpath of a variant: its own dependencies in the
-/// classpath's scopes plus what its upstream variants contribute (design §5.4).
-pub fn classpath_request(ws: &Workspace, graph: &Graph, v: &Variant, kind: ClasspathKind, jdk: &str) -> ResolveRequest {
-    let mut req = ResolveRequest { jdk_version: Some(jdk.to_string()), ..Default::default() };
+pub(super) fn classpath_roots<'a>(
+    ws: &'a Workspace,
+    graph: &Graph,
+    v: &'a Variant,
+    kind: ClasspathKind,
+) -> Vec<(&'a Variant, &'a Dependency)> {
+    let mut roots = vec![];
     for dep in v.dependencies.iter().filter(|d| kind.own_scopes().contains(&d.scope)) {
-        add_dependency(&mut req, v, dep);
+        roots.push((v, dep));
     }
     let upstreams = collapsed_upstream_variants(graph, &v.id, kind);
+    for (up_id, include_test) in upstreams {
+        let up = ws.variant(&up_id).expect("graph ids are variants");
+        let scopes = if include_test { kind.own_scopes() } else { kind.upstream_scopes() };
+        for dep in up.dependencies.iter().filter(|d| scopes.contains(&d.scope)) {
+            roots.push((up, dep));
+        }
+    }
+    roots
+}
+
+pub(super) fn classpath_boms<'a>(
+    ws: &'a Workspace,
+    graph: &Graph,
+    v: &'a Variant,
+    kind: ClasspathKind,
+) -> Vec<(&'a Variant, &'a Dependency)> {
     // One version per BOM coordinate (coursier applies the first `--bom` it is given): the
     // variant's own BOM wins, then upstreams by dependency distance (nearest first).
-    let mut boms: Vec<String> = Vec::new();
+    let mut boms: Vec<(&Variant, &Dependency)> = Vec::new();
     let mut bom_coords = BTreeSet::new();
     let nearest = upstream_by_distance(graph, &v.id, kind);
     for owner in std::iter::once(v).chain(nearest.iter().map(|id| ws.variant(id).expect("graph ids are variants"))) {
         for bom in &owner.boms {
             if bom_coords.insert(format!("{}:{}", bom.coord.org, artifact_name(owner, &bom.coord))) {
-                boms.push(bom_string(owner, bom));
+                boms.push((owner, bom));
             }
         }
     }
-    for (up_id, include_test) in upstreams {
-        let up = ws.variant(&up_id).expect("graph ids are variants");
-        let scopes = if include_test { kind.own_scopes() } else { kind.upstream_scopes() };
-        for dep in up.dependencies.iter().filter(|d| scopes.contains(&d.scope)) {
-            add_dependency(&mut req, up, dep);
-        }
+    boms
+}
+
+/// The joint coursier request for one classpath of a variant: its own dependencies in the
+/// classpath's scopes plus what its upstream variants contribute (design §5.4).
+pub fn classpath_request(ws: &Workspace, graph: &Graph, v: &Variant, kind: ClasspathKind, jdk: &str) -> ResolveRequest {
+    let mut req = ResolveRequest { jdk_version: Some(jdk.to_string()), ..Default::default() };
+    for (owner, dep) in classpath_roots(ws, graph, v, kind) {
+        add_dependency(&mut req, owner, dep);
     }
     let mut forced = workspace_forced_overrides(ws, v);
     if let Some(scala) = &v.scala {
@@ -299,7 +321,7 @@ pub fn classpath_request(ws: &Workspace, graph: &Graph, v: &Variant, kind: Class
         forced.push(format!("{module}:{}", scala.full));
     }
     order_roots(&mut req);
-    req.boms = boms;
+    req.boms = classpath_boms(ws, graph, v, kind).into_iter().map(|(v, b)| bom_string(v, b)).collect();
     req.forced = forced;
     req.natives = native_specs(ws, graph, v, kind);
     req

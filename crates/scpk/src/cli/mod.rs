@@ -138,7 +138,14 @@ fn run(cli: Cli) -> Result<(), Failure> {
             deps::install_cmd(
                 &start,
                 cli.json,
-                scpk_api::InstallRequest { lock_graphs, frozen, verify, systems, reset_systems },
+                scpk_api::InstallRequest {
+                    lock_graphs,
+                    explain_evictions: cli.json,
+                    frozen,
+                    verify,
+                    systems,
+                    reset_systems,
+                },
             )
         }
         Command::Ide { target } => build::ide(&start, cli.json, target),
@@ -264,6 +271,11 @@ fn run(cli: Cli) -> Result<(), Failure> {
         }
         Command::Eject(args) => deps::eject(&start, cli.filter, cli.json, args),
         Command::Update(args) => deps::update(&start, cli.filter, cli.json, args),
+        Command::Conflicts { .. } => deps::conflicts(&start, &cli.filter, cli.json),
+        Command::Repair { pins, apply } => {
+            reject_filter(&cli.filter, "repair")?;
+            deps::repair(&start, pins, apply.as_deref(), cli.json)
+        }
         Command::Deps { locked } => deps::inventory(&start, &cli.filter, cli.json, locked),
         Command::Candidates { id, pre, release_dates, limit } => deps::candidates(
             &start,

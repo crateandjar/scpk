@@ -191,6 +191,8 @@ pub struct RunError {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<scpk_model::diag::Diagnostics>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub findings: Option<Box<[scpk_resolve::install::conflicts::Finding]>>,
     /// Workspace-relative (or absolute) file to anchor a GitHub annotation to, if any.
     #[serde(skip)]
     pub file: Option<String>,
@@ -200,13 +202,13 @@ impl From<scpk_model::diag::Diagnostics> for RunError {
     fn from(diagnostics: scpk_model::diag::Diagnostics) -> Self {
         // Diagnostics' Display adds a CLI severity prefix. Keep it out of the shared message.
         let message = diagnostics.0.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
-        Self { kind: ErrorKind::Config, message, diagnostics: Some(diagnostics), file: None }
+        Self { kind: ErrorKind::Config, message, diagnostics: Some(diagnostics), findings: None, file: None }
     }
 }
 
 impl RunError {
     pub fn new(message: impl Into<String>) -> Self {
-        Self { kind: ErrorKind::Command, message: message.into(), diagnostics: None, file: None }
+        Self { kind: ErrorKind::Command, message: message.into(), diagnostics: None, findings: None, file: None }
     }
 
     pub fn usage(message: impl Into<String>) -> Self {

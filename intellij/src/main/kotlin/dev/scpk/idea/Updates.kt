@@ -13,8 +13,8 @@ import javax.swing.*
 
 internal fun navigate(project: Project, location: Location) {
     val ws = project.service<Workspace>()
-    val base = ws.reload.inputs?.base ?: return
-    val path = ws.model?.path(base, location.file)?.takeIf { it.startsWith(base) } ?: return
+    val base = ws.dependencies.conflictRoot ?: return
+    val path = (ws.model?.path(base, location.file) ?: base.resolve(location.file)).normalize().takeIf { it.startsWith(base) } ?: return
     val file = LocalFileSystem.getInstance().findFileByNioFile(path) ?: return
     var map = yamlFile(project, path)?.rootMapping()
     var offset = 0

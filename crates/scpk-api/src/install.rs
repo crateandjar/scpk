@@ -23,6 +23,7 @@ pub enum InstallSystems {
 pub struct InstallRequest {
     /// Require dependency graph evidence and migrate legacy locks when writes are allowed.
     pub lock_graphs: bool,
+    pub explain_evictions: bool,
     /// Require an up-to-date lock. CI implies frozen mode.
     pub frozen: bool,
     /// Verify cached artifacts and embedded helpers, repairing mismatches.
@@ -71,6 +72,17 @@ impl From<InstallError> for crate::CommandError {
             InstallError::Usage(message) => Self::usage(message),
             InstallError::ProjectJdk { file, message } => Self::new(message).in_file(file),
             InstallError::Install(e) if install_error_is_lockfile(&e) => Self::new(e.to_string()).in_file(LOCK_FILE),
+            InstallError::Install(e) => {
+                let mut error = Self::new(e.to_string());
+                let mut cause = *e;
+                while let EngineError::WithNotice { error, .. } = cause {
+                    cause = *error;
+                }
+                if let EngineError::Conflicts { findings, .. } = cause {
+                    error.findings = Some(findings.into());
+                }
+                error
+            }
             other => Self::new(other.to_string()),
         }
     }
@@ -117,6 +129,7 @@ pub fn install(start: &Path, request: InstallRequest) -> Result<InstallReport, I
     let mut opts = toolchain::install_options();
     opts.frozen = frozen;
     opts.lock_graphs = request.lock_graphs;
+    opts.explain_evictions = request.explain_evictions;
     opts.validate_graphs = true;
     opts.verify = request.verify;
     opts.restore = match request.systems {

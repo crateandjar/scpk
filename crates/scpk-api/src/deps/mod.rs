@@ -14,6 +14,7 @@ mod inventory;
 mod outdated;
 mod ownership;
 mod remove;
+mod repair;
 mod scheme;
 mod transaction;
 mod update;
@@ -25,6 +26,7 @@ pub use eject::{EjectChange, EjectOptions, EjectReport, eject};
 pub use inventory::{Consumer, Declaration, Inventory, Resolution, SelectedArtifact, inventory};
 pub use outdated::{OutdatedEntry, OutdatedOptions, OutdatedReport, outdated};
 pub use remove::{RemoveChange, RemoveOptions, RemoveReport, remove};
+pub use repair::{ClasspathChange, ConflictReport, ConflictStatus, RepairReport, conflicts, repair};
 pub use update::{TargetedPin, UpdateChange, UpdateOptions, UpdateReport, update};
 
 pub use convert::{TestkitReport, TestkitRequest, convert_testkit, convert_workspace};
@@ -327,9 +329,7 @@ fn default_module<'a>(ws: &'a Workspace, cwd: &Path) -> Result<&'a Module, DepsE
     )))
 }
 
-pub(super) fn catalog_key(name: &str) -> String {
-    if name == "default" { "catalog".into() } else { format!("catalogs.{name}") }
-}
+use scpk_model::workspace::owner::catalog_key;
 
 impl DepsError {
     fn with_rollback(

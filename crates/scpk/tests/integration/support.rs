@@ -195,18 +195,22 @@ pub fn managed_hello_repository() -> Server {
         pom.replace("<version>1.0", "<version>2.0").into_bytes(),
     );
     files.insert("/maven/com/example/hello/2.0/hello-2.0.jar".into(), b"hello 2".to_vec());
-    files.insert(
-        "/maven/com/example/platform/1/platform-1.pom".into(),
-        br#"
+    for version in ["1", "2"] {
+        files.insert(
+            format!("/maven/com/example/platform/{version}/platform-{version}.pom"),
+            format!(
+                r#"
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
-  <groupId>com.example</groupId><artifactId>platform</artifactId><version>1</version><packaging>pom</packaging>
+  <groupId>com.example</groupId><artifactId>platform</artifactId><version>{version}</version><packaging>pom</packaging>
   <dependencyManagement><dependencies><dependency>
-    <groupId>com.example</groupId><artifactId>hello</artifactId><version>1.0</version>
+    <groupId>com.example</groupId><artifactId>hello</artifactId><version>{version}.0</version>
   </dependency></dependencies></dependencyManagement>
 </project>"#
-            .to_vec(),
-    );
+            )
+            .into_bytes(),
+        );
+    }
     Server::maven(files, None)
 }
 
