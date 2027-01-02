@@ -146,6 +146,16 @@ fn json_doc(mut cmd: Command, args: &[&str]) -> (bool, Value) {
     (out.status.success(), doc)
 }
 
+pub(super) fn reasons<'a>(doc: &'a Value, task: &str) -> &'a Value {
+    let item = doc["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["task"] == task)
+        .unwrap_or_else(|| panic!("missing task {task} in {doc}"));
+    &item["reasons"]
+}
+
 fn statuses(doc: &Value) -> Vec<(String, String)> {
     doc["tasks"]
         .as_array()
@@ -203,6 +213,7 @@ fn compiles_cross_built_and_java_modules_then_skips_unchanged_ones() {
     assert!(ws.path().join(".scpk/out/util@jvm-2.13/classes/util/Platform$.class").is_file());
     assert!(ws.path().join(".scpk/out/app@jvm-3/test-classes/app/MainSuite.class").is_file());
 
+    assert_eq!(reasons(&doc, "util@jvm-3#compile"), &serde_json::json!([{"kind":"noFingerprint"}]));
     // Nothing changed: every task is up to date and no JVM is started (no new worker log).
     let log = ws.path().join(".scpk/logs/worker.log");
     let before = fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
@@ -210,6 +221,7 @@ fn compiles_cross_built_and_java_modules_then_skips_unchanged_ones() {
     assert!(ok);
     assert!(statuses(&doc).iter().all(|(_, s)| s == "upToDate"), "{doc:#}");
     assert_eq!(fs::metadata(&log).map(|m| m.len()).unwrap_or(0), before, "the worker must not start");
+    assert_eq!(reasons(&doc, "app@jvm-3#test-compile"), &serde_json::json!([{"kind":"cacheHit"}]));
 
     // Changing a Scala 3-only source recompiles util@jvm-3 (and checks app) but not 2.13
     // (reusing shared_daemon to avoid a second cold Scala 3 JVM).
@@ -220,6 +232,50 @@ fn compiles_cross_built_and_java_modules_then_skips_unchanged_ones() {
     let s = statuses(&doc);
     assert!(s.contains(&("util@jvm-3#compile".into(), "ok".into())), "{s:?}");
     assert!(s.contains(&("util@jvm-2.13#compile".into(), "upToDate".into())), "{s:?}");
+    assert_eq!(reasons(&doc, "util@jvm-3#compile"), &serde_json::json!([{"kind":"sourcesChanged"}]));
+    assert_eq!(
+        reasons(&doc, "app@jvm-3#compile"),
+        &serde_json::json!([{"kind":"upstreamChanged","task":"util@jvm-3#compile"}])
+    );
+}
+
+#[test]
+fn compile_reasons_match_the_last_success_and_do_not_leak_inputs() {
+    if !prerequisites() {
+        return;
+    }
+    let ws = locked_workspace();
+    let root = ws.path();
+    let manifest = root.join("modules/javalib/scpk.yaml");
+    let output = root.join(".scpk/out/javalib@jvm");
+    let evidence = output.join("fingerprint.inputs.json");
+    let check = |kind: &str| {
+        let (ok, doc) = compile_json(root, &["javalib"]);
+        assert!(ok, "{doc}");
+        assert_eq!(reasons(&doc, "javalib@jvm#compile"), &serde_json::json!([{"kind":kind}]));
+    };
+    check("noFingerprint");
+    // A hit needs no historical details. A later miss with corrupt data must never
+    // infer a change from the current state alone.
+    fs::write(&evidence, b"{").unwrap();
+    check("cacheHit");
+    fs::write(&manifest, "scala: none\njavacOptions: ['-g:none']\n").unwrap();
+    check("historyUnavailable");
+    fs::write(&manifest, "scala: none\njavacOptions: ['-g:lines']\nenv:\n  LOCAL_ONLY: private-value\n").unwrap();
+    check("optionsChanged");
+    let history = fs::read_to_string(&evidence).unwrap();
+    let log = fs::read_to_string(root.join(".scpk/runs/latest.ndjson")).unwrap();
+    for data in [&history, &log] {
+        assert!(!data.contains("-g:lines") && !data.contains("private-value"));
+    }
+    fs::remove_dir_all(output.join("classes")).unwrap();
+    check("missingOutput");
+    // Stale, valid JSON for a different fingerprint must also be ignored.
+    let mut old: Value = serde_json::from_str(&history).unwrap();
+    old["fingerprint"] = "stale".into();
+    fs::write(evidence, old.to_string()).unwrap();
+    fs::write(manifest, "scala: none\n").unwrap();
+    check("historyUnavailable");
 }
 
 #[test]
@@ -278,6 +334,10 @@ fn reports_diagnostics_and_skips_dependents() {
     assert_eq!(d["file"], "modules/util/src/main/scala-3/util/Broken.scala");
     assert_eq!(d["severity"], "error");
     assert_eq!(d["code"], "E007");
+    assert_eq!(
+        reasons(&doc, "app@jvm-3#compile"),
+        &serde_json::json!([{"kind":"upstreamFailed","task":"util@jvm-3#compile"}])
+    );
     assert_eq!(d["range"]["start"], serde_json::json!({"line": 3, "col": 19}));
     assert!(d.get("rendered").is_none(), "JSON output stays compact");
     let s = statuses(&doc);
@@ -2126,7 +2186,7 @@ fn switching_scpk_java_invalidates_the_fingerprint() {
         })
         .collect();
     let ws = locked_workspace();
-    let compile = |java: &Path| -> Vec<(String, String)> {
+    let compile = |java: &Path| -> Value {
         let out = cold_scpk(ws.path())
             .args(["--json", "compile", "javalib"])
             .env("SCPK_JAVA", java)
@@ -2139,12 +2199,13 @@ fn switching_scpk_java_invalidates_the_fingerprint() {
             String::from_utf8_lossy(&out.stderr),
             String::from_utf8_lossy(&out.stdout)
         );
-        statuses(&serde_json::from_slice(&out.stdout).unwrap())
+        serde_json::from_slice(&out.stdout).unwrap()
     };
     compile(&launchers[0]);
-    assert!(compile(&launchers[0]).iter().all(|(_, s)| s == "upToDate"));
+    assert!(statuses(&compile(&launchers[0])).iter().all(|(_, s)| s == "upToDate"));
     let after_switch = compile(&launchers[1]);
-    assert!(after_switch.iter().any(|(_, s)| s != "upToDate"), "{after_switch:?}");
+    assert!(statuses(&after_switch).iter().any(|(_, s)| s != "upToDate"), "{after_switch:?}");
+    assert_eq!(reasons(&after_switch, "javalib@jvm#compile"), &serde_json::json!([{"kind":"toolchainChanged"}]));
 
     // A bare `SCPK_JAVA=java` is identified by what PATH resolves it to.
     let path = std::env::var_os("PATH").unwrap();

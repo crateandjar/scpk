@@ -111,6 +111,30 @@ pub enum TaskStatus {
     Crashed,
 }
 
+/// Observations at the cache decision. Never include raw compiler flags, tool paths,
+/// generator commands, environment or source text. Related IDs are scheduler task IDs.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TaskReason {
+    CacheHit,
+    CacheDisabled,
+    NoFingerprint,
+    HistoryUnavailable,
+    MissingOutput,
+    SourcesChanged,
+    GeneratedSourcesChanged { task: String },
+    GeneratorRemoved,
+    OptionsChanged,
+    ToolchainChanged,
+    ClasspathChanged,
+    UpstreamChanged { task: String },
+    UpstreamRemoved,
+    UpstreamFailed { task: String },
+    GeneratorInputsChanged,
+    DepfileInputChanged,
+    GeneratorOutputsChanged,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "t")]
 pub enum Event {
@@ -129,6 +153,8 @@ pub enum Event {
         /// Number of source files Zinc compiled (present when the compile worker ran or skipped a compile).
         #[serde(rename = "compiledSources", default, skip_serializing_if = "Option::is_none")]
         compiled_sources: Option<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        reasons: Vec<TaskReason>,
     },
     #[serde(rename = "diagnostic")]
     Diagnostic(Diagnostic),
@@ -249,8 +275,21 @@ struct State {
     diagnostics: Vec<Diagnostic>,
     tests: Vec<TestCase>,
     artifacts: Vec<crate::package::Artifact>,
-    tasks: Vec<(String, TaskStatus, u64, Option<String>)>,
-    compiled_sources: std::collections::HashMap<String, u64>,
+    tasks: Vec<TaskSummary>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskSummary {
+    task: String,
+    status: TaskStatus,
+    duration_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compiled_sources: Option<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    reasons: Vec<TaskReason>,
 }
 
 const LATEST_RUN: &str = "latest.ndjson";
@@ -396,7 +435,7 @@ impl Reporter {
                     }
                 }
             }
-            Event::TaskEnd { task, status, duration_ms, message, compiled_sources } => {
+            Event::TaskEnd { task, status, duration_ms, message, compiled_sources, reasons } => {
                 if let Some(dropped) = state.dropped.remove(task) {
                     eprintln!("  … {dropped} earlier lines of {task} output omitted (see .scpk/runs/latest.ndjson)");
                 }
@@ -423,10 +462,14 @@ impl Reporter {
                     };
                     eprintln!("{line}");
                 }
-                state.tasks.push((task.clone(), *status, *duration_ms, message.clone()));
-                if let Some(n) = compiled_sources {
-                    state.compiled_sources.insert(task.clone(), *n);
-                }
+                state.tasks.push(TaskSummary {
+                    task: task.clone(),
+                    status: *status,
+                    duration_ms: *duration_ms,
+                    message: message.clone(),
+                    compiled_sources: *compiled_sources,
+                    reasons: reasons.clone(),
+                });
             }
             _ => {}
         }
@@ -517,7 +560,7 @@ impl Reporter {
                     }
                 }
                 let failed =
-                    state.tasks.iter().filter(|t| matches!(t.1, TaskStatus::Failed | TaskStatus::Crashed)).count();
+                    state.tasks.iter().filter(|t| matches!(t.status, TaskStatus::Failed | TaskStatus::Crashed)).count();
                 let failures: Vec<&TestCase> = state.tests.iter().filter(|t| t.is_failure()).collect();
                 if !failures.is_empty() {
                     eprintln!("\nFailed tests:");
@@ -563,7 +606,9 @@ impl Reporter {
                     })
                     .collect();
                 let run_error = error.and_then(|e| github::prepare_error(e, command, &self.repo_prefix, &mut diags));
-                github::emit(&diags, &tests, &state.tasks, command, ok, run_error.as_ref())
+                let tasks: Vec<_> =
+                    state.tasks.iter().map(|t| (t.task.clone(), t.status, t.duration_ms, t.message.clone())).collect();
+                github::emit(&diags, &tests, &tasks, command, ok, run_error.as_ref())
             }
             Mode::Json => println!(
                 "{}",
@@ -585,20 +630,6 @@ fn summary_doc(
     let errors = state.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
     let warnings = state.diagnostics.iter().filter(|d| d.severity == Severity::Warning).count();
     let tests = TestCounts::of(&state.tests);
-    let tasks: Vec<_> = state
-        .tasks
-        .iter()
-        .map(|(task, status, ms, message)| {
-            let mut t = serde_json::json!({"task": task, "status": status, "durationMs": ms});
-            if let Some(m) = message {
-                t["message"] = m.clone().into();
-            }
-            if let Some(n) = state.compiled_sources.get(task) {
-                t["compiledSources"] = (*n).into();
-            }
-            t
-        })
-        .collect();
     // The compiler's ANSI `rendered` text stays in the event log; JSON output is
     // for machines and agents, so keep it compact.
     let mut diagnostics: Vec<Diagnostic> =
@@ -606,7 +637,7 @@ fn summary_doc(
     sort_diagnostics(&mut diagnostics);
     let mut doc = serde_json::json!({
         "ok": ok, "command": command, "durationMs": duration_ms,
-        "tasks": tasks, "diagnostics": diagnostics,
+        "tasks": &state.tasks, "diagnostics": diagnostics,
         "errors": errors, "warnings": warnings,
     });
     if command == "package" {
@@ -1064,6 +1095,7 @@ mod tests {
             duration_ms: 3,
             message: None,
             compiled_sources: None,
+            reasons: Vec::new(),
         };
         let s = serde_json::to_string(&e).unwrap();
         assert_eq!(s, r#"{"t":"task.end","task":"a#compile","status":"upToDate","durationMs":3}"#);
@@ -1074,11 +1106,12 @@ mod tests {
             duration_ms: 12,
             message: None,
             compiled_sources: Some(2),
+            reasons: vec![TaskReason::SourcesChanged],
         };
         let s_compiled = serde_json::to_string(&e_compiled).unwrap();
         assert_eq!(
             s_compiled,
-            r#"{"t":"task.end","task":"a#compile","status":"ok","durationMs":12,"compiledSources":2}"#
+            r#"{"t":"task.end","task":"a#compile","status":"ok","durationMs":12,"compiledSources":2,"reasons":[{"kind":"sourcesChanged"}]}"#
         );
     }
 

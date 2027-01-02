@@ -1,7 +1,10 @@
 //! `scpk compile`: schedule `#compile` and `#test-compile` tasks in dependency order, skip
 //! unchanged ones without a JVM, and compile the rest on the worker (design §3.2, §6).
 
+mod inputs;
 mod portable;
+
+use inputs::{Inputs, Rebuild};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
@@ -17,12 +20,13 @@ use portable::{hash_workspace_option_paths, portable_javac_options, portable_pat
 
 use crate::generators::{self, GenKey};
 use crate::output::compiled_files;
-use crate::report::{Diagnostic, Event, TaskStatus};
+use crate::report::{Diagnostic, Event, TaskReason, TaskStatus};
 use scpk_fs::cache;
 use scpk_fs::fs_util;
 use scpk_jvm::helpers::Helper;
 use scpk_jvm::rpc::compile::{CompileParams, CompileStatus, UpstreamAnalysis};
 use scpk_jvm::worker;
+use scpk_model::config::GeneratorOutputKind;
 use scpk_model::graph::Graph;
 use scpk_model::lockfile::ClasspathKind;
 use scpk_model::out_layout::{OutLayout, VariantOut};
@@ -181,6 +185,7 @@ struct Plan {
     params: CompileParams,
     sources_empty: bool,
     fingerprint: String,
+    rebuild: Option<Rebuild>,
     ws_root: PathBuf,
     resource_dirs: Vec<PathBuf>,
     classes: PathBuf,
@@ -208,7 +213,7 @@ fn tool_identity() -> Result<String, CompileError> {
 }
 
 /// `upstream`: fingerprints of the main nodes this node depends on.
-fn plan(tc: &Toolchain, node: &Node, upstream: &[String], tools: &str) -> Result<Plan, CompileError> {
+fn plan(tc: &Toolchain, node: &Node, upstream: &[(String, String)], tools: &str) -> Result<Plan, CompileError> {
     let ws = tc.ws;
     let Node::Compile { variant, .. } = node else { unreachable!("generator passed to compile plan") };
     let v = ws.variant(variant).expect("scheduled nodes are variants");
@@ -235,23 +240,58 @@ fn plan(tc: &Toolchain, node: &Node, upstream: &[String], tools: &str) -> Result
     let mut h = Sha256::new();
     // The variant's own compiler bridge (its boot name carries the Zinc version for Scala 2).
     h.update(format!("v3\n{}\n{scala}\n{}\n{tools}", node.task(), install::bridge_boot(&scala)));
+    let toolchain = h.clone();
+    let mut ordinary = Sha256::new();
+    let generated_kind = if node.is_test() { GeneratorOutputKind::TestSources } else { GeneratorOutputKind::Sources };
+    let mut generated: Vec<_> = v
+        .generators
+        .iter()
+        .filter(|g| g.output_kind == generated_kind)
+        .map(|g| (ws.root.join(&g.output_dir), g, Sha256::new()))
+        .collect();
     for f in &sources {
         let len = fs::metadata(f).map_err(|e| CompileError::Setup(format!("{}: {e}", f.display())))?.len();
         let digest = fs_util::sha256_file(f).map_err(|e| CompileError::Setup(format!("{}: {e}", f.display())))?;
         let rel = portable_path(&ws.root, f);
-        h.update(format!("src {rel} {len} {digest}\n"));
+        let entry = format!("src {rel} {len} {digest}\n");
+        h.update(&entry);
+        if let Some((_, _, hash)) = generated.iter_mut().find(|(dir, _, _)| f.starts_with(dir)) {
+            hash.update(entry);
+        } else {
+            ordinary.update(entry);
+        }
     }
+    let mut cp = Sha256::new();
     for (key, path) in &classpath {
-        h.update(format!("cp {}\n", key.clone().unwrap_or_else(|| portable_path(&ws.root, path))));
+        let entry = format!("cp {}\n", key.clone().unwrap_or_else(|| portable_path(&ws.root, path)));
+        h.update(&entry);
+        cp.update(entry);
     }
-    for up in upstream {
+    for (_, up) in upstream {
         h.update(format!("up {up}\n"));
     }
     let hashed_scalac = portable_scalac_options(&ws.root, &scalac_options);
     let hashed_javac = portable_javac_options(&ws.root, &javac_options);
-    h.update(format!("scalac {hashed_scalac:?}\njavac {hashed_javac:?}\n"));
-    hash_workspace_option_paths(&mut h, &ws.root, &scalac_options, &javac_options)?;
+    let mut options = Sha256::new();
+    let mut record = |entry: String| {
+        h.update(&entry);
+        options.update(entry);
+    };
+    record(format!("scalac {hashed_scalac:?}\njavac {hashed_javac:?}\n"));
+    hash_workspace_option_paths(record, &ws.root, &scalac_options, &javac_options)?;
     let fingerprint = fs_util::hex(&h.finalize());
+    let rebuild = Rebuild::check(&out, node.is_test(), &fingerprint, || Inputs {
+        fingerprint: fingerprint.clone(),
+        toolchain: fs_util::hex(&toolchain.finalize()),
+        sources: fs_util::hex(&ordinary.finalize()),
+        generated: generated
+            .into_iter()
+            .map(|(_, g, hash)| (GenKey::for_variant(v, g).task(), fs_util::hex(&hash.finalize())))
+            .collect(),
+        classpath: fs_util::hex(&cp.finalize()),
+        upstream: upstream.iter().cloned().collect(),
+        options: fs_util::hex(&options.finalize()),
+    });
 
     // The Scala library goes to the worker separately (after hashing, so a library change
     // still changes the fingerprint).
@@ -301,6 +341,7 @@ fn plan(tc: &Toolchain, node: &Node, upstream: &[String], tools: &str) -> Result
         params,
         sources_empty: sources.is_empty(),
         fingerprint,
+        rebuild,
         ws_root: ws.root.clone(),
         resource_dirs,
         classes,
@@ -456,33 +497,37 @@ pub fn compile(
                             q = scpk_fs::lock(&queue);
                         }
                     };
-                    let upstream: Option<Vec<String>> = {
+                    let upstream: Result<Vec<_>, Vec<_>> = {
                         let d = scpk_fs::lock(&done);
-                        if deps[&node].iter().any(|u| d[u].is_none()) {
-                            None
+                        let failed: Vec<_> = deps[&node]
+                            .iter()
+                            .filter(|u| d[u].is_none())
+                            .map(|u| TaskReason::UpstreamFailed { task: u.task() })
+                            .collect();
+                        if !failed.is_empty() {
+                            Err(failed)
                         } else {
-                            Some(
-                                deps[&node]
-                                    .iter()
-                                    .filter(|u| matches!(u, Node::Compile { .. }))
-                                    .filter_map(|u| d[u].clone())
-                                    .collect(),
-                            )
+                            Ok(deps[&node]
+                                .iter()
+                                .filter(|u| matches!(u, Node::Compile { .. }))
+                                .map(|u| (u.task(), d[u].clone().expect("successful dependency")))
+                                .collect())
                         }
                     };
                     // A panic must not leave the other threads waiting forever.
-                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &upstream {
-                        None => {
+                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match upstream {
+                        Err(reasons) => {
                             worker.reporter.emit(Event::TaskEnd {
                                 task: node.task(),
                                 status: TaskStatus::Skipped,
                                 duration_ms: 0,
                                 message: None,
                                 compiled_sources: None,
+                                reasons,
                             });
                             Ok(None)
                         }
-                        Some(ups) => match &node {
+                        Ok(ups) => match &node {
                             Node::Gen(key) => {
                                 let ok = generators::run_generator(
                                     tc,
@@ -493,7 +538,9 @@ pub fn compile(
                                 )?;
                                 Ok(ok.then(|| "gen".to_string()))
                             }
-                            Node::Compile { .. } => plan(tc, &node, ups, &tools).and_then(|p| compile_plan(&p, worker)),
+                            Node::Compile { .. } => {
+                                plan(tc, &node, &ups, &tools).and_then(|p| compile_plan(&p, worker))
+                            }
                         },
                     }));
                     let result = match outcome {
@@ -693,20 +740,28 @@ fn sync_resources(
 /// Compiles one node; returns its fingerprint, or `None` if it didn't compile.
 fn compile_plan(plan: &Plan, worker: &WorkerHandle) -> Result<Option<String>, CompileError> {
     let task = plan.node.task();
+    let reasons = plan.rebuild.as_ref().map_or_else(|| vec![TaskReason::CacheHit], |r| r.reasons.clone());
     let end = |status: TaskStatus, duration_ms: u64, message: Option<String>, compiled_sources: Option<u64>| {
-        worker.reporter.emit(Event::TaskEnd { task: task.clone(), status, duration_ms, message, compiled_sources });
+        worker.reporter.emit(Event::TaskEnd {
+            task: task.clone(),
+            status,
+            duration_ms,
+            message,
+            compiled_sources,
+            reasons,
+        });
     };
-    if fs::read_to_string(&plan.fingerprint_file).is_ok_and(|old| old == plan.fingerprint) && plan.classes.is_dir() {
+    let Some(rebuild) = &plan.rebuild else {
         sync_resources(&plan.ws_root, &plan.resource_dirs, &plan.classes, &plan.resources_manifest)?;
         end(TaskStatus::UpToDate, 0, None, Some(0));
         return Ok(Some(plan.fingerprint.clone()));
-    }
+    };
     if plan.sources_empty {
         // Nothing to compile: make sure no output from deleted sources lingers.
         clear_compiled_outputs(&plan.out, plan.node.is_test())?;
         fs::create_dir_all(&plan.classes).map_err(|e| CompileError::Setup(e.to_string()))?;
         sync_resources(&plan.ws_root, &plan.resource_dirs, &plan.classes, &plan.resources_manifest)?;
-        let _ = fs::write(&plan.fingerprint_file, &plan.fingerprint);
+        rebuild.record_success(plan);
         end(TaskStatus::Ok, 0, Some("no sources".into()), Some(0));
         return Ok(Some(plan.fingerprint.clone()));
     }
@@ -733,7 +788,7 @@ fn compile_plan(plan: &Plan, worker: &WorkerHandle) -> Result<Option<String>, Co
     };
     if status == TaskStatus::Ok {
         sync_resources(&plan.ws_root, &plan.resource_dirs, &plan.classes, &plan.resources_manifest)?;
-        let _ = fs::write(&plan.fingerprint_file, &plan.fingerprint);
+        rebuild.record_success(plan);
     } else {
         let _ = fs::remove_file(&plan.fingerprint_file);
     }
