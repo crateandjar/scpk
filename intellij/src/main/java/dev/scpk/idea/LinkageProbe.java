@@ -52,24 +52,18 @@ public final class LinkageProbe {
 
     /** Verify nested source names against InnerClasses. A dollar in a binary name by itself
      * does not establish that it is an importable member of the outer class. */
-    public static boolean definesImport(Path entry, String qualified) throws IOException {
-        try (var jar = new JarFile(entry.toFile(), false, JarFile.OPEN_READ, ALL_VERSIONS)) {
-            if (read(jar, qualified) != null) return true;
-            String binary = qualified;
-            for (int dot = binary.lastIndexOf('.'); dot > 0; dot = binary.lastIndexOf('.')) {
-                binary = binary.substring(0, dot) + "$" + binary.substring(dot + 1);
-                var model = read(jar, binary);
-                if (model != null && matchesNestedName(model, qualified)) return true;
-            }
-            return false;
+    public static boolean matchesImport(ClassModel model, String source, boolean scala) {
+        String owner = model.thisClass().asInternalName();
+        if (owner.equals(source.replace('.', '/'))) return true;
+        if (scala && owner.endsWith("$")) {
+            if (model.fields().stream().noneMatch(field -> field.fieldName().equalsString("MODULE$"))) return false;
+            if (owner.equals(source.replace('.', '/') + "$")) return true;
+            source += "$";
         }
-    }
-
-    private static boolean matchesNestedName(ClassModel model, String source) {
         var nested = model.findAttribute(Attributes.innerClasses());
         if (nested.isEmpty()) return false;
-        String owner = model.thisClass().asInternalName();
         while (!owner.equals(source.replace('.', '/'))) {
+            if (scala && owner.equals(source.replace('.', '/') + "$")) return true;
             int split = source.lastIndexOf('.');
             if (split < 0) return false;
             String simple = source.substring(split + 1);

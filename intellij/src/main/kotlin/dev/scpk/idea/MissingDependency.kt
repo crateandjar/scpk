@@ -7,7 +7,8 @@ import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Editor
-import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.vfs.JarFileSystem
+import com.intellij.psi.search.FilenameIndex
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.IndexNotReadyException
 import com.intellij.openapi.project.Project
@@ -21,7 +22,7 @@ import javax.swing.JOptionPane
 
 internal data class CatalogEntry(val coord: String, val version: String, val spec: String)
 
-internal data class ImportSite(val name: String, val target: Target, val test: Boolean, val selector: String?) {
+internal data class ImportSite(val name: String, val target: Target, val test: Boolean, val selector: String?, val scala: Boolean) {
     val scope get() = if (test) "testDependencies" else "dependencies"
 }
 
@@ -38,7 +39,7 @@ internal fun unresolvedImport(element: PsiElement): String? {
     val name = expr.text.removePrefix("_root_.")
     if (!qualified.matches(name) || expr.hasWildcardSelector() || expr.hasGivenSelector()) return null
     val ref = expr.reference()
-    return name.takeIf { ref.isDefined && ref.get().multiResolve(false).isEmpty() }
+    return name.takeIf { ref.isDefined && ref.get().multiResolveScala(false).isEmpty() }
 }
 
 private data class Source(val target: Target, val test: Boolean)
@@ -55,7 +56,7 @@ internal fun Snapshot.importSite(base: Path, file: Path, name: String): ImportSi
     val source = source(base, file) ?: return null
     val target = source.target
     val selector = if (variants.count { it.module == target.module } > 1) target.id.substringAfter('@') else null
-    return ImportSite(name, target, source.test, selector)
+    return ImportSite(name, target, source.test, selector, file.toString().endsWith(".scala"))
 }
 
 class AddMissingDependency : IntentionAction {
@@ -132,27 +133,52 @@ internal data class AddCandidate(val coord: String, val spec: String, val origin
 
 internal data class Providers(val options: List<AddCandidate>, val note: String)
 
+/** Query IDEA for possible binary names, then verify both ownership and the actual class file.
+ * FilenameIndex also sees nested classes and Scala module files with no Java PSI facade. */
+private fun ImportSite.indexedJars(project: Project): Map<Path, Set<String>> {
+    val scope = GlobalSearchScope.allScope(project)
+    val hits = mutableMapOf<Path, MutableSet<String>>()
+    var binary = name
+    while (true) {
+        for (candidate in if (scala) listOf(binary, "$binary$") else listOf(binary)) {
+            val resource = candidate.replace('.', '/') + ".class"
+            for (file in FilenameIndex.getVirtualFilesByName(resource.substringAfterLast('/'), scope)) {
+                if (!file.path.endsWith("!/$resource")) continue
+                val jar = JarFileSystem.getInstance().getVirtualFileForJar(file) ?: continue
+                hits.getOrPut(jar.toNioPath()) { mutableSetOf() }.add(candidate)
+            }
+        }
+        val dot = binary.lastIndexOf('.')
+        if (dot < 0) return hits
+        binary = binary.substring(0, dot) + "$" + binary.substring(dot + 1)
+    }
+}
+
+private data class LocalClasses(val sources: List<Path>, val catalogs: List<CatalogEntry>, val jars: Map<Path, Set<String>>)
+
 internal fun Snapshot.providers(project: Project, base: Path, data: Inventory, site: ImportSite,
                                 recheck: AddCandidate? = null): Providers {
-    // MavenGAVIndex indexes coordinates, not class names. Query project PSI for source
-    // definitions and exact binary entries in the JARs exported by this workspace.
-    val (sources, catalogs) = ReadAction.compute<Pair<List<Path>?, List<CatalogEntry>>, RuntimeException> {
-        val hits = try {
-            if (DumbService.isDumb(project)) null else JavaPsiFacade.getInstance(project)
+    // MavenGAVIndex indexes coordinates, not class names. Copy only plain values out of the read action.
+    val index = try {
+        ReadAction.computeBlocking<LocalClasses?, RuntimeException> {
+            if (DumbService.isDumb(project)) return@computeBlocking null
+            val sources = JavaPsiFacade.getInstance(project)
                 .findClasses(site.name, GlobalSearchScope.projectScope(project)).mapNotNull {
                     it.containingFile?.virtualFile?.takeIf { file -> file.isInLocalFileSystem }?.toNioPath()
                 }
-        } catch (_: IndexNotReadyException) { null }
-        hits to Declarations(this, base, project).catalogEntries()
-    }
-    return providers(base, data, site, sources, catalogs, recheck)
+            LocalClasses(sources, Declarations(this, base, project).catalogEntries(), site.indexedJars(project))
+        }
+    } catch (_: IndexNotReadyException) { null }
+    return providers(base, data, site, index?.sources, index?.catalogs.orEmpty(), index?.jars.orEmpty(), recheck)
 }
 
-internal fun Snapshot.providers(base: Path, data: Inventory, site: ImportSite,
-                                sources: List<Path>?, catalogs: List<CatalogEntry>, recheck: AddCandidate? = null): Providers {
+internal fun Snapshot.providers(base: Path, data: Inventory, site: ImportSite, sources: List<Path>?,
+                                catalogs: List<CatalogEntry>, jars: Map<Path, Set<String>> = emptyMap(),
+                                recheck: AddCandidate? = null): Providers {
+    if (sources == null) return Providers(emptyList(), "Class index unavailable. Wait for indexing and try again.")
     val target = site.target
     val current = data.ordered(Projection(target.id, if (site.test) "test-compile" else "compile", system)).toSet()
-    val siblings = sources.orEmpty().mapNotNull { file ->
+    val siblings = sources.mapNotNull { file ->
         val hit = source(base, file) ?: return@mapNotNull null
         if (hit.target.module == target.module || (hit.test && !site.test)) return@mapNotNull null
         // A sibling can index a different Scala binary than the one the consumer would use.
@@ -181,10 +207,15 @@ internal fun Snapshot.providers(base: Path, data: Inventory, site: ImportSite,
             platformBinary.containsMatchIn(artifact.artifact) || incompatible.any { artifact.artifact.endsWith(it) }) continue
         val jar = libraries["scpk: $key"]?.binaries?.singleOrNull() ?: continue
         if (!jar.endsWith(".jar")) continue
-        ProgressManager.checkCanceled()
-        val found = try { LinkageProbe.definesImport(path(base, jar), site.name) }
-            catch (_: java.io.IOException) { unavailable++; false }
-            catch (_: IllegalArgumentException) { unavailable++; false }
+        val file = path(base, jar)
+        val names = jars[file] ?: continue
+        val found = try {
+            names.any { name ->
+                val model = LinkageProbe.read(file, name) ?: return@any false
+                LinkageProbe.matchesImport(model, site.name, site.scala)
+            }
+        } catch (_: java.io.IOException) { unavailable++; false }
+          catch (_: IllegalArgumentException) { unavailable++; false }
         if (!found) continue
         val module = artifact.module
         val pins = data.byModule[module].orEmpty()
@@ -206,7 +237,6 @@ internal fun Snapshot.providers(base: Path, data: Inventory, site: ImportSite,
             else -> locked.add(AddCandidate(module, artifact.version, "Locked JAR", key, artifact.version))
         }
     }
-    val notes = listOfNotNull(if (sources == null) "Source index unavailable." else null,
-        if (unavailable > 0) "$unavailable JARs could not be inspected." else null)
-    return Providers((siblings + shared + declared + locked).distinct(), notes.joinToString(" "))
+    val note = if (unavailable > 0) "$unavailable JARs could not be inspected." else ""
+    return Providers((siblings + shared + declared + locked).distinct(), note)
 }
