@@ -3,10 +3,11 @@ package dev.scpk.idea
 import com.google.gson.Gson
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.util.execution.ParametersListUtil
 import java.nio.file.Files
 import java.nio.file.Path
-import javax.swing.JOptionPane
 
 internal data class FileChange(val before: String?, val after: String?, val previous: String? = null)
 internal data class ChangeChoice(val id: String?, val label: String, val count: Int) {
@@ -66,8 +67,18 @@ internal data class TestSelection(val changes: List<FileChange>, val fallback: L
 internal fun showChangelists(project: Project, base: Path, model: Snapshot, lists: Changelists, choices: List<ChangeChoice>) {
     val workspace = project.service<Workspace>()
     if (choices.isEmpty()) return showText(project, "Test changelist", "No local changes in this workspace.")
-    val selected = JOptionPane.showInputDialog(null, "Preview tests for", "Test changelist",
-        JOptionPane.PLAIN_MESSAGE, null, choices.toTypedArray(), choices.first()) as? ChangeChoice ?: return
+    val picker = ComboBox(choices.toTypedArray())
+    val dialog = object : DialogWrapper(project) {
+        init {
+            title = "Test changelist"
+            setOKButtonText("Preview tests")
+            init()
+        }
+        override fun createCenterPanel() = picker
+        override fun getPreferredFocusedComponent() = picker
+    }
+    if (!dialog.showAndGet()) return
+    val selected = picker.selectedItem as? ChangeChoice ?: return
     workspace.dependencies.previewAffected(model, { lists.read(base, model, selected) }, { plan ->
         val action = when {
             plan.arguments.isEmpty() -> null

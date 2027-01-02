@@ -80,8 +80,8 @@ fn literal_prefix(pat: &str) -> PathBuf {
     out
 }
 
-fn input_glob(pattern: &str) -> Result<globset::Glob, String> {
-    GlobBuilder::new(pattern).literal_separator(true).build().map_err(|e| format!("invalid glob `{pattern}`: {e}"))
+fn input_glob(raw: &str, pattern: &str) -> Result<globset::Glob, String> {
+    GlobBuilder::new(pattern).literal_separator(true).build().map_err(|e| format!("invalid glob `{raw}`: {e}"))
 }
 
 /// Match a changelist without walking the filesystem. A deleted literal can have been
@@ -96,12 +96,15 @@ pub fn changed_generator_input<'a>(
     for raw in patterns {
         let pattern = to_workspace_glob(module, raw.strip_prefix('!').unwrap_or(raw));
         if raw.starts_with('!') {
-            exclude.add(input_glob(&pattern)?);
+            exclude.add(input_glob(raw, &pattern)?);
         } else {
-            include.add(input_glob(&pattern)?);
+            include.add(input_glob(raw, &pattern)?);
             if is_literal_glob(&pattern) {
                 let dir = pattern.trim_end_matches('/');
-                include.add(input_glob(&if dir.is_empty() || dir == "." { "**".into() } else { format!("{dir}/**") })?);
+                include.add(input_glob(
+                    raw,
+                    &if dir.is_empty() || dir == "." { "**".into() } else { format!("{dir}/**") },
+                )?);
             }
         }
     }
@@ -128,7 +131,7 @@ pub(super) fn match_inputs(root: &Path, module_rel_dir: &str, patterns: &[String
         };
         let ws_pat = to_workspace_glob(module_rel_dir, pat);
         if negated {
-            let g = input_glob(&ws_pat)?;
+            let g = input_glob(raw, &ws_pat)?;
             exclude.add(g);
             continue;
         }
@@ -136,13 +139,13 @@ pub(super) fn match_inputs(root: &Path, module_rel_dir: &str, patterns: &[String
             let p = if ws_pat.is_empty() { root.to_path_buf() } else { root.join(&ws_pat) };
             match fs::metadata(&p) {
                 Ok(m) if m.is_file() => {
-                    let g = input_glob(&ws_pat)?;
+                    let g = input_glob(raw, &ws_pat)?;
                     include.add(g);
                     literal_files.insert(PathBuf::from(&ws_pat));
                 }
                 Ok(m) if m.is_dir() => {
                     let dir_glob = if ws_pat.is_empty() { "**".to_string() } else { format!("{ws_pat}/**") };
-                    let g = input_glob(&dir_glob)?;
+                    let g = input_glob(raw, &dir_glob)?;
                     include.add(g);
                     walk_roots.insert(PathBuf::from(&ws_pat));
                 }
@@ -151,7 +154,7 @@ pub(super) fn match_inputs(root: &Path, module_rel_dir: &str, patterns: &[String
                 Err(e) => return Err(format!("{}: {e}", p.display())),
             }
         } else {
-            let g = input_glob(&ws_pat)?;
+            let g = input_glob(raw, &ws_pat)?;
             include.add(g);
             walk_roots.insert(literal_prefix(&ws_pat));
         }

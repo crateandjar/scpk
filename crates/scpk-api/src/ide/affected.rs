@@ -163,14 +163,15 @@ impl Plan {
                 self.mark(&v.id, Impact::Main, format!("{LOCK_FILE} changed variant membership"));
                 continue;
             };
-            for (i, (left, right)) in a.classpaths().into_iter().zip(b.classpaths()).enumerate() {
+            for (name, impact, left, right) in [
+                ("compile", Impact::Main, &a.compile_classpath, &b.compile_classpath),
+                ("runtime", Impact::Main, &a.runtime_classpath, &b.runtime_classpath),
+                ("test compile", Impact::Tests, &a.test_compile_classpath, &b.test_compile_classpath),
+                ("test runtime", Impact::Tests, &a.test_runtime_classpath, &b.test_runtime_classpath),
+                ("compiler plugin", Impact::Main, &a.compiler_plugins, &b.compiler_plugins),
+            ] {
                 if left != right || right.artifact_keys().any(changed) {
-                    let name = ["compile", "runtime", "test compile", "test runtime", "compiler plugin"][i];
-                    self.mark(
-                        &v.id,
-                        Impact::for_test(matches!(i, 2 | 3)),
-                        format!("{LOCK_FILE} changed {name} classpath"),
-                    );
+                    self.mark(&v.id, impact, format!("{LOCK_FILE} changed {name} classpath"));
                 }
             }
         }
@@ -212,6 +213,7 @@ fn main_inputs(v: &Variant) -> Variant {
     main.dependencies.retain(|d| d.scope != Scope::Test);
     main.workspace_dependencies.retain(|d| d.scope != Scope::Test);
     main.test_parallelism = None;
+    main.test_working_dir = Default::default();
     main.bundle_selections.shift_remove(&Scope::Test);
     main.generators.retain(|g| !g.is_test());
     main.test_sources.clear();
@@ -255,7 +257,11 @@ pub fn affected(start: &Path, input: &[u8]) -> Result<Affected, CommandError> {
                 continue;
             }
             let loaded = manifests.get_mut(&ws.root.join(file));
-            if loaded.is_none() && !file.ends_with(MODULE_FILE) && !file.ends_with(WORKSPACE_FILE) {
+            // An unloaded file with a manifest name may be an ordinary test resource.
+            // Only a missing old path might represent a module we can no longer discover.
+            let removed_manifest =
+                change.after.as_ref() != Some(file) && (file.ends_with(MODULE_FILE) || file.ends_with(WORKSPACE_FILE));
+            if loaded.is_none() && !removed_manifest {
                 continue;
             }
             plan.owned.insert(file.clone());
@@ -359,6 +365,9 @@ mod tests {
         let tests = plan(root, json!([{"before":"core/src/test/scala/Deleted.scala"}]));
         assert_eq!(selected(&tests), ["core", "helpers"]);
         assert!(tests.targets["helpers@jvm-3"][0].contains("workspace:test"));
+        let resource = "core/src/test/resources/fixture/scpk.yaml";
+        let resource_edit = plan(root, json!([{"before":resource, "after":resource}]));
+        assert_eq!(selected(&resource_edit), ["core", "helpers"]);
         let main = plan(root, json!([{"after":"core/src/main/resources/x"}]));
         assert_eq!(selected(&main), ["api", "app", "core", "helpers"]);
         let moved = plan(root, json!([{"before":"api/src/main/scala/X.scala","after":"other/src/test/scala/X.scala"}]));
@@ -370,6 +379,34 @@ mod tests {
         assert!(generated.targets["app@jvm-3"][0].contains("generator code"));
         assert!(!plan(root, json!([{"after":"schema/ignored/a.txt"}])).fallback.is_empty());
         assert!(!root.join(LOCK_FILE).exists());
+    }
+
+    #[test]
+    fn test_settings_and_locked_classpaths_stay_in_scope() {
+        use scpk_model::lockfile::{Classpath, ClasspathEntry, LOCKFILE_VERSION};
+        let dir = fixture();
+        let root = dir.path();
+        let core = fs::read_to_string(root.join("core").join(MODULE_FILE)).unwrap();
+        let settings = plan(
+            root,
+            json!([{"before":"core/scpk.yaml","after":"core/scpk.yaml",
+            "previous": format!("{core}testWorkingDir: workspace\n")}]),
+        );
+        assert_eq!(selected(&settings), ["core", "helpers"]);
+
+        let ws = workspace::load(root).unwrap();
+        let mut lock = Lockfile { lockfile_version: LOCKFILE_VERSION, ..Default::default() };
+        for v in ws.variants() {
+            lock.variants.insert(v.id.clone(), Default::default());
+        }
+        let changes = json!([{"before":LOCK_FILE,"after":LOCK_FILE,"previous":lock.to_yaml()}]);
+        let cp = Classpath::plain([ClasspathEntry::Artifact("org:lib:2.0.0".into())]);
+        lock.variants.get_mut("core@jvm-3").unwrap().test_runtime_classpath = cp.clone();
+        lock.write(root).unwrap();
+        assert_eq!(selected(&plan(root, changes.clone())), ["core", "helpers"]);
+        lock.variants.get_mut("core@jvm-3").unwrap().compiler_plugins = cp;
+        lock.write(root).unwrap();
+        assert_eq!(selected(&plan(root, changes)), ["api", "app", "core", "helpers"]);
     }
 
     #[test]
