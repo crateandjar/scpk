@@ -2443,6 +2443,7 @@ fn daemon_protocol_and_top_snapshots() {
         .unwrap();
     assert!(running_json.status.success());
     let snap: Value = serde_json::from_slice(&running_json.stdout).unwrap();
+    crate::support::cli_contract("daemon-top/v1.json").validate(&snap).unwrap();
     assert_eq!(snap["daemons"].as_array().unwrap().len(), 1, "{snap:#}");
     let d0 = &snap["daemons"][0];
     assert_eq!(d0["state"], "running", "{snap:#}");

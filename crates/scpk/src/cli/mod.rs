@@ -262,7 +262,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
         }
         Command::Graph { format } => query::graph(&start, &cli.filter, cli.json, format),
         Command::Doctor => build::doctor(&start, cli.json),
-        Command::Worktree { action } => build::worktree(&start, cli.json, action),
+        Command::Worktree { action } => build::worktree(&start, &cli.filter, cli.json, action),
         Command::Add { dependencies, scope, catalog, variant, no_install, dry_run } => {
             deps::add(&start, cli.filter, cli.json, dependencies, scope, catalog, variant, no_install, dry_run)
         }

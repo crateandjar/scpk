@@ -39,7 +39,7 @@ fn output<T: JsonSchema>() -> Schema {
 }
 
 /// Paths relative to schema/api. Versions advance independently by contract.
-pub fn schemas() -> [(&'static str, Schema); 9] {
+pub fn schemas() -> [(&'static str, Schema); 12] {
     // Batch v1 has no envelope. Its version lives in the path; the CLI
     // rejects empty batches before resolving any requests.
     let mut batch = schemars::schema_for!(Vec<TargetedPin>);
@@ -47,6 +47,9 @@ pub fn schemas() -> [(&'static str, Schema); 9] {
     [
         ("candidates/v1.json", output::<CandidateReport>()),
         ("conflicts/v1.json", output::<crate::deps::ConflictReport>()),
+        ("daemon-top/v1.json", output::<crate::daemon::TopSnapshot>()),
+        ("worktree-ls/v1.json", output::<crate::worktree::Inventory>()),
+        ("worktree-seed/v1.json", output::<crate::worktree::SeedResult>()),
         ("repair/v1.json", output::<crate::deps::RepairReport>()),
         ("deps/v1.json", output::<Inventory>()),
         ("ide-model/v1.json", output::<crate::ide::Model>()),

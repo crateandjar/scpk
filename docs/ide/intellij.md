@@ -10,13 +10,25 @@ Build the plugin and CLI from the same checkout using the [plugin build instruct
 2. Open a trusted workspace root. For the first import, use a fresh checkout or unlink an existing BSP project.
 3. Open **View → Tool Windows → scpk**, choose **CLI…** and enter the absolute path to your matching scpk binary. Choose **Link project**. This can update the lock and download dependencies.
 
-IDEA indexes each module's [primary variant](#cross-built-modules-ide-primary). In **Workspace**, use **Locate file** to select its module or select a different variant to compile, run, test or package. Use **Settings** to trace shared values and **Compare** to inspect variant differences. Use **Save** for an editable run configuration. **Dependencies** shows incoming and outgoing workspace dependencies and indexed libraries. **Runtime** shows shared daemon metrics on demand.
+IDEA indexes each module's [primary variant](#cross-built-modules-ide-primary). In **Workspace**, use **Locate file** to select its module or select a different variant to compile, run, test or package. Use **Settings** to trace shared values and **Compare** to inspect variant differences. Use **Save** for an editable run configuration. **Dependencies** shows incoming and outgoing workspace dependencies and indexed libraries. **Runtime** monitors shared workers while visible.
 
 Use Go to Declaration on `workspace:*` and catalog values in linked YAML files. Changes to known manifests, includes and the lock participate in IDEA's reload tracking. Saved catalog changes and module additions trigger another sync. Use **Reload** to retry manually. **Frozen lock** prevents sync from updating the lock.
 
 Linking writes `.scpk/intellij-linked` after successful IDEA import. While the marker is present, terminal installs skip IDEA XML refresh and `scpk ide idea` refuses to generate files, even with `--force`. Existing XML files remain on disk. Choose **Unlink** before switching back to XML generation. If the plugin is unavailable, disable it and run `scpk ide unlink` in that checkout.
 
-### Explore dependencies
+### Runtime and worktrees
+
+Open **Runtime** in a trusted project. The top pane shows [shared daemon totals](/cli/daemon#read-only-snapshot) and the last 30 CPU, RSS and heap samples. Each line scales to its own peak. Sampling runs every five seconds while visible, shares a stream across windows using the same CLI and daemon environment, and backs off on errors. Closing the last visible tab drops its history. Worker totals can include other projects on this machine.
+
+Use **Refresh** to read the checkout inventory and [doctor](/cli/doctor) diagnostics. Select a worktree to see its path, recorded seed source and recent workers. A checkout with no visits still appears. **Reveal** opens it in your file manager. With Git enabled, use the native Git Worktrees action in the toolbar for switching and management.
+
+### Reuse compiler outputs
+
+In IDEA’s native worktree creation dialog, select **Reuse scpk build outputs** to copy portable outputs from the source checkout. This is off by default. The new location must already be trusted. If the checkbox is unavailable or you used another Git client, open and trust the destination, select the source sibling in **Runtime** and choose **Reuse outputs…**. Review the source and destination paths before confirming. IDEA must trust the source checkout too. The destination is always the opened workspace.
+
+Both routes use [worktree seed](/cli/worktree#existing-checkouts). Only reuse builds from trusted siblings. A busy or already-built checkout can still compile normally. Linking, the import marker and the IDE model belong to each checkout. If copied settings still point to the original checkout, use **Link project** in the new window.
+
+## Explore dependencies
 
 Select a variant and choose **Dependencies → Open graph**, or invoke **scpk Dependency Graph** from the source editor. Expand the tree with the arrow keys, search by name or choose **Used by** to follow reverse paths. Press Enter to open the declaration. **Affected tests** lists testable variants in the reverse dependency closure before you start a run.
 

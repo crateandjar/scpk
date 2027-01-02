@@ -1,6 +1,6 @@
 # scpk for IntelliJ IDEA
 
-This local preview pairs the plugin with the scpk binary from the same checkout. It targets IntelliJ IDEA 2026.3 (build 263). The tested pair is IDEA 2026.3.2 with the Scala plugin 2026.3.845. Enable Java, Scala, YAML and JSON support. Maven integration is optional.
+This local preview pairs the plugin with the scpk binary from the same checkout. It targets IntelliJ IDEA 2026.3 (build 263). The tested pair is IDEA 2026.3.2 with the Scala plugin 2026.3.845. Enable Java, Scala, YAML and JSON support. Maven and Git integrations are optional.
 
 ## Build and test
 
@@ -11,6 +11,7 @@ scripts/ensure-helpers.sh
 mise exec -- cargo build --locked -p scpk
 cd intellij
 ./gradlew test buildPlugin verifyPluginProjectConfiguration verifyPlugin
+./gradlew test -PwithoutGit --tests '*Runtime*'
 ```
 
 Gradle downloads IDEA 2026.3.2 and the Marketplace Scala plugin 2026.3.34 by default. To reuse local installations, set these variables before starting Gradle. Adjust both paths to your installation.
@@ -30,7 +31,7 @@ Use `./gradlew runIde` for a sandbox. The platform test imports a temporary copy
 4. Choose **Link project**. Select **Frozen lock** first to reject missing or stale locks. The initial sync can update the lock and download dependencies. If IDEA cannot match the JDK, choose a configured project SDK in Project Structure.
 5. Select a variant, then **Settings** to inspect its configuration. Select a setting to follow its source chain or use **Compare** to show two variants side by side. **Follow editor** tracks the indexed variant for the active file. Turn it off to pin the current selection. Choose a command and **Execute**, **Save** or **Copy**. Find Action and the editor context menu offer the same compile, test and run actions for the indexed variant. Saved configurations accept custom CLI arguments, environment variables and a project-relative working directory. Keep credentials out of shared run configurations.
 
-In **Dependencies**, choose **Open graph** to browse scoped workspace paths and locked artifacts. The graph also opens from the editor's scpk menu. Select **Updates** for on-demand checks and shared-pin previews. See [dependency workflows](../docs/ide/intellij.md#explore-dependencies). Runtime shows shared worker metrics on demand and opens IDEA's worktree UI when its action is present. Worker history can include other repositories. Open the native Git worktree view to see every checkout.
+In **Dependencies**, choose **Open graph** to browse scoped workspace paths and locked artifacts. The graph also opens from the editor's scpk menu. Select **Updates** for on-demand checks and shared-pin previews. See [dependency workflows](../docs/ide/intellij.md#explore-dependencies). Open **Runtime** for [shared worker history and Git worktrees](../docs/ide/intellij.md#runtime-and-worktrees). The optional Git module registers a build reuse checkbox in IDEA's creation dialog. **Reuse outputs…** also works after opening an existing trusted checkout.
 
 The plugin watches saved manifests, includes, module membership, version-specific source directories, test directories and the lock through IDEA’s virtual file system. Use **Reload** to retry an import or after external edits that IDEA has yet to detect. A failed resolution retains the last successful snapshot. Only the primary variant is indexed per module. Run other variants with scpk. Import uses cached source JARs and does not run generators.
 

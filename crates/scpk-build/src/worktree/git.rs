@@ -1,7 +1,7 @@
 //! Git CLI wrappers and `worktree list --porcelain` parsing.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 use super::{WorktreeError, canonical_clean};
 
@@ -20,12 +20,19 @@ pub(super) struct CapturedGit {
 }
 
 pub(super) fn run_git_capture(dir: &Path, args: &[std::ffi::OsString]) -> Result<CapturedGit, WorktreeError> {
-    let out = Command::new("git")
+    checked_output(git_raw(dir, args)?)
+}
+
+fn git_raw(dir: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> Result<Output, WorktreeError> {
+    Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(args)
         .output()
-        .map_err(|e| WorktreeError::Command(format!("failed to run `git`: {e}")))?;
+        .map_err(|e| WorktreeError::Command(format!("failed to run `git`: {e}")))
+}
+
+fn checked_output(out: Output) -> Result<CapturedGit, WorktreeError> {
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     if !out.status.success() {
@@ -48,13 +55,13 @@ pub(super) fn git_output(dir: &Path, args: &[&str]) -> Result<String, WorktreeEr
 
 pub(super) fn git_toplevel(dir: &Path) -> Result<PathBuf, WorktreeError> {
     let raw = git_output(dir, &["rev-parse", "--show-toplevel"])?;
-    let path = PathBuf::from(raw.trim());
+    let path = PathBuf::from(raw.strip_suffix('\n').unwrap_or(&raw));
     Ok(canonical_clean(&path).unwrap_or(path))
 }
 
 pub(super) fn git_common_dir(dir: &Path) -> Result<PathBuf, WorktreeError> {
     let raw = git_output(dir, &["rev-parse", "--git-common-dir"])?;
-    let p = PathBuf::from(raw.trim());
+    let p = PathBuf::from(raw.strip_suffix('\n').unwrap_or(&raw));
     let resolved = if p.is_absolute() { p } else { dir.join(p) };
     Ok(canonical_clean(&resolved).unwrap_or(resolved))
 }
@@ -69,15 +76,20 @@ pub(super) fn git_current_branch(dir: &Path) -> Option<String> {
 }
 
 pub(super) fn git_worktrees(dir: &Path) -> Result<Vec<GitWorktree>, WorktreeError> {
-    let raw = git_output(dir, &["worktree", "list", "--porcelain"])?;
-    Ok(parse_worktree_porcelain(&raw))
+    let mut out = git_raw(dir, &["worktree", "list", "--porcelain", "-z"])?;
+    // Older Git reports unsupported -z as a usage error. Preserve all other failures.
+    if out.status.code() == Some(129) {
+        out = git_raw(dir, &["worktree", "list", "--porcelain"])?;
+    }
+    Ok(parse_worktree_porcelain(&checked_output(out)?.stdout))
 }
 
 /// Parses `git worktree list --porcelain` output into structured entries.
 pub(super) fn parse_worktree_porcelain(text: &str) -> Vec<GitWorktree> {
     let mut out = Vec::new();
     let mut current: Option<GitWorktree> = None;
-    for line in text.lines() {
+    // With -z, even newlines and non-ASCII bytes in checkout paths are literal.
+    for line in text.split(if text.contains('\0') { '\0' } else { '\n' }) {
         if line.is_empty() {
             if let Some(wt) = current.take() {
                 out.push(wt);

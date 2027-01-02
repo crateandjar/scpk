@@ -229,6 +229,7 @@ pub mod daemon {
 
     #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase")]
+    #[derive(schemars::JsonSchema)]
     pub struct DaemonStatus {
         pub key: String,
         pub state: String,

@@ -37,6 +37,47 @@ pub(super) fn should_skip_entry(out: &Path, entry: &fs::DirEntry) -> bool {
 /// it into `dst_out` only after the entire tree copy succeeds, removing the staged directory on
 /// any failure so incomplete outputs are never left at `.scpk/out`.
 pub fn seed_out_dir(src_out: &Path, dst_out: &Path) -> Result<(SeedMode, usize), WorktreeError> {
+    clone_outputs(src_out, dst_out, false)
+}
+
+// An existing checkout can already have IDE state or its own package inventory.
+// Transfer only variant compiler products and the files that describe them.
+pub(super) fn portable_entry(out: &Path, path: &Path, kind: fs::FileType) -> bool {
+    use scpk_model::out_layout::VariantOut as V;
+    let Ok(rel) = path.strip_prefix(out) else { return false };
+    let mut parts = rel.iter();
+    let Some(id) = parts.next() else { return false };
+    if id.to_string_lossy().starts_with('.') {
+        return false;
+    }
+    let Some(name) = parts.next() else { return kind.is_dir() };
+    match name.to_str() {
+        // Resources below classes may legitimately use names reserved at the
+        // output root, including .lock and temporary-file prefixes.
+        Some(V::CLASSES_DIR | V::TEST_CLASSES_DIR) => true,
+        // worker_slot stores workspace-relative diagnostic and quick-fix paths.
+        // A failed build can leave diagnostics without a reusable fingerprint.
+        Some(V::DIAGNOSTICS_FILE | V::TEST_DIAGNOSTICS_FILE) => {
+            let test = name == V::TEST_DIAGNOSTICS_FILE;
+            (kind.is_file() || kind.is_symlink()) && V::from_dir(out.join(id)).fingerprint_for(test).is_file()
+        }
+        Some(
+            V::ANALYSIS_FILE
+            | V::TEST_ANALYSIS_FILE
+            | V::FINGERPRINT_FILE
+            | V::TEST_FINGERPRINT_FILE
+            | V::RESOURCES_MANIFEST_FILE
+            | V::TEST_RESOURCES_MANIFEST_FILE,
+        ) => kind.is_file() || kind.is_symlink(),
+        _ => false,
+    }
+}
+
+pub(super) fn clone_outputs(
+    src_out: &Path,
+    dst_out: &Path,
+    portable: bool,
+) -> Result<(SeedMode, usize), WorktreeError> {
     let parent = match dst_out.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
         Some(_) => Path::new("."),
@@ -52,7 +93,7 @@ pub fn seed_out_dir(src_out: &Path, dst_out: &Path) -> Result<(SeedMode, usize),
         .map_err(|e| WorktreeError::Command(format!("cannot create staging directory in {}: {e}", parent.display())))?;
 
     let mut stats = CloneStats::default();
-    if let Err(e) = clone_tree(src_out, src_out, staging.path(), &mut stats) {
+    if let Err(e) = clone_tree(src_out, src_out, staging.path(), &mut stats, portable) {
         drop(staging);
         let _ = fs::remove_dir(parent);
         return Err(e);
@@ -80,20 +121,27 @@ struct CloneStats {
     used_copy: bool,
 }
 
-fn clone_tree(out: &Path, src: &Path, dst: &Path, stats: &mut CloneStats) -> Result<(), WorktreeError> {
+fn clone_tree(out: &Path, src: &Path, dst: &Path, stats: &mut CloneStats, portable: bool) -> Result<(), WorktreeError> {
     let entries = fs::read_dir(src).map_err(|e| WorktreeError::Command(format!("reading {}: {e}", src.display())))?;
     for entry in entries {
         let entry = entry.map_err(|e| WorktreeError::Command(format!("reading {}: {e}", src.display())))?;
-        if should_skip_entry(out, &entry) {
-            continue;
-        }
         let src_path = entry.path();
         let dst_path = dst.join(entry.file_name());
         let ft = entry.file_type().map_err(|e| WorktreeError::Command(format!("stat {}: {e}", src_path.display())))?;
+        if portable {
+            if !portable_entry(out, &src_path, ft) {
+                continue;
+            }
+            if !ft.is_file() && !ft.is_dir() {
+                return Err(WorktreeError::Command(format!("non-portable compiler output {}", src_path.display())));
+            }
+        } else if should_skip_entry(out, &entry) {
+            continue;
+        }
         if ft.is_dir() {
             fs::create_dir_all(&dst_path)
                 .map_err(|e| WorktreeError::Command(format!("creating {}: {e}", dst_path.display())))?;
-            clone_tree(out, &src_path, &dst_path, stats)?;
+            clone_tree(out, &src_path, &dst_path, stats, portable)?;
         } else if ft.is_file() {
             let cow = clone_or_copy_file(&src_path, &dst_path).map_err(|e| {
                 WorktreeError::Command(format!("cloning {} to {}: {e}", src_path.display(), dst_path.display()))

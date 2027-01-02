@@ -240,6 +240,17 @@ fn worktree_add_cow_seeds_and_preserves_zinc_incremental_portability() {
     assert_eq!(PathBuf::from(add_doc["seed"]["source"].as_str().unwrap()), wt_a.canonicalize().unwrap(), "{add_doc:#}");
     assert!(!wt_b.join(".scpk/out/.lock").exists(), ".lock must not be copied");
 
+    // A checkout created by Git or IDEA can opt in after opening. Ensure Zinc can
+    // actually read the transferred analysis without the Rust fingerprint shortcut.
+    let external = base.path().join("external checkout");
+    git(&wt_a, &["worktree", "add", "--detach", external.to_str().unwrap()]);
+    let seeded = scpk_shared(&external).args(["--json", "worktree", "seed", "--from"]).arg(&wt_a).assert().success();
+    let report: Value = serde_json::from_slice(&seeded.get_output().stdout).unwrap();
+    assert_eq!(report["outcome"], "seeded", "{report}");
+    fs::remove_file(external.join(".scpk/out/app@jvm-3/fingerprint")).unwrap();
+    let (ok, compiled) = compile_json(scpk_shared(&external), &["app"]);
+    assert!(ok && compiled["tasks"].as_array().unwrap().iter().all(|t| t["compiledSources"] == 0), "{compiled}");
+
     // 3. Compile in worktree B WITHOUT changes: fast no-op (0 files compiled).
     let (ok, doc_b_noop) = compile_json(scpk_shared(&wt_b), &["app"]);
     assert!(ok, "worktree B no-op compile failed: {doc_b_noop:#}");
@@ -584,4 +595,134 @@ fn worktree_add_rolls_back_worktree_when_seeding_fails() {
     assert!(!wt_list.contains("rollback-branch"), "git worktree list should not keep rolled-back branch: {wt_list}");
     let branches = git(&wt_main, &["branch", "--list", "rollback-branch"]);
     assert!(branches.trim().is_empty(), "created branch should be cleaned up on rollback: {branches}");
+}
+
+#[test]
+fn daemon_top_reads_without_starting_or_cleaning_up() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("private");
+    let schema = support::cli_contract("daemon-top/v1.json");
+    for example in [
+        include_str!("../../../../schema/examples/daemon-shared.json"),
+        include_str!("../../../../schema/examples/daemon-empty.json"),
+        include_str!("../../../../schema/examples/daemon-unknown.json"),
+    ] {
+        schema.validate(&serde_json::from_str(example).unwrap()).unwrap();
+    }
+    let sample = || {
+        let output = scpk_plain(tmp.path(), &dir).args(["daemon", "top", "--once", "--json"]).assert().success();
+        let snapshot: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+        schema.validate(&snapshot).unwrap();
+        assert_eq!(snapshot["daemons"], serde_json::json!([]));
+        assert_eq!(snapshot["sharedSupported"], scpk_jvm::daemon::SUPPORTED);
+    };
+    sample();
+    assert!(!dir.exists());
+    fs::create_dir(&dir).unwrap();
+    let stale = dir.join("0123456789abcdef.json");
+    fs::write(&stale, "{}").unwrap();
+    sample();
+    assert_eq!(fs::read_to_string(stale).unwrap(), "{}");
+}
+
+#[test]
+fn explicit_seed_preserves_checkout_state_and_refuses_foreign_or_busy_sources() {
+    if !has_git() {
+        return;
+    }
+    let daemon = PrivateDaemon::new();
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source");
+    let target = tmp.path().join("detached sibling");
+    let other = tmp.path().join("other");
+    for path in [&source, &other] {
+        fs::create_dir_all(path.join("nested")).unwrap();
+        fs::write(path.join("nested/scpk.yaml"), "name: lib\nscala: none\n").unwrap();
+        fs::write(path.join(".gitignore"), ".scpk/\n").unwrap();
+        init_git_repo(path);
+    }
+    git(&source, &["worktree", "add", "--detach", target.to_str().unwrap()]);
+    let root = target.join("nested");
+    let run = |args: &[&str]| {
+        let cmd = scpk_plain(&root, daemon.path()).args(["--json", "worktree"]).args(args).assert().success();
+        let json: Value = serde_json::from_slice(&cmd.get_output().stdout).unwrap();
+        if args[0] == "seed" && json["outcome"] != "seeded" {
+            assert!(json["seed"].get("source").is_none(), "{json}");
+        }
+        support::cli_contract(if args[0] == "ls" { "worktree-ls/v1.json" } else { "worktree-seed/v1.json" })
+            .validate(&json)
+            .unwrap();
+        json
+    };
+    let list = run(&["ls"]);
+    assert_eq!(list["worktrees"].as_array().unwrap().len(), 2);
+    assert!(!root.join(".scpk").exists());
+    for action in ["ls", "seed"] {
+        scpk_plain(&root, daemon.path()).args(["--json", "-F", "lib", "worktree", action]).assert().code(2);
+    }
+    for bad in [&other, &target, &source.join("nested")] {
+        scpk_plain(&root, daemon.path()).args(["--json", "worktree", "seed", "--from"]).arg(bad).assert().code(2);
+    }
+    fs::create_dir(root.join("child")).unwrap();
+    scpk_plain(&root.join("child"), daemon.path()).args(["worktree", "seed", "--require-root"]).assert().code(2);
+    assert!(!root.join(".scpk").exists());
+    assert_eq!(run(&["seed"])["outcome"], "noOutputs");
+    assert_eq!(run(&["seed", "--from", source.to_str().unwrap()])["outcome"], "noOutputs");
+    let src = source.join("nested");
+    let variant = src.join(".scpk/out/lib@jvm");
+    fs::create_dir_all(variant.join("classes")).unwrap();
+    fs::write(variant.join("classes/A.class"), "A").unwrap();
+    fs::write(variant.join("analysis.zip"), "analysis").unwrap();
+    fs::write(variant.join("local.info"), "omit").unwrap();
+    let warnings = br#"[{"file":"src/main/A.java","severity":"warning","message":"deprecated"}]"#;
+    fs::write(variant.join("fingerprint"), "input").unwrap();
+    fs::write(variant.join("fingerprint.diagnostics.json"), warnings).unwrap();
+    fs::write(variant.join("test-fingerprint.diagnostics.json"), "failed").unwrap();
+    fs::write(variant.join("classes/.lock"), "resource").unwrap();
+    fs::write(src.join(".scpk/intellij-linked"), "old").unwrap();
+    fs::write(root.join(".scpk/intellij-linked"), "keep").unwrap();
+    let args = ["seed", "--from", source.to_str().unwrap()];
+    let lock = scpk_build::compile::workspace_lock(&src).unwrap();
+    assert_eq!(run(&args)["outcome"], "sourceBusy");
+    drop(lock);
+    let lock = scpk_build::compile::workspace_lock(&root).unwrap();
+    assert_eq!(run(&args)["outcome"], "destinationBusy");
+    drop(lock);
+    #[cfg(unix)]
+    {
+        let link = variant.join("classes/unsafe");
+        std::os::unix::fs::symlink("/not-portable", &link).unwrap();
+        scpk_plain(&root, daemon.path()).args(["--json", "worktree", "seed", "--from"]).arg(&source).assert().code(1);
+        assert!(!root.join(".scpk/out/lib@jvm").exists());
+        assert_eq!(run(&["seed"])["outcome"], "noOutputs");
+        fs::remove_file(link).unwrap();
+    }
+    let result = run(&["seed"]);
+    assert_eq!(result["outcome"], "seeded", "{result}");
+    assert_eq!(result["seed"]["files"], 5);
+    let dest = root.join(".scpk/out/lib@jvm");
+    assert_eq!(fs::read(dest.join("analysis.zip")).unwrap(), b"analysis");
+    assert!(!dest.join("local.info").exists());
+    assert_eq!(fs::read(dest.join("fingerprint.diagnostics.json")).unwrap(), warnings);
+    assert!(!dest.join("test-fingerprint.diagnostics.json").exists());
+    assert_eq!(fs::read(dest.join("classes/.lock")).unwrap(), b"resource");
+    assert_eq!(fs::read(root.join(".scpk/intellij-linked")).unwrap(), b"keep");
+    fs::write(dest.join("classes/A.class"), "my build").unwrap();
+    assert_eq!(run(&args)["outcome"], "alreadyBuilt");
+    assert_eq!(fs::read(dest.join("classes/A.class")).unwrap(), b"my build");
+    let listing = scpk_plain(&root, daemon.path()).args(["worktree", "ls"]).assert().success();
+    let text = String::from_utf8_lossy(&listing.get_output().stdout);
+    assert!(
+        text.contains(result["seed"]["source"].as_str().unwrap())
+            && text.contains(result["seed"]["mode"].as_str().unwrap()),
+        "{text}"
+    );
+    let list = run(&["ls"]);
+    assert!(
+        list["worktrees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|wt| wt["branch"].is_null() && wt["seededFrom"] == result["seed"]["source"])
+    );
 }

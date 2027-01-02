@@ -1,10 +1,8 @@
 package dev.scpk.idea
 
-import com.google.gson.JsonParser
 import com.intellij.execution.process.CapturingProcessHandler
 import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
@@ -62,7 +60,7 @@ internal class Browser(private val project: Project, private val base: Path) :
     private val search = JBTextField().apply { emptyText.text = "Filter modules and variants" }
     private val tree = Tree().apply { isRootVisible = false; showsRootHandles = true }
     private val details = output()
-    private val runtime = output()
+    private val runtime = RuntimePanel(project, base)
     private val dependencies = output()
     private val updates = Updates(project)
     private val compatibility = Compatibility(project)
@@ -127,15 +125,7 @@ internal class Browser(private val project: Project, private val base: Path) :
             add(row(explore, refreshDeps), BorderLayout.NORTH)
             add(JBScrollPane(dependencies))
         })
-        val worktrees = button("Git worktrees") {
-            val manager = ActionManager.getInstance()
-            manager.getAction("Git.Show.WorkingTrees")?.let { manager.tryToExecute(it, null, this, null, true) }
-        }
-        worktrees.isVisible = ActionManager.getInstance().getAction("Git.Show.WorkingTrees") != null
-        tabs.addTab("Runtime", JPanel(BorderLayout()).apply {
-            add(row(button("Refresh") { sample() }, worktrees), BorderLayout.NORTH)
-            add(JBScrollPane(runtime))
-        })
+        tabs.addTab("Runtime", runtime)
         tabs.addTab("Updates", updates)
         tabs.addTab("Compatibility", compatibility)
         session.listeners.add(compatibility.listener)
@@ -144,7 +134,6 @@ internal class Browser(private val project: Project, private val base: Path) :
         session.listeners.add(updates.listener)
         session.listeners.add(updateControls)
         workspace.subscribers.add(updates.listener)
-        tabs.addChangeListener { if (tabs.selectedIndex == 2) sample() }
         add(tabs)
         search.document.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(event: DocumentEvent) = rebuildTree()
@@ -199,6 +188,7 @@ internal class Browser(private val project: Project, private val base: Path) :
     }
 
     private fun render() {
+        runtime.bind()
         updateControls()
         link.isEnabled = !session.applying
         link.text = if (workspace.busy) "Cancel" else if (linked) "Reload" else "Link project"
@@ -357,28 +347,6 @@ internal class Browser(private val project: Project, private val base: Path) :
         }
     }
 
-    private fun sample() {
-        query(listOf("daemon", "top", "--once"), runtime::setText) {
-            val workers = JsonParser.parseString(it).asJsonObject["daemons"].asJsonArray
-            runtime.text = buildString {
-                appendLine("Shared workers")
-                if (workers.size() == 0) appendLine("No running daemons")
-                for (item in workers) {
-                    val worker = item.asJsonObject
-                    fun field(name: String) = worker[name]?.takeUnless { v -> v.isJsonNull }?.asString ?: "—"
-                    fun mib(name: String, divisor: Long) = field(name).toLongOrNull()?.let { size -> "${size / divisor} MiB" } ?: "—"
-                    appendLine("\n${field("key")}  ·  ${field("state")}")
-                    appendLine("CPU %  ${field("cpuPercent")}    RSS  ${mib("workerRssKb", 1024)}")
-                    appendLine("Heap  ${mib("heapUsedBytes", 1048576)} / ${mib("heapMaxBytes", 1048576)}")
-                    appendLine("Active  ${field("activeRequests")}    Clients  ${field("clients")}")
-                    appendLine("Idle (s)  ${field("idleSeconds")}    Uptime (s)  ${field("uptimeSeconds")}")
-                    appendLine("Recent workspaces  ${worker["workspaces"]?.asJsonArray?.size() ?: 0}")
-                    worker["workspaces"]?.asJsonArray?.forEach { path -> appendLine(path.asString) }
-                }
-            }
-        }
-    }
-
     private fun query(args: List<String>, failed: (String) -> Unit, done: (String) -> Unit) {
         val app = ApplicationManager.getApplication()
         app.executeOnPooledThread {
@@ -407,6 +375,7 @@ internal class Browser(private val project: Project, private val base: Path) :
     }
 
     override fun dispose() {
+        runtime.dispose()
         workspace.subscribers.remove(compatibility.listener)
         session.listeners.remove(compatibility.listener)
         closed = true
