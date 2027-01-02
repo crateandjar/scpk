@@ -169,7 +169,7 @@ The optional `dev.scpk.idea.git` content module registers the creation checkbox 
 | **Test changelist…** (#317) | IDEA supplies paths and before revisions. The import snapshot lacks historical edges and generator input patterns, so [`scpk ide affected`](../docs/cli/ide.md#preview-affected-tests) expands both graphs and returns exact variant IDs with reasons. Unknown ownership or an unavailable baseline selects the full suite for confirmation. |
 | **Compare with worktree** | Show how a branch changed the effective settings, classpaths and selected versions of one target. Use offline snapshots from trusted checkouts. Highlight stale locks and leave both trees untouched. |
 | **Why did this rebuild?** on a completed task | Have Rust report which [fingerprint inputs](../docs/guide/build-and-test.md) changed, which upstream task triggered the rebuild or which output was missing. Link to the source, dependency or generator. Measure the storage cost before retaining detailed history. |
-| **Extract shared test helpers** on a `workspace:test` edge | Preview [`scpk convert testkit`](../docs/cli/convert.md) and show affected files and consumers. Require explicit confirmation for moves and surface rollback conflicts. |
+| **Extract shared test helpers…** (#320) | On a `workspace:test` edge, [preview the conversion](../docs/cli/convert.md#confirm-a-testkit-plan) for all consumers. Match declarations against the imported graph. Confirm the CLI plan digest again under the install lock before writing. Report any rollback conflicts and reload. |
 
 ## Verification and first changes
 

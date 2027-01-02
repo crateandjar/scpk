@@ -36,10 +36,17 @@ pub(super) fn convert(start: &Path, filter: &[String], json: bool, to: ConvertTa
             }
             Ok(())
         }
-        ConvertTarget::Testkit { module, name, module_dir, files, all, dry_run, no_install } => {
+        ConvertTarget::Testkit { module, name, module_dir, files, all, dry_run, expect_plan, no_install } => {
             super::reject_filter(filter, "convert testkit")?;
-            let extraction =
-                scpk_api::deps::ExtractTestkitOptions { module, name, dir: module_dir, files, all, dry_run };
+            let extraction = scpk_api::deps::ExtractTestkitOptions {
+                module,
+                name,
+                dir: module_dir,
+                files,
+                all,
+                dry_run,
+                expect_plan,
+            };
             let request = scpk_api::deps::TestkitRequest { extraction, no_install };
             let report = scpk_api::deps::convert_testkit(start, &request)?;
             if json {

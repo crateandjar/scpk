@@ -603,6 +603,9 @@ pub(super) enum ConvertTarget {
         /// Show planned changes without creating, moving, or rewriting any files.
         #[arg(long)]
         dry_run: bool,
+        /// Apply only if the plan still matches the planDigest from a JSON dry run.
+        #[arg(long, value_name = "DIGEST", conflicts_with = "dry_run")]
+        expect_plan: Option<String>,
         /// Edit manifests and move files without running `scpk install`.
         #[arg(long)]
         no_install: bool,

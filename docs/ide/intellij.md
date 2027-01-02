@@ -68,6 +68,14 @@ Check the requesting paths separately. A version warning alone cannot establish 
 
 A changed lock, missing files or multiple definitions prevent reliable attribution. Reload and reproduce with the same classpath. For a class that failed to initialize, look for the original initializer exception. A scan can miss inherited methods, reflective calls or changes in class loading.
 
+### Extract shared test helpers
+
+Save all files. In **Dependencies → Open graph → Workspace**, select a dependency marked **→ tests** (`workspace:test`) and choose **Extract shared test helpers…**. The action also works in the **Used by** view. It extracts from the module that provides the helpers and rewrites its consumers across the workspace.
+
+Review the new module, file moves, files kept in place, downstream YAML changes and warnings. [`scpk convert testkit`](/cli/convert#confirm-a-testkit-plan) uses naming and framework heuristics to keep concrete suites in their original module. Custom test frameworks can escape detection. Cancel if the selection looks wrong. Use the CLI's `--file` option for a manual selection.
+
+Choose **Move files and install** to confirm. The plugin rechecks the preview, then scpk verifies the plan under the install lock before moving files. IDEA reloads the workspace after the attempt. If validation or installation fails, scpk attempts to undo the edits. Review any [rollback conflicts](/guide/dependencies#rollback) before retrying. Extraction requires a current lock, Frozen lock turned off and directly editable test dependencies.
+
 ### Test a changelist
 
 Save your files and open **scpk → Dependencies → Test changelist…**. Pick an IDEA changelist or **Unversioned files**. The preview shows the exact command, the changed paths and a reason for each test target. It labels variants IDEA doesn't index. For example, editing a cross-built library's tests includes its other Scala versions and consumers of its test outputs (`workspace:test`). Ordinary library consumers are unaffected by that edit.

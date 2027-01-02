@@ -11,10 +11,12 @@ use serde::Serialize;
 
 use crate::convert::{ConvertError, Move};
 use crate::import::render::render_module_yaml_with_header;
+use scpk_fs::fs_util::{sha256_file, sha256_hex};
 use scpk_fs::journal::Writer;
 use scpk_model::config::{DepSpec, MODULE_FILE, ModuleFile, WORKSPACE_FILE};
 use scpk_model::diag::slash_path;
 use scpk_model::graph::Graph;
+use scpk_model::lockfile::LOCK_FILE;
 use scpk_model::version::{Ver, VersionSpec};
 use scpk_model::workspace::{self, Module, Scope, Workspace, valid_module_name};
 use scpk_model::yaml_edit;
@@ -33,6 +35,16 @@ pub struct ExtractTestkitOptions {
     pub all: bool,
     /// Show the extraction plan without writing or moving any files.
     pub dry_run: bool,
+    /// Optional guard from a prior dry run, checked before the first write.
+    pub expect_plan: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TestkitRewrite {
+    pub module: String,
+    pub file: String,
+    /// Original declaration path including the source module key.
+    pub keys: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -49,6 +61,9 @@ pub struct ExtractTestkitReport {
     pub created: Vec<String>,
     pub updated: Vec<String>,
     pub rewritten_dependents: Vec<String>,
+    pub declaration_rewrites: Vec<TestkitRewrite>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan_digest: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }
@@ -111,7 +126,16 @@ pub fn extract_testkit_staged(start: &Path, opts: &ExtractTestkitOptions) -> Res
         )));
     }
 
-    let ws = workspace::load(&root).map_err(ConvertError::Project)?;
+    // Bind an interactive confirmation to the inputs consumed by this plan. In a
+    // guarded apply the caller already holds the install lock, including after a wait.
+    let guard_plan = opts.dry_run || opts.expect_plan.is_some();
+    let mut inputs = BTreeMap::new();
+    let ws = workspace::load_recording(&root, |path, text| {
+        if guard_plan {
+            inputs.insert(slash_path(path), sha256_hex(text.as_bytes()));
+        }
+    })
+    .map_err(ConvertError::Project)?;
     let _graph = Graph::build(&ws).map_err(ConvertError::Project)?;
 
     let source_mod = ws.module(&opts.module).ok_or_else(|| {
@@ -175,6 +199,18 @@ pub fn extract_testkit_staged(start: &Path, opts: &ExtractTestkitOptions) -> Res
     }
 
     let assets = collect_test_assets(&root, source_mod, &testkit_dir)?;
+    if guard_plan {
+        for file in assets.iter().map(|asset| asset.rel_src.as_str()).chain([LOCK_FILE]) {
+            let path = root.join(file);
+            match sha256_file(&path) {
+                Ok(digest) => {
+                    inputs.insert(slash_path(&path), digest);
+                }
+                Err(e) if file == LOCK_FILE && e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(ConvertError::Io(format!("cannot read {file}: {e}"))),
+            }
+        }
+    }
     let selected_indices = select_assets(&root, source_mod, &assets, &dependents, opts, &mut warnings)?;
 
     let mut files_moved: Vec<Move> = Vec::new();
@@ -218,6 +254,7 @@ pub fn extract_testkit_staged(start: &Path, opts: &ExtractTestkitOptions) -> Res
 
     // Plan edits to every downstream dependent's `scpk.yaml`.
     let mut dependent_edits: Vec<(PathBuf, String, String)> = Vec::new();
+    let mut declaration_rewrites = Vec::new();
     let mut rewritten_dependents: Vec<String> = Vec::new();
     for (dep_mod, rel, text, parsed) in &dependents {
         if testkit_name == "bundles"
@@ -231,8 +268,14 @@ pub fn extract_testkit_staged(start: &Path, opts: &ExtractTestkitOptions) -> Res
                 rel.display()
             )));
         }
-        let updated = rewrite_dependent_manifest(text, parsed, &source_mod.name, &testkit_name)
-            .map_err(|e| ConvertError::Io(format!("cannot update {}: {e}", rel.display())))?;
+        let updated = rewrite_dependent_manifest(text, parsed, &source_mod.name, &testkit_name, |keys| {
+            declaration_rewrites.push(TestkitRewrite {
+                module: dep_mod.name.clone(),
+                file: slash_path(rel),
+                keys: keys.iter().map(|key| key.to_string()).collect(),
+            });
+        })
+        .map_err(|e| ConvertError::Io(format!("cannot update {}: {e}", rel.display())))?;
         if updated != *text {
             dependent_edits.push((rel.clone(), updated, dep_mod.name.clone()));
             rewritten_dependents.push(dep_mod.name.clone());
@@ -251,32 +294,41 @@ pub fn extract_testkit_staged(start: &Path, opts: &ExtractTestkitOptions) -> Res
         updated.push(slash_path(rel));
     }
 
+    let mut report = ExtractTestkitReport {
+        root: root.clone(),
+        dry_run: true,
+        source_module: source_mod.name.clone(),
+        testkit_module: testkit_name,
+        testkit_dir,
+        files_moved,
+        files_kept,
+        created,
+        updated,
+        rewritten_dependents,
+        declaration_rewrites,
+        plan_digest: None,
+        warnings,
+    };
+    if guard_plan {
+        let evidence = serde_json::to_vec(&(&report, inputs, &testkit_yaml, &ws_edit, &source_edit, &dependent_edits))
+            .map_err(|e| ConvertError::Io(format!("cannot fingerprint testkit plan: {e}")))?;
+        let digest = sha256_hex(&evidence);
+        if opts.expect_plan.as_ref().is_some_and(|expected| expected != &digest) {
+            return Err(ConvertError::Usage(
+                "testkit plan changed. Preview the conversion again before applying it.".into(),
+            ));
+        }
+        report.plan_digest = Some(digest);
+    }
     if opts.dry_run {
-        return Ok(StagedTestkit {
-            report: ExtractTestkitReport {
-                root,
-                dry_run: true,
-                source_module: source_mod.name.clone(),
-                testkit_module: testkit_name,
-                testkit_dir,
-                files_moved,
-                files_kept,
-                created,
-                updated,
-                rewritten_dependents,
-                warnings,
-            },
-            workspace: None,
-            writer: Writer::default(),
-            prune_dir: None,
-        });
+        return Ok(StagedTestkit { report, workspace: None, writer: Writer::default(), prune_dir: None });
     }
 
     // Apply all file writes and moves under a rollback-capable journal.
     let mut w = Writer::default();
     let apply_res = (|| -> Result<(Workspace, Graph), ConvertError> {
         w.write(&root.join(&testkit_manifest_rel), &testkit_yaml)?;
-        for mv in &files_moved {
+        for mv in &report.files_moved {
             let from_abs = root.join(&mv.from);
             let to_abs = root.join(&mv.to);
             if let Some(parent) = to_abs.parent() {
@@ -302,24 +354,8 @@ pub fn extract_testkit_staged(start: &Path, opts: &ExtractTestkitOptions) -> Res
 
     let prune_dir = root.join(&source_mod.dir).join("src/test");
 
-    Ok(StagedTestkit {
-        report: ExtractTestkitReport {
-            root,
-            dry_run: false,
-            source_module: source_mod.name.clone(),
-            testkit_module: testkit_name,
-            testkit_dir,
-            files_moved,
-            files_kept,
-            created,
-            updated,
-            rewritten_dependents,
-            warnings,
-        },
-        workspace: Some((loaded, loaded_graph)),
-        writer: w,
-        prune_dir: Some(prune_dir),
-    })
+    report.dry_run = false;
+    Ok(StagedTestkit { report, workspace: Some((loaded, loaded_graph)), writer: w, prune_dir: Some(prune_dir) })
 }
 
 fn first_workspace_test_dep(mf: &ModuleFile) -> Option<String> {
@@ -638,55 +674,86 @@ fn select_assets(
     Ok(selected)
 }
 
+const SUITE_TYPES: &[&str] = &[
+    "munit.FunSuite",
+    "munit.CatsEffectSuite",
+    "munit.DisciplineSuite",
+    "org.scalatest.FunSuite",
+    "org.scalatest.FunSpec",
+    "org.scalatest.FlatSpec",
+    "org.scalatest.WordSpec",
+    "org.scalatest.flatspec.AnyFlatSpec",
+    "org.scalatest.funspec.AnyFunSpec",
+    "org.scalatest.wordspec.AnyWordSpec",
+    "org.scalatest.freespec.AnyFreeSpec",
+    "org.scalatest.funsuite.AnyFunSuite",
+    "org.scalatest.propspec.AnyPropSpec",
+    "org.scalatest.featurespec.AnyFeatureSpec",
+    "org.specs2.Specification",
+    "org.specs2.mutable.Specification",
+    "zio.test.ZIOSpecDefault",
+    "zio.test.ZIOSpec",
+    "junit.framework.TestSuite",
+    "utest.TestSuite",
+    "hedgehog.runner.Properties",
+    "org.scalacheck.Properties",
+    "weaver.SimpleIOSuite",
+];
+
+// A short parent name such as Properties is ambiguous. Only infer a suite
+// from a known owner. Preserve the naming heuristic for unfamiliar test frameworks.
+fn framework_suite(parent: &str, code: &str) -> Option<bool> {
+    let parent = parent.trim_start_matches("_root_.").split(['(', '[', '{', ':', '<']).next()?;
+    let base = parent.rsplit('.').next()?;
+    if !SUITE_TYPES.iter().any(|suite| suite.rsplit('.').next() == Some(base)) {
+        return None;
+    }
+    let classify = |qualified: &str| match qualified {
+        "java.util.Properties" => Some(false),
+        name if SUITE_TYPES.contains(&name) => Some(true),
+        _ => None,
+    };
+    if parent.contains('.') {
+        return classify(parent);
+    }
+    for line in code.lines() {
+        let Some(import) = line.trim().strip_prefix("import ") else { continue };
+        let import = import.trim_end_matches(';').trim_start_matches("_root_.");
+        if let Some((package, names)) = import.split_once(".{") {
+            if names.trim_end_matches('}').split(',').any(|item| item.trim() == base) {
+                return classify(&format!("{package}.{base}"));
+            }
+        } else if import.rsplit('.').next() == Some(base) {
+            return classify(import);
+        }
+    }
+    None
+}
+
 fn analyze_source(path: &str, kind: &AssetKind, text: String) -> FileSummary {
     let mut symbols = Vec::new();
     let mut has_concrete_suite_decl = false;
     let mut has_suite_marker = false;
     let base_name = Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let suite_filename = base_name.ends_with("Suite")
-        || base_name.ends_with("Spec")
-        || base_name.ends_with("Test")
-        || base_name.ends_with("Tests")
-        || base_name.ends_with("Properties")
-        || base_name.ends_with("Check");
+    let suite_name = |name: &str| {
+        ["Suite", "Spec", "Test", "Tests", "Properties", "Check"].iter().any(|suffix| name.ends_with(suffix))
+    };
+    let suite_filename = suite_name(base_name);
 
-    const SUITE_BASES: &[&str] = &[
-        "FunSuite",
-        "CatsEffectSuite",
-        "DisciplineSuite",
-        "AnyFlatSpec",
-        "AnyFunSpec",
-        "AnyWordSpec",
-        "AnyFreeSpec",
-        "AnyFunSuite",
-        "AnyPropSpec",
-        "AnyFeatureSpec",
-        "Specification",
-        "ZIOSpecDefault",
-        "ZIOSpec",
-        "TestSuite",
-        "Properties",
-        "SimpleIOSuite",
-        "FunSpec",
-        "FlatSpec",
-        "WordSpec",
-        "BaseSuite",
-    ];
-
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("//") || trimmed.starts_with('*') || trimmed.starts_with("/*") {
-            continue;
-        }
+    let code = strip_comments_and_strings(&text);
+    let mut lines = code.lines().map(str::trim).filter(|line| !line.is_empty()).peekable();
+    let mentions_base = |line: &str| {
+        contains_ident(line, "BaseSuite")
+            || SUITE_TYPES.iter().any(|suite| contains_ident(line, suite.rsplit('.').next().unwrap()))
+    };
+    while let Some(trimmed) = lines.next() {
         if trimmed.contains("@Test") {
             has_suite_marker = true;
             if *kind == AssetKind::JavaSource {
                 has_concrete_suite_decl = true;
             }
         }
-        if SUITE_BASES.iter().any(|b| contains_ident(trimmed, b)) {
-            has_suite_marker = true;
-        }
+        has_suite_marker |= mentions_base(trimmed);
         let words: Vec<&str> = trimmed.split_whitespace().collect();
         let mut is_abstract = false;
         let mut is_sealed = false;
@@ -721,15 +788,19 @@ fn analyze_source(path: &str, kind: &AssetKind, text: String) -> FileSummary {
             if !name.is_empty() && !symbols.contains(&name) {
                 symbols.push(name.clone());
             }
+            // A concrete suite can have an unconventional name, and Scala
+            // declarations commonly wrap before or after `extends`.
+            let mut parent =
+                words[i + 2..].iter().copied().chain(lines.peek().copied().unwrap_or("").split_whitespace());
+            let inherits_suite = if parent.next() == Some("extends") {
+                parent.next().and_then(|base| framework_suite(base, &code))
+            } else {
+                None
+            };
             if matches!(kw, "class" | "object")
                 && !is_abstract
                 && !is_sealed
-                && (name.ends_with("Suite")
-                    || name.ends_with("Spec")
-                    || name.ends_with("Test")
-                    || name.ends_with("Tests")
-                    || name.ends_with("Properties")
-                    || name.ends_with("Check"))
+                && inherits_suite.unwrap_or_else(|| suite_name(&name))
             {
                 has_concrete_suite_decl = true;
             }
@@ -988,10 +1059,12 @@ fn rewrite_dependent_manifest(
     parsed: &ModuleFile,
     source_name: &str,
     testkit_name: &str,
+    mut record: impl FnMut(&[&str]),
 ) -> Result<String, yaml_edit::EditError> {
     let mut text = original.to_string();
     let is_test_ref = |spec: &DepSpec| matches!(spec.version().and_then(|v| VersionSpec::parse(v.as_str()).ok()), Some(VersionSpec::Workspace { range }) if range == "test");
     if parsed.test_dependencies.get(source_name).is_some_and(is_test_ref) {
+        record(&["testDependencies", source_name]);
         if let Some(next) = yaml_edit::remove_entry(&text, &["testDependencies"], source_name)? {
             text = next;
         }
@@ -999,6 +1072,7 @@ fn rewrite_dependent_manifest(
     }
     for (sel, overlay) in &parsed.variants {
         if overlay.test_dependencies.get(source_name).is_some_and(is_test_ref) {
+            record(&["variants", sel, "testDependencies", source_name]);
             if let Some(next) = yaml_edit::remove_entry(&text, &["variants", sel, "testDependencies"], source_name)? {
                 text = next;
             }
@@ -1140,6 +1214,47 @@ variants:
         );
         assert!(suite.is_concrete_suite);
         assert_eq!(suite.symbols, vec!["CoreSuite"]);
+
+        for declaration in [
+            "class Billing extends munit.FunSuite",
+            "final class Billing\n  extends munit.FunSuite",
+            "class Billing extends\n  munit.FunSuite",
+            "import munit.FunSuite\nclass Billing extends FunSuite",
+            "import org.scalacheck.{Prop, Properties}\nobject Billing extends Properties(\"billing\")",
+            "object Billing extends org.scalacheck.Properties(\"billing\")",
+        ] {
+            let suite = analyze_source("Billing.scala", &AssetKind::ScalaSource, declaration.into());
+            assert!(suite.is_concrete_suite, "{declaration}");
+        }
+    }
+
+    #[test]
+    fn keep_named_suites_even_with_unrecognized_framework_owners() {
+        for declaration in [
+            "object FooTests extends utest.TestSuite",
+            "import utest.TestSuite\nobject FooTests extends TestSuite",
+            "object FooTests extends hedgehog.runner.Properties",
+            "class FooTests extends example.TestSuite",
+            "import example.{TestSuite, Helper}\nclass FooTests extends TestSuite",
+        ] {
+            let suite = analyze_source("FooTests.scala", &AssetKind::ScalaSource, declaration.into());
+            assert!(suite.is_concrete_suite, "{declaration}");
+        }
+    }
+
+    #[test]
+    fn ambiguous_parent_names_do_not_make_helpers_concrete_suites() {
+        for declaration in [
+            "class TestConfig extends java.util.Properties",
+            "class TestProperties extends java.util.Properties",
+            "import java.util.Properties\nclass TestConfig extends Properties",
+            "object Fixtures extends Specification",
+            "class Fixtures extends example.TestSuite",
+            "import org.scalacheck.Properties\nclass TestConfig extends java.util.Properties",
+        ] {
+            let helper = analyze_source("Fixtures.scala", &AssetKind::ScalaSource, declaration.into());
+            assert!(!helper.is_concrete_suite, "{declaration}");
+        }
     }
 
     #[test]
@@ -1197,6 +1312,11 @@ variants:
         )
         .unwrap();
         fs::write(
+            root.join("modules/core/src/test/scala/ex/TestConfig.scala"),
+            "package ex\nclass TestConfig extends java.util.Properties\n",
+        )
+        .unwrap();
+        fs::write(
             root.join("modules/core/src/test/scala/ex/TransitiveUtil.scala"),
             "package ex\nobject TransitiveUtil { val n = 1 }\n",
         )
@@ -1243,6 +1363,7 @@ variants:
         assert!(root.join("modules/core-testkit/src/main/scala/ex/TestHelper.scala").is_file());
         assert!(root.join("modules/core-testkit/src/main/scala/ex/HelperUsingUtil.scala").is_file());
         assert!(root.join("modules/core-testkit/src/main/scala/ex/TransitiveUtil.scala").is_file());
+        assert!(root.join("modules/core-testkit/src/main/scala/ex/TestConfig.scala").is_file());
         assert!(root.join("modules/core/src/test/scala/ex/CoreSuite.scala").is_file());
         assert!(!root.join("modules/core/src/test/scala/ex/TestHelper.scala").exists());
 
