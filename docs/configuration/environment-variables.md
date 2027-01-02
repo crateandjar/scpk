@@ -8,7 +8,7 @@
 | `SCPK_CACHE_DIR` | Override root directory for scpk's own caches (`helpers/`, `aot/`, `daemons/`; default `<cache>/scpk`). Overridden per subdirectory by `SCPK_AOT_DIR` and `SCPK_DAEMON_DIR` |
 | `SCPK_JAVA` | Explicit `java` executable path (highest priority; overrides `SCPK_JAVA_HOME`, `JAVA_HOME`, `PATH`) |
 | `SCPK_JAVA_HOME` | Explicit JDK home directory (checked before `JAVA_HOME` and `PATH`) |
-| `SCPK_PIPELINING` | Set to `1` to enable [Scala JVM pipelining](/guide/build-and-test#scala-jvm-pipelining) for eligible modules (default off) |
+| `SCPK_PIPELINING` | Set to `0` to disable [Scala JVM pipelining](/guide/build-and-test#scala-jvm-pipelining) (on by default for eligible modules) |
 | `SCPK_NO_DAEMON` | Set to any non-empty value other than `"0"` to disable the shared compile daemon |
 | `SCPK_DAEMON_DIR` | Override directory for shared daemon sockets, locks, metadata, and logs |
 | `SCPK_DAEMON_HEAP` | Override daemon JVM `-Xmx` heap size (default `4g`, minimum `16m`; sets `SoftMaxHeapSize` to half) |
