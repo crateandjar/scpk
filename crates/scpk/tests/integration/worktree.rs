@@ -667,6 +667,10 @@ fn explicit_seed_preserves_checkout_state_and_refuses_foreign_or_busy_sources() 
     fs::write(variant.join("classes/A.class"), "A").unwrap();
     fs::write(variant.join("analysis.zip"), "analysis").unwrap();
     fs::write(variant.join("local.info"), "omit").unwrap();
+    let warnings = br#"[{"file":"src/main/A.java","severity":"warning","message":"deprecated"}]"#;
+    fs::write(variant.join("fingerprint"), "input").unwrap();
+    fs::write(variant.join("fingerprint.diagnostics.json"), warnings).unwrap();
+    fs::write(variant.join("test-fingerprint.diagnostics.json"), "failed").unwrap();
     fs::write(variant.join("classes/.lock"), "resource").unwrap();
     fs::write(src.join(".scpk/intellij-linked"), "old").unwrap();
     fs::write(root.join(".scpk/intellij-linked"), "keep").unwrap();
@@ -688,10 +692,12 @@ fn explicit_seed_preserves_checkout_state_and_refuses_foreign_or_busy_sources() 
     }
     let result = run(&["seed"]);
     assert_eq!(result["outcome"], "seeded", "{result}");
-    assert_eq!(result["seed"]["files"], 3);
+    assert_eq!(result["seed"]["files"], 5);
     let dest = root.join(".scpk/out/lib@jvm");
     assert_eq!(fs::read(dest.join("analysis.zip")).unwrap(), b"analysis");
     assert!(!dest.join("local.info").exists());
+    assert_eq!(fs::read(dest.join("fingerprint.diagnostics.json")).unwrap(), warnings);
+    assert!(!dest.join("test-fingerprint.diagnostics.json").exists());
     assert_eq!(fs::read(dest.join("classes/.lock")).unwrap(), b"resource");
     assert_eq!(fs::read(root.join(".scpk/intellij-linked")).unwrap(), b"keep");
     fs::write(dest.join("classes/A.class"), "my build").unwrap();

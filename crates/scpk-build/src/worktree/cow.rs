@@ -55,6 +55,12 @@ pub(super) fn portable_entry(out: &Path, path: &Path, kind: fs::FileType) -> boo
         // Resources below classes may legitimately use names reserved at the
         // output root, including .lock and temporary-file prefixes.
         Some(V::CLASSES_DIR | V::TEST_CLASSES_DIR) => true,
+        // worker_slot stores workspace-relative diagnostic and quick-fix paths.
+        // A failed build can leave diagnostics without a reusable fingerprint.
+        Some(V::DIAGNOSTICS_FILE | V::TEST_DIAGNOSTICS_FILE) => {
+            let test = name == V::TEST_DIAGNOSTICS_FILE;
+            (kind.is_file() || kind.is_symlink()) && V::from_dir(out.join(id)).fingerprint_for(test).is_file()
+        }
         Some(
             V::ANALYSIS_FILE
             | V::TEST_ANALYSIS_FILE
