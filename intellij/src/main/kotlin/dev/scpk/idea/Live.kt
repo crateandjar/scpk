@@ -127,7 +127,11 @@ internal class BuildFeed(private val project: Project, private val root: Path, p
 
 internal class LiveProcess private constructor(cli: GeneralCommandLine, private val file: Path, feed: BuildFeed) :
     KillableColoredProcessHandler(cli) {
-    private val tail = Tail(file, feed::accept)
+    @Volatile private var buildEnded = false
+    private val tail = Tail(file) { event ->
+        if (event.str("t") == "run.end") buildEnded = true
+        feed.accept(event)
+    }
     private val scheduler = AppExecutorUtil.getAppScheduledExecutorService()
     private var poll: ScheduledFuture<*>? = null
     @Volatile var cancelled = false
@@ -147,9 +151,14 @@ internal class LiveProcess private constructor(cli: GeneralCommandLine, private 
 
     override fun destroyProcessImpl() {
         cancelled = true
-        // Give scpk time to stop its worker and finalize reports before falling back to tree kill.
-        if (runCatching { Files.createFile(stop) }.isFailure) super.destroyProcessImpl()
-        else scheduler.schedule({ if (process.isAlive) killProcess() }, 2, TimeUnit.SECONDS)
+        // After run.end the program may have replaced scpk. Give it normal IDEA soft termination
+        // so that JVM shutdown hooks run, including if the handoff races the last poll.
+        if (buildEnded || runCatching { Files.createFile(stop) }.isFailure) super.destroyProcessImpl()
+        else scheduler.schedule({
+            if (process.isAlive) {
+                if (buildEnded) super.destroyProcessImpl() else killProcess()
+            }
+        }, 2, TimeUnit.SECONDS)
     }
 
     override fun notifyProcessTerminated(exitCode: Int) {

@@ -22,6 +22,9 @@ fn live_builds_and_failed_case_reruns() {
         assert_eq!(ends[0]["ok"], ok);
         (doc, stream)
     };
+    let unsupported = root.join("unsupported");
+    scpk(root).arg("--ide-events-v1").arg(&unsupported).arg("ci").assert().code(2);
+    assert!(!unsupported.exists());
     let (_, build) = run("build", &["compile", "--tests", "app"], true);
     assert!(build.iter().any(|e| e["t"] == "task.end" && e["status"] == "upToDate"));
     run("preview", &["run", "app", "--print-command"], true);

@@ -53,7 +53,9 @@ class Gutter : LineMarkerProvider {
         when (declaration) {
             is ScStringLiteral -> {
                 val call = PsiTreeUtil.getParentOfType(declaration, ScMethodCall::class.java) ?: return null
-                if (call.deepestInvokedExpr().text != "test" || declaration.textOffset != element.textOffset) return null
+                if (call.getInvokedExpr().text != "test" || declaration.textOffset != element.textOffset) return null
+                val args = call.argumentExpressions()
+                if (args.isEmpty() || args.head() !== declaration) return null
                 case = (declaration.value as? String)?.takeIf { it.isNotEmpty() } ?: return null
             }
             is PsiMethod -> {
@@ -69,7 +71,11 @@ class Gutter : LineMarkerProvider {
                     else -> return null
                 }
             }
-            is PsiClass -> if (((declaration as? ScNamedElement)?.nameId() ?: declaration.nameIdentifier) != element || declaration.isInterface || declaration.isAnnotationType) return null
+            is PsiClass -> {
+                if (((declaration as? ScNamedElement)?.nameId() ?: declaration.nameIdentifier) != element ||
+                    declaration.isInterface || declaration.isAnnotationType ||
+                    declaration.hasModifierProperty(PsiModifier.ABSTRACT)) return null
+            }
         }
         val choices = snapshot.actions(base, file, owner ?: return null, case, main)
         if (choices.isEmpty()) return null

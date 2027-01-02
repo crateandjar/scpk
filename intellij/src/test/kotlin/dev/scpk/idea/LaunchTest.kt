@@ -20,6 +20,11 @@ class LaunchTest : HeavyPlatformTestCase() {
             public class Probe {
               public static void main(String[] args) {
                 System.out.println("break here");
+                if (args.length > 0) {
+                  Runtime.getRuntime().addShutdownHook(new Thread(() -> new java.io.File("stopped").mkdir()));
+                  new java.io.File("started").mkdir();
+                  try { Thread.sleep(60000); } catch (InterruptedException ignored) {}
+                }
               }
             }
         """.trimIndent())
@@ -30,6 +35,7 @@ class LaunchTest : HeavyPlatformTestCase() {
               test("probe") { Probe.main(Array.empty[String]) }
               test("other") {
                 Probe.main(Array.empty[String])
+                val ignored = "body literal"
                 fail("selected failure")
               }
         """.trimIndent())
@@ -54,6 +60,22 @@ class LaunchTest : HeavyPlatformTestCase() {
             val element = psi.findFile(LocalFileSystem.getInstance().findFileByIoFile(source)!!)!!
                 .findElementAt(source.readText().indexOf(text))!!
             assertNotNull("Missing gutter for $text on $element under ${element.parent.javaClass} with ${model.variants.first().testDirs}", Gutter().getLineMarkerInfo(element))
+        }
+        val testPsi = psi.findFile(LocalFileSystem.getInstance().findFileByIoFile(suite)!!)!!
+        val body = testPsi.findElementAt(suite.readText().indexOf("\"body literal\""))!!
+        assertNull(Gutter().getLineMarkerInfo(body))
+        if (com.intellij.openapi.util.SystemInfo.isUnix) {
+            val cli = command(project, dir.toPath(), listOf("run", id, "--", "wait"))
+            val process = LiveProcess.start(cli, BuildFeed(project, dir.toPath(), "Stop main"))
+            process.startNotify()
+            try {
+                waitWithEventsDispatching("Main started", { dir.resolve("started").exists() }, 20)
+                process.destroyProcess()
+                waitWithEventsDispatching("Stop main", { process.isProcessTerminated }, 10)
+                assertTrue("Shutdown hook ran", dir.resolve("stopped").isDirectory)
+            } finally {
+                if (!process.isProcessTerminated) process.killProcess()
+            }
         }
         val debugger = XDebuggerManager.getInstance(project)
         val type = XDebuggerUtil.getInstance().findBreakpointType(JavaLineBreakpointType::class.java)
@@ -88,7 +110,7 @@ class LaunchTest : HeavyPlatformTestCase() {
                             ?: error("Unresolved test location ${leaf.locationUrl}")
                         val source = location.psiElement
                         assertEquals(suite.canonicalPath, source.containingFile.virtualFile.canonicalPath)
-                        assertEquals(4, source.containingFile.viewProvider.document!!.getLineNumber(source.textOffset))
+                        assertEquals(5, source.containingFile.viewProvider.document!!.getLineNumber(source.textOffset))
                     } else assertTrue(leaf.isPassed)
                 }
                 workspace.lastBuild = null

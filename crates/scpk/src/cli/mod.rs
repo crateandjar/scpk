@@ -116,6 +116,14 @@ impl From<scpk_api::deps::DepsError> for Failure {
 fn run(cli: Cli) -> Result<(), Failure> {
     use scpk_api::build::{Operation, TestRequest};
     let use_daemon = !cli.no_daemon && scpk_api::daemon::enabled();
+    if cli.ide_events_v1.is_some()
+        && !matches!(
+            &cli.command,
+            Command::Compile { .. } | Command::Test(_) | Command::Package { .. } | Command::Run(_)
+        )
+    {
+        return Err(Failure::usage("IDE events support compile, test, package and run".into()));
+    }
     let invocation = || events::Invocation::new(use_daemon, cli.ide_events_v1.as_deref());
     let cwd = std::env::current_dir().map_err(|e| Failure::usage(e.to_string()))?;
     let start = match &cli.dir {
