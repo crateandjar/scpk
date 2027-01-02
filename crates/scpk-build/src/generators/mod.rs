@@ -10,10 +10,10 @@ mod depfile;
 mod outputs;
 mod process;
 
-use crate::report::{Event, Reporter, TaskStatus};
+use crate::report::{Event, Reporter, TaskReason, TaskStatus};
 use crate::toolchain::{CompileError, Toolchain};
 use cache::{
-    GenStamp, compute_fingerprint, hash_output_tree, is_stamp_fresh, match_inputs, read_and_hash_depfile, write_stamp,
+    GenStamp, compute_fingerprint, hash_output_tree, match_inputs, read_and_hash_depfile, stamp_reason, write_stamp,
 };
 use outputs::sync_dir;
 use process::{ExecOutcome, build_vars, expand_scalar, run_external, run_tool};
@@ -75,10 +75,11 @@ pub fn run_generator(
     let task = key.task();
     let started = Instant::now();
     reporter.emit(Event::TaskStart { task: task.clone() });
+    let mut reasons = Vec::new();
     let result = if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
         Ok(ExecOutcome::Cancelled)
     } else {
-        generate(tc, graph, key, reporter, cancel)
+        generate(tc, graph, key, reporter, cancel, &mut reasons)
     };
     let (status, message) = match &result {
         Ok(ExecOutcome::UpToDate) => (TaskStatus::UpToDate, None),
@@ -93,6 +94,7 @@ pub fn run_generator(
         duration_ms: started.elapsed().as_millis() as u64,
         message,
         compiled_sources: None,
+        reasons,
     });
     Ok(matches!(result?, ExecOutcome::UpToDate | ExecOutcome::Ok))
 }
@@ -103,6 +105,7 @@ fn generate(
     key: &GenKey,
     reporter: &Arc<Reporter>,
     cancel: Option<&AtomicBool>,
+    reasons: &mut Vec<TaskReason>,
 ) -> Result<ExecOutcome, CompileError> {
     let task = key.task();
     let (primary_variant, variants_for_key, gen_cfg) = resolve_target(tc.ws, key)?;
@@ -122,10 +125,11 @@ fn generate(
         .then(|| compute_fingerprint(tc, graph, &variants_for_key, gen_cfg, &matched_inputs))
         .transpose()?;
 
-    if let Some(fp) = &base_fingerprint
-        && output_dir.is_dir()
-        && is_stamp_fresh(&tc.ws.root, &stamp_path, fp, &output_dir)?
-    {
+    reasons.push(match &base_fingerprint {
+        Some(fp) => stamp_reason(&tc.ws.root, &stamp_path, fp, &output_dir)?,
+        None => TaskReason::CacheDisabled,
+    });
+    if reasons == &[TaskReason::CacheHit] {
         return Ok(ExecOutcome::UpToDate);
     }
     let staging_parent = tc.ws.root.join(".scpk/gen/.staging");

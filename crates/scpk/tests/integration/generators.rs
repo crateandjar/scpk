@@ -174,6 +174,7 @@ echo "package pkg; public class Registry { public static String all() { return $
     let (ok, doc) = compile_json(dir.path(), cache.path(), &["--no-daemon"]);
     assert!(ok, "initial compile failed: {doc}");
     assert_eq!(task_status(&doc, "schema#gen:emit"), "ok");
+    assert_eq!(crate::compile::reasons(&doc, "schema#gen:emit"), &serde_json::json!([{"kind":"noFingerprint"}]));
     assert!(dir.path().join(".scpk/gen/schema/emit/pkg/Gen_a.java").exists());
     assert!(dir.path().join(".scpk/gen/schema/emit/pkg/Gen_b.java").exists());
     assert_eq!(fs::read_to_string(&count_file).unwrap().lines().count(), 1);
@@ -190,12 +191,19 @@ echo "package pkg; public class Registry { public static String all() { return $
     assert_eq!(task_status(&doc2, "app@jvm#compile"), "upToDate");
     assert_eq!(fs::read_to_string(&count_file).unwrap().lines().count(), 1);
 
+    assert_eq!(crate::compile::reasons(&doc2, "schema#gen:emit"), &serde_json::json!([{"kind":"cacheHit"}]));
+
     // Deleting a generated output directly must invalidate the stamp and restore it.
     let gen_a = dir.path().join(".scpk/gen/schema/emit/pkg/Gen_a.java");
     fs::remove_file(&gen_a).unwrap();
     let (ok_tamper, doc_tamper) = compile_json(dir.path(), cache.path(), &["--no-daemon"]);
     assert!(ok_tamper, "compile after deleting generated output failed: {doc_tamper}");
     assert_eq!(task_status(&doc_tamper, "schema#gen:emit"), "ok");
+    assert_eq!(
+        crate::compile::reasons(&doc_tamper, "schema#gen:emit"),
+        &serde_json::json!([{"kind":"generatorOutputsChanged"}])
+    );
+    assert_eq!(crate::compile::reasons(&doc_tamper, "schema@jvm#compile"), &serde_json::json!([{"kind":"cacheHit"}]));
     assert!(gen_a.exists());
 
     // A command failure must leave the last good tree intact, with no partial sources.
@@ -214,6 +222,14 @@ echo "package pkg; public class Registry { public static String all() { return $
     let (ok3, doc3) = compile_json(dir.path(), cache.path(), &["--no-daemon"]);
     assert!(ok3, "compile after delete failed: {doc3}");
     assert_eq!(task_status(&doc3, "schema#gen:emit"), "ok");
+    assert_eq!(
+        crate::compile::reasons(&doc3, "schema#gen:emit"),
+        &serde_json::json!([{"kind":"generatorInputsChanged"}])
+    );
+    assert_eq!(
+        crate::compile::reasons(&doc3, "schema@jvm#compile"),
+        &serde_json::json!([{"kind":"generatedSourcesChanged","task":"schema#gen:emit"}])
+    );
     assert!(dir.path().join(".scpk/gen/schema/emit/pkg/Gen_a.java").exists());
     assert!(
         !dir.path().join(".scpk/gen/schema/emit/pkg/Gen_b.java").exists(),

@@ -35,9 +35,15 @@ pub fn variant_diagnostics(root: &Path, variant: &Variant) -> Vec<Diagnostic> {
 /// Files invalidated when a target is cleaned or loses its last source.
 /// Invalidate the fingerprint first so an interrupted cleanup cannot look up to date.
 pub(crate) fn compiled_files(out: &VariantOut, test: bool) -> impl Iterator<Item = PathBuf> {
-    [out.fingerprint_for(test), out.analysis_for(test), out.resources_manifest_for(test), out.diagnostics_for(test)]
-        .into_iter()
-        .chain(test.then(|| out.test_classes_cache()))
+    [
+        out.fingerprint_for(test),
+        out.fingerprint_inputs_for(test),
+        out.analysis_for(test),
+        out.resources_manifest_for(test),
+        out.diagnostics_for(test),
+    ]
+    .into_iter()
+    .chain(test.then(|| out.test_classes_cache()))
 }
 
 /// Outcome of [`clean_target`].
@@ -101,6 +107,8 @@ mod tests {
         fs::create_dir_all(out.classes()).unwrap();
         fs::write(out.classes().join("A.class"), b"a").unwrap();
         fs::write(out.fingerprint(), "fp").unwrap();
+        fs::write(out.fingerprint_inputs_for(false), "{}").unwrap();
+        fs::write(out.fingerprint_inputs_for(true), "{}").unwrap();
         fs::create_dir_all(out.package_dir()).unwrap();
         fs::write(out.package_dir().join("app.jar"), "jar").unwrap();
         fs::write(out.jar_fingerprint(), "fp").unwrap();
@@ -120,6 +128,8 @@ mod tests {
         assert_eq!(clean_target(&out, true, None), CleanOutcome::Done(Vec::new()));
         assert!(!out.test_classes().exists());
         assert!(!out.test_fingerprint().exists());
+        assert!(!out.fingerprint_inputs_for(true).exists());
+        assert!(out.fingerprint_inputs_for(false).exists());
         assert!(!out.test_classes_cache().exists());
         assert!(!out.test_reports().exists());
         assert!(out.classes().exists(), "cleaning test target leaves main classes untouched");
@@ -129,6 +139,7 @@ mod tests {
         assert_eq!(clean_target(&out, false, None), CleanOutcome::Done(Vec::new()));
         assert!(!out.classes().exists());
         assert!(!out.fingerprint().exists());
+        assert!(!out.fingerprint_inputs_for(false).exists());
         assert!(!out.package_dir().exists());
         assert!(!out.jar_fingerprint().exists());
         assert!(!out.assembly_fingerprint().exists());
