@@ -42,8 +42,8 @@ fn diamond(root: &Path) {
     fs::write(tests.join("Check.scala"), "object Check { val n = Base.n }").unwrap();
 }
 
-fn pipeline(mut cmd: Command) -> (bool, Value) {
-    cmd.env("SCPK_PIPELINING", "1");
+fn default_pipeline(mut cmd: Command) -> (bool, Value) {
+    cmd.env_remove("SCPK_PIPELINING");
     json_doc(cmd, &["--tests"])
 }
 
@@ -94,7 +94,7 @@ exec '{}' "${{args[@]}}"
         let run = || {
             let mut cmd = if scenario == "disconnect" { cold_scpk(root) } else { daemons.scpk(root) };
             cmd.env("SCPK_JAVA", &java).env("SCPK_NO_AOT", "1");
-            pipeline(cmd)
+            default_pipeline(cmd)
         };
         let (ok, doc) = run();
         assert!(
@@ -148,7 +148,7 @@ exec '{}' "${{args[@]}}"
         // foreground JVM launch fail (a warm daemon could hide the launch).
         let mut repeat = cold_scpk(root);
         repeat.env("SCPK_JAVA", &java).env("SCPK_WORKER_HEAP", "invalid");
-        let (ok, repeat) = pipeline(repeat);
+        let (ok, repeat) = default_pipeline(repeat);
         assert!(ok && statuses(&repeat).iter().all(|(_, s)| s == "upToDate"), "{repeat}");
     }
     assert!(!daemons.ls().as_array().unwrap().is_empty());

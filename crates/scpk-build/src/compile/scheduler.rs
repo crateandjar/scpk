@@ -13,8 +13,8 @@ struct Pipeline {
 }
 
 impl Pipeline {
-    fn new(tc: &Toolchain, deps: &BTreeMap<Node, Vec<Node>>, slots: usize) -> Option<Self> {
-        if slots < 2 {
+    fn new(tc: &Toolchain, deps: &BTreeMap<Node, Vec<Node>>, slots: usize, setting: Option<&str>) -> Option<Self> {
+        if slots < 2 || setting == Some("0") {
             return None;
         }
         // Start conservatively with one tested compiler/bridge pair. Main
@@ -140,11 +140,7 @@ pub(super) fn run(
     order: Vec<Node>,
     parallelism: usize,
 ) -> Result<bool, CompileError> {
-    let pipeline = if std::env::var("SCPK_PIPELINING").as_deref() == Ok("1") {
-        Pipeline::new(tc, deps, parallelism)
-    } else {
-        None
-    };
+    let pipeline = Pipeline::new(tc, deps, parallelism, std::env::var("SCPK_PIPELINING").ok().as_deref());
     let state = Arc::new(Mutex::new(State { queue: order.into_iter().rev().collect(), ..State::default() }));
     let changed = Arc::new(Condvar::new());
     std::thread::scope(|s| {
@@ -302,8 +298,9 @@ mod tests {
             (tests, vec![base.clone()]),
             (Node::main("mixed@jvm-3"), vec![base.clone()]),
         ]);
-        assert!(Pipeline::new(&tc, &deps, 1).is_none());
-        let pipeline = Pipeline::new(&tc, &deps, 2).unwrap();
+        assert!(Pipeline::new(&tc, &deps, 1, None).is_none());
+        assert!(Pipeline::new(&tc, &deps, 2, Some("0")).is_none());
+        let pipeline = Pipeline::new(&tc, &deps, 2, None).unwrap();
         let mut state = State::default();
         assert!(!state.runnable(&app, &deps[&app], Some(&pipeline)));
         state.early.insert(base.clone(), "fp".into());
