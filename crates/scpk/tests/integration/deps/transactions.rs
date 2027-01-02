@@ -91,6 +91,50 @@ fn selected_classpath_conflicts_if_a_platform_source_directory_appears_while_wai
 }
 
 #[test]
+fn confirmed_testkit_plan_is_checked_after_waiting_for_the_lock() {
+    let ws = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = ws.path();
+    let helper = root.join("core/src/test/scala/Helper.scala");
+    fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    fs::write(&helper, "trait Helper {}\n").unwrap();
+    fs::write(root.join("scpk-workspace.yaml"), "modules: ['*']\ntoolchain:\n  scala: 3.9.0\n").unwrap();
+    fs::write(root.join("core/scpk.yaml"), "name: core\n").unwrap();
+    fs::create_dir(root.join("app")).unwrap();
+    let manifest = "variants:\n  3:\n    testDependencies:\n      core: workspace:test\n";
+    fs::write(root.join("app/scpk.yaml"), manifest).unwrap();
+    let dry = || {
+        json_out(
+            &scpk_cmd(root, cache.path()).args(["--json", "convert", "testkit", "core", "--dry-run"]).output().unwrap(),
+        )
+    };
+    let plan = dry();
+    assert_eq!(
+        plan["declarationRewrites"],
+        json!([{"module": "app", "file": "app/scpk.yaml",
+        "keys": ["variants", "3", "testDependencies", "core"]}])
+    );
+    let guard = hold_lock(root);
+    let args = ["convert", "testkit", "core", "--no-install", "--expect-plan"];
+    let cli = queued_cli(root, cache.path(), &[&args[..], &[plan["planDigest"].as_str().unwrap()]].concat());
+    fs::write(&helper, "trait Helper { def changed: Int }\n").unwrap();
+    drop(guard);
+    let output = cli.wait_with_output().unwrap();
+    assert!(!output.status.success());
+    let err: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(err["error"]["message"].as_str().unwrap().contains("plan changed"), "{err}");
+    assert!(helper.is_file());
+    assert!(!root.join("core-testkit").exists());
+    assert_eq!(fs::read_to_string(root.join("app/scpk.yaml")).unwrap(), manifest);
+
+    let digest = dry()["planDigest"].as_str().unwrap().to_owned();
+    let applied = json_out(&scpk_cmd(root, cache.path()).arg("--json").args(args).arg(&digest).output().unwrap());
+    assert_eq!(applied["planDigest"], digest);
+    assert!(root.join("core-testkit/src/main/scala/Helper.scala").is_file());
+    assert!(!helper.exists());
+}
+
+#[test]
 fn conversions_wait_before_staging_files_even_without_install() {
     let ws = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();

@@ -476,7 +476,7 @@ internal class DependencySession(private val project: Project, private val works
                     "The class provider changed. Search again."
                 }
                 candidate.preview(invoke(root, args + "--dry-run"), site, workspace.executable)
-            }, evidence = { it }, confirm = confirm, write = { root ->
+            }, evidence = { it }, confirm = confirm, write = { root, _ ->
                 val result = JsonParser.parseString(invoke(root, args, write = true)).asJsonObject
                 check(result["ok"].asBoolean && !result["dryRun"].asBoolean && result["install"]?.isJsonObject == true) {
                     "scpk did not confirm installation. Check the manifest and lockfile."
@@ -485,12 +485,32 @@ internal class DependencySession(private val project: Project, private val works
         }
     }
 
+    fun extractTestkit(edge: Edge, confirm: (TestkitPlan) -> Boolean, problem: (String) -> Unit) {
+        val model = workspace.model
+        if (!ready() || model == null || inventory?.status != "current" || revision == null || working || applying ||
+            !edge.targetTest || edge !in model.edges) {
+            problem("Choose a workspace:test edge after a successful sync with a current lockfile.")
+            return
+        }
+        if (workspace.frozen || !saved(allFiles = true)) {
+            problem(if (workspace.frozen) "Turn off Frozen lock to extract helpers." else "Save all workspace files before extracting helpers.")
+            return
+        }
+        val source = model.variants.single { it.id == edge.to }.module
+        val args = listOf("convert", "testkit", source)
+        edit(model, { saved(allFiles = true) }, preview = { root ->
+            TestkitPlan.parse(invoke(root, args + "--dry-run"), model, source)
+        }, evidence = { it.planDigest }, confirm = confirm, write = { root, plan ->
+            plan.checkApplied(invoke(root, args + listOf("--expect-plan", plan.planDigest), write = true))
+        }, success = "Extracted shared test helpers from $source.", problem = problem, refresh = { it.refresh })
+    }
+
     fun update(changes: List<Change>, confirm: (Preview) -> Boolean) {
         val model = workspace.model ?: return
         val data = inventory ?: return
         edit(model, { true }, preview = { root ->
             withPins(changes, true) { previewOf(invoke(root, it), changes, data) }
-        }, evidence = { it.evidence }, confirm = confirm, write = { root ->
+        }, evidence = { it.evidence }, confirm = confirm, write = { root, _ ->
             withPins(changes, false) {
                 val result = contract(invoke(root, it, write = true))
                 check(!result["dryRun"].asBoolean)
@@ -501,7 +521,8 @@ internal class DependencySession(private val project: Project, private val works
     /** All single-workspace edits recheck the displayed plan, let the CLI own rollback,
      * and suppress intermediate VFS reloads until the writer exits. */
     private fun <T> edit(model: Snapshot, current: () -> Boolean, preview: (Path) -> T, evidence: (T) -> String,
-                         confirm: (T) -> Boolean, write: (Path) -> Unit, success: String, problem: (String) -> Unit = {}) {
+                         confirm: (T) -> Boolean, write: (Path, T) -> Unit, success: String, problem: (String) -> Unit = {},
+                         refresh: (T) -> List<String> = { emptyList() }) {
         val expected = revision ?: return
         if (workspace.frozen || working || applying) return
         updateResult = ""
@@ -526,15 +547,17 @@ internal class DependencySession(private val project: Project, private val works
                     validate(root)
                     check(evidence(preview(root)) == evidence(first)) { "Preview changed. Check again." }
                     validate(root)
-                    write(root)
+                    write(root, first)
                 } catch (e: Exception) {
                     app.invokeLater {
                         if (!disposed && generation == token) updateResult = safeMessage(e.message ?: "Update failed")
                     }
                     throw e
                 } finally {
-                    val files = (model.manifests + "scpk-lock.yaml").map { model.path(root, it).toFile() }
-                    try { LocalFileSystem.getInstance().refreshIoFiles(files, false, false, null) }
+                    try {
+                        val files = (model.manifests + "scpk-lock.yaml" + refresh(first)).map { model.path(root, it).toFile() }
+                        LocalFileSystem.getInstance().refreshIoFiles(files, false, false, null)
+                    }
                     finally {
                         app.invokeLater {
                             applying = false

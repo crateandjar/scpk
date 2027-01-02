@@ -50,7 +50,7 @@ class GraphProvider : FileEditorProvider, DumbAware {
 }
 
 internal data class Item(val label: String, val id: String? = null, val location: Location? = null,
-                         val key: String? = null, val index: Int? = null) {
+                         val key: String? = null, val index: Int? = null, val testEdge: Edge? = null) {
     override fun toString() = label
 }
 
@@ -126,6 +126,12 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
     private val details = output()
     private val status = JBLabel()
     private val jump = button("Declaration") { selectedLocation()?.let { navigate(project, it) } }
+    private val extract = button("Extract shared test helpers…") {
+        val edge = tree.current?.testEdge ?: return@button
+        session.extractTestkit(edge, { plan ->
+            confirmText(project, "Extract shared test helpers", plan.describe(), "Move files and install")
+        }, { showText(project, "Extract shared test helpers", it) })
+    }
     private val affected = button("Affected tests…") { testAffected() }
     private val compare = button("Compare…") { comparePaths() }
     private val diagnose = button("Compatibility") {
@@ -156,7 +162,7 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
             add(row(variant, mode, scope, system))
             add(row(search, reverse, jump, affected, compare, why, diagnose, baseline))
-            add(status)
+            add(row(extract, status))
         }
         view.add(header, BorderLayout.NORTH)
         view.add(JSplitPane(JSplitPane.VERTICAL_SPLIT, JBScrollPane(tree), JBScrollPane(details)).apply {
@@ -239,7 +245,8 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
             tree.display(starts.map { Item(it, it) }, { it.id in edges }) { item ->
                 edges[item.id].orEmpty().map { e ->
                     val next = if (upstream) e.to else e.from
-                    Item("$next   ·  ${e.scope}" + if (e.targetTest) " → tests" else "", next, workspaceGraph.declaration(e))
+                    Item("$next   ·  ${e.scope}" + if (e.targetTest) " → tests" else "", next, workspaceGraph.declaration(e),
+                        testEdge = e.takeIf { it.targetTest })
                 }
             }
             if (filter.isEmpty()) tree.expandRow(0)
@@ -297,6 +304,8 @@ class GraphEditor(private val project: Project, private val source: VirtualFile)
         val requests = if (artifact == null) emptyList() else data.possibleRequests(artifact)
         jump.text = if (artifact == null) "Declaration" else "Possible workspace requests…"
         jump.isEnabled = if (artifact == null) item?.let(::declaration) != null else requests.isNotEmpty()
+        extract.isVisible = item?.testEdge != null
+        extract.isEnabled = workspace.error == null && !workspace.busy && !session.working && !session.applying
         affected.isEnabled = item?.id != null && workspace.error == null && !workspace.busy && !session.applying
         diagnose.isEnabled = artifact != null && !workspace.busy
         why.isEnabled = artifact != null && projection()?.let { it.scope == "test-runtime" && data.graph(it) != null } == true && !session.working

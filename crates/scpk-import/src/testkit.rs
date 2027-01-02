@@ -11,10 +11,12 @@ use serde::Serialize;
 
 use crate::convert::{ConvertError, Move};
 use crate::import::render::render_module_yaml_with_header;
+use scpk_fs::fs_util::{sha256_file, sha256_hex};
 use scpk_fs::journal::Writer;
 use scpk_model::config::{DepSpec, MODULE_FILE, ModuleFile, WORKSPACE_FILE};
 use scpk_model::diag::slash_path;
 use scpk_model::graph::Graph;
+use scpk_model::lockfile::LOCK_FILE;
 use scpk_model::version::{Ver, VersionSpec};
 use scpk_model::workspace::{self, Module, Scope, Workspace, valid_module_name};
 use scpk_model::yaml_edit;
@@ -33,6 +35,16 @@ pub struct ExtractTestkitOptions {
     pub all: bool,
     /// Show the extraction plan without writing or moving any files.
     pub dry_run: bool,
+    /// Optional guard from a prior dry run, checked before the first write.
+    pub expect_plan: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TestkitRewrite {
+    pub module: String,
+    pub file: String,
+    /// Original declaration path including the source module key.
+    pub keys: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -49,6 +61,9 @@ pub struct ExtractTestkitReport {
     pub created: Vec<String>,
     pub updated: Vec<String>,
     pub rewritten_dependents: Vec<String>,
+    pub declaration_rewrites: Vec<TestkitRewrite>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan_digest: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }
@@ -111,7 +126,16 @@ pub fn extract_testkit_staged(start: &Path, opts: &ExtractTestkitOptions) -> Res
         )));
     }
 
-    let ws = workspace::load(&root).map_err(ConvertError::Project)?;
+    // Bind an interactive confirmation to the inputs consumed by this plan. In a
+    // guarded apply the caller already holds the install lock, including after a wait.
+    let guard_plan = opts.dry_run || opts.expect_plan.is_some();
+    let mut inputs = BTreeMap::new();
+    let ws = workspace::load_recording(&root, |path, text| {
+        if guard_plan {
+            inputs.insert(slash_path(path), sha256_hex(text.as_bytes()));
+        }
+    })
+    .map_err(ConvertError::Project)?;
     let _graph = Graph::build(&ws).map_err(ConvertError::Project)?;
 
     let source_mod = ws.module(&opts.module).ok_or_else(|| {
@@ -175,6 +199,18 @@ pub fn extract_testkit_staged(start: &Path, opts: &ExtractTestkitOptions) -> Res
     }
 
     let assets = collect_test_assets(&root, source_mod, &testkit_dir)?;
+    if guard_plan {
+        for file in assets.iter().map(|asset| asset.rel_src.as_str()).chain([LOCK_FILE]) {
+            let path = root.join(file);
+            match sha256_file(&path) {
+                Ok(digest) => {
+                    inputs.insert(slash_path(&path), digest);
+                }
+                Err(e) if file == LOCK_FILE && e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(ConvertError::Io(format!("cannot read {file}: {e}"))),
+            }
+        }
+    }
     let selected_indices = select_assets(&root, source_mod, &assets, &dependents, opts, &mut warnings)?;
 
     let mut files_moved: Vec<Move> = Vec::new();
@@ -218,6 +254,7 @@ pub fn extract_testkit_staged(start: &Path, opts: &ExtractTestkitOptions) -> Res
 
     // Plan edits to every downstream dependent's `scpk.yaml`.
     let mut dependent_edits: Vec<(PathBuf, String, String)> = Vec::new();
+    let mut declaration_rewrites = Vec::new();
     let mut rewritten_dependents: Vec<String> = Vec::new();
     for (dep_mod, rel, text, parsed) in &dependents {
         if testkit_name == "bundles"
@@ -231,8 +268,14 @@ pub fn extract_testkit_staged(start: &Path, opts: &ExtractTestkitOptions) -> Res
                 rel.display()
             )));
         }
-        let updated = rewrite_dependent_manifest(text, parsed, &source_mod.name, &testkit_name)
-            .map_err(|e| ConvertError::Io(format!("cannot update {}: {e}", rel.display())))?;
+        let updated = rewrite_dependent_manifest(text, parsed, &source_mod.name, &testkit_name, |keys| {
+            declaration_rewrites.push(TestkitRewrite {
+                module: dep_mod.name.clone(),
+                file: slash_path(rel),
+                keys: keys.iter().map(|key| key.to_string()).collect(),
+            });
+        })
+        .map_err(|e| ConvertError::Io(format!("cannot update {}: {e}", rel.display())))?;
         if updated != *text {
             dependent_edits.push((rel.clone(), updated, dep_mod.name.clone()));
             rewritten_dependents.push(dep_mod.name.clone());
@@ -251,32 +294,41 @@ pub fn extract_testkit_staged(start: &Path, opts: &ExtractTestkitOptions) -> Res
         updated.push(slash_path(rel));
     }
 
+    let mut report = ExtractTestkitReport {
+        root: root.clone(),
+        dry_run: true,
+        source_module: source_mod.name.clone(),
+        testkit_module: testkit_name,
+        testkit_dir,
+        files_moved,
+        files_kept,
+        created,
+        updated,
+        rewritten_dependents,
+        declaration_rewrites,
+        plan_digest: None,
+        warnings,
+    };
+    if guard_plan {
+        let evidence = serde_json::to_vec(&(&report, inputs, &testkit_yaml, &ws_edit, &source_edit, &dependent_edits))
+            .map_err(|e| ConvertError::Io(format!("cannot fingerprint testkit plan: {e}")))?;
+        let digest = sha256_hex(&evidence);
+        if opts.expect_plan.as_ref().is_some_and(|expected| expected != &digest) {
+            return Err(ConvertError::Usage(
+                "testkit plan changed. Preview the conversion again before applying it.".into(),
+            ));
+        }
+        report.plan_digest = Some(digest);
+    }
     if opts.dry_run {
-        return Ok(StagedTestkit {
-            report: ExtractTestkitReport {
-                root,
-                dry_run: true,
-                source_module: source_mod.name.clone(),
-                testkit_module: testkit_name,
-                testkit_dir,
-                files_moved,
-                files_kept,
-                created,
-                updated,
-                rewritten_dependents,
-                warnings,
-            },
-            workspace: None,
-            writer: Writer::default(),
-            prune_dir: None,
-        });
+        return Ok(StagedTestkit { report, workspace: None, writer: Writer::default(), prune_dir: None });
     }
 
     // Apply all file writes and moves under a rollback-capable journal.
     let mut w = Writer::default();
     let apply_res = (|| -> Result<(Workspace, Graph), ConvertError> {
         w.write(&root.join(&testkit_manifest_rel), &testkit_yaml)?;
-        for mv in &files_moved {
+        for mv in &report.files_moved {
             let from_abs = root.join(&mv.from);
             let to_abs = root.join(&mv.to);
             if let Some(parent) = to_abs.parent() {
@@ -302,24 +354,8 @@ pub fn extract_testkit_staged(start: &Path, opts: &ExtractTestkitOptions) -> Res
 
     let prune_dir = root.join(&source_mod.dir).join("src/test");
 
-    Ok(StagedTestkit {
-        report: ExtractTestkitReport {
-            root,
-            dry_run: false,
-            source_module: source_mod.name.clone(),
-            testkit_module: testkit_name,
-            testkit_dir,
-            files_moved,
-            files_kept,
-            created,
-            updated,
-            rewritten_dependents,
-            warnings,
-        },
-        workspace: Some((loaded, loaded_graph)),
-        writer: w,
-        prune_dir: Some(prune_dir),
-    })
+    report.dry_run = false;
+    Ok(StagedTestkit { report, workspace: Some((loaded, loaded_graph)), writer: w, prune_dir: Some(prune_dir) })
 }
 
 fn first_workspace_test_dep(mf: &ModuleFile) -> Option<String> {
@@ -673,20 +709,17 @@ fn analyze_source(path: &str, kind: &AssetKind, text: String) -> FileSummary {
         "BaseSuite",
     ];
 
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("//") || trimmed.starts_with('*') || trimmed.starts_with("/*") {
-            continue;
-        }
+    let code = strip_comments_and_strings(&text);
+    let mut lines = code.lines().map(str::trim).filter(|line| !line.is_empty()).peekable();
+    let mentions_base = |line: &str| SUITE_BASES.iter().any(|b| contains_ident(line, b));
+    while let Some(trimmed) = lines.next() {
         if trimmed.contains("@Test") {
             has_suite_marker = true;
             if *kind == AssetKind::JavaSource {
                 has_concrete_suite_decl = true;
             }
         }
-        if SUITE_BASES.iter().any(|b| contains_ident(trimmed, b)) {
-            has_suite_marker = true;
-        }
+        has_suite_marker |= mentions_base(trimmed);
         let words: Vec<&str> = trimmed.split_whitespace().collect();
         let mut is_abstract = false;
         let mut is_sealed = false;
@@ -721,10 +754,16 @@ fn analyze_source(path: &str, kind: &AssetKind, text: String) -> FileSummary {
             if !name.is_empty() && !symbols.contains(&name) {
                 symbols.push(name.clone());
             }
+            // A concrete suite can have an unconventional name, and Scala
+            // declarations commonly wrap before or after `extends`.
+            let mut parent =
+                words[i + 2..].iter().copied().chain(lines.peek().copied().unwrap_or("").split_whitespace());
+            let inherits_suite = parent.next() == Some("extends") && parent.next().is_some_and(mentions_base);
             if matches!(kw, "class" | "object")
                 && !is_abstract
                 && !is_sealed
-                && (name.ends_with("Suite")
+                && (inherits_suite
+                    || name.ends_with("Suite")
                     || name.ends_with("Spec")
                     || name.ends_with("Test")
                     || name.ends_with("Tests")
@@ -988,10 +1027,12 @@ fn rewrite_dependent_manifest(
     parsed: &ModuleFile,
     source_name: &str,
     testkit_name: &str,
+    mut record: impl FnMut(&[&str]),
 ) -> Result<String, yaml_edit::EditError> {
     let mut text = original.to_string();
     let is_test_ref = |spec: &DepSpec| matches!(spec.version().and_then(|v| VersionSpec::parse(v.as_str()).ok()), Some(VersionSpec::Workspace { range }) if range == "test");
     if parsed.test_dependencies.get(source_name).is_some_and(is_test_ref) {
+        record(&["testDependencies", source_name]);
         if let Some(next) = yaml_edit::remove_entry(&text, &["testDependencies"], source_name)? {
             text = next;
         }
@@ -999,6 +1040,7 @@ fn rewrite_dependent_manifest(
     }
     for (sel, overlay) in &parsed.variants {
         if overlay.test_dependencies.get(source_name).is_some_and(is_test_ref) {
+            record(&["variants", sel, "testDependencies", source_name]);
             if let Some(next) = yaml_edit::remove_entry(&text, &["variants", sel, "testDependencies"], source_name)? {
                 text = next;
             }
@@ -1140,6 +1182,15 @@ variants:
         );
         assert!(suite.is_concrete_suite);
         assert_eq!(suite.symbols, vec!["CoreSuite"]);
+
+        for declaration in [
+            "class Billing extends munit.FunSuite",
+            "final class Billing\n  extends munit.FunSuite",
+            "class Billing extends\n  munit.FunSuite",
+        ] {
+            let suite = analyze_source("Billing.scala", &AssetKind::ScalaSource, declaration.into());
+            assert!(suite.is_concrete_suite, "{declaration}");
+        }
     }
 
     #[test]
