@@ -5,6 +5,7 @@ import com.intellij.openapi.ui.ComboBox
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import java.awt.BorderLayout
+import java.nio.file.Files
 import java.nio.file.Path
 import javax.swing.JComponent
 import javax.swing.JPanel
@@ -103,6 +104,7 @@ internal fun readComparison(base: Path, current: TreeInfo, sibling: TreeInfo, va
     }
     val dest = seedDestination(opened, current.path, sibling.path)
     fun checkSibling() {
+        check(Files.isDirectory(dest)) { "Sibling workspace directory missing or inaccessible at $dest." }
         check(sibling.path.toRealPath() == sibling.path && dest.toRealPath() == dest &&
             TrustedProjects.isProjectTrusted(sibling.path) && TrustedProjects.isProjectTrusted(dest)) {
             "Open and trust the sibling checkout in IDEA before comparing targets."

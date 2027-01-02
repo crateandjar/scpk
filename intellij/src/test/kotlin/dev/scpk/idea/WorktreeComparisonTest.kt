@@ -92,6 +92,8 @@ class WorktreeComparisonTest : HeavyPlatformTestCase() {
             TrustedProjects.setProjectTrusted(sibling.path, true)
             if (previous == null) System.clearProperty(flag) else System.setProperty(flag, previous)
         }
+        assertTrue(dest.renameTo(detached.resolve("moved-workspace")))
+        assertTrue(runCatching { compare() }.exceptionOrNull()?.message.orEmpty().contains("workspace directory missing"))
         assertTrue(detached.renameTo(tmp.resolve("moved")))
         assertTrue(runCatching { compare() }.exceptionOrNull()?.message.orEmpty().contains("missing or changed"))
     }
