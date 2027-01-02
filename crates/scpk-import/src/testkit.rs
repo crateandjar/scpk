@@ -674,44 +674,72 @@ fn select_assets(
     Ok(selected)
 }
 
+const SUITE_TYPES: &[&str] = &[
+    "munit.FunSuite",
+    "munit.CatsEffectSuite",
+    "munit.DisciplineSuite",
+    "org.scalatest.FunSuite",
+    "org.scalatest.FunSpec",
+    "org.scalatest.FlatSpec",
+    "org.scalatest.WordSpec",
+    "org.scalatest.flatspec.AnyFlatSpec",
+    "org.scalatest.funspec.AnyFunSpec",
+    "org.scalatest.wordspec.AnyWordSpec",
+    "org.scalatest.freespec.AnyFreeSpec",
+    "org.scalatest.funsuite.AnyFunSuite",
+    "org.scalatest.propspec.AnyPropSpec",
+    "org.scalatest.featurespec.AnyFeatureSpec",
+    "org.specs2.Specification",
+    "org.specs2.mutable.Specification",
+    "zio.test.ZIOSpecDefault",
+    "zio.test.ZIOSpec",
+    "junit.framework.TestSuite",
+    "org.scalacheck.Properties",
+    "weaver.SimpleIOSuite",
+];
+
+// A short parent name such as Properties is ambiguous. Only infer a suite
+// from a known owner. An explicit unrelated owner also overrides the naming
+// heuristic (e.g. TestProperties extends java.util.Properties).
+fn framework_suite(parent: &str, code: &str) -> Option<bool> {
+    let parent = parent.trim_start_matches("_root_.").split(['(', '[', '{', ':', '<']).next()?;
+    let base = parent.rsplit('.').next()?;
+    if !SUITE_TYPES.iter().any(|suite| suite.rsplit('.').next() == Some(base)) {
+        return None;
+    }
+    if parent.contains('.') {
+        return Some(SUITE_TYPES.contains(&parent));
+    }
+    for line in code.lines() {
+        let Some(import) = line.trim().strip_prefix("import ") else { continue };
+        let import = import.trim_end_matches(';').trim_start_matches("_root_.");
+        if let Some((package, names)) = import.split_once(".{") {
+            if names.trim_end_matches('}').split(',').any(|item| item.trim() == base) {
+                return Some(SUITE_TYPES.contains(&format!("{package}.{base}").as_str()));
+            }
+        } else if import.rsplit('.').next() == Some(base) {
+            return Some(SUITE_TYPES.contains(&import));
+        }
+    }
+    None
+}
+
 fn analyze_source(path: &str, kind: &AssetKind, text: String) -> FileSummary {
     let mut symbols = Vec::new();
     let mut has_concrete_suite_decl = false;
     let mut has_suite_marker = false;
     let base_name = Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let suite_filename = base_name.ends_with("Suite")
-        || base_name.ends_with("Spec")
-        || base_name.ends_with("Test")
-        || base_name.ends_with("Tests")
-        || base_name.ends_with("Properties")
-        || base_name.ends_with("Check");
-
-    const SUITE_BASES: &[&str] = &[
-        "FunSuite",
-        "CatsEffectSuite",
-        "DisciplineSuite",
-        "AnyFlatSpec",
-        "AnyFunSpec",
-        "AnyWordSpec",
-        "AnyFreeSpec",
-        "AnyFunSuite",
-        "AnyPropSpec",
-        "AnyFeatureSpec",
-        "Specification",
-        "ZIOSpecDefault",
-        "ZIOSpec",
-        "TestSuite",
-        "Properties",
-        "SimpleIOSuite",
-        "FunSpec",
-        "FlatSpec",
-        "WordSpec",
-        "BaseSuite",
-    ];
+    let suite_name = |name: &str| {
+        ["Suite", "Spec", "Test", "Tests", "Properties", "Check"].iter().any(|suffix| name.ends_with(suffix))
+    };
+    let suite_filename = suite_name(base_name);
 
     let code = strip_comments_and_strings(&text);
     let mut lines = code.lines().map(str::trim).filter(|line| !line.is_empty()).peekable();
-    let mentions_base = |line: &str| SUITE_BASES.iter().any(|b| contains_ident(line, b));
+    let mentions_base = |line: &str| {
+        contains_ident(line, "BaseSuite")
+            || SUITE_TYPES.iter().any(|suite| contains_ident(line, suite.rsplit('.').next().unwrap()))
+    };
     while let Some(trimmed) = lines.next() {
         if trimmed.contains("@Test") {
             has_suite_marker = true;
@@ -758,17 +786,15 @@ fn analyze_source(path: &str, kind: &AssetKind, text: String) -> FileSummary {
             // declarations commonly wrap before or after `extends`.
             let mut parent =
                 words[i + 2..].iter().copied().chain(lines.peek().copied().unwrap_or("").split_whitespace());
-            let inherits_suite = parent.next() == Some("extends") && parent.next().is_some_and(mentions_base);
+            let inherits_suite = if parent.next() == Some("extends") {
+                parent.next().and_then(|base| framework_suite(base, &code))
+            } else {
+                None
+            };
             if matches!(kw, "class" | "object")
                 && !is_abstract
                 && !is_sealed
-                && (inherits_suite
-                    || name.ends_with("Suite")
-                    || name.ends_with("Spec")
-                    || name.ends_with("Test")
-                    || name.ends_with("Tests")
-                    || name.ends_with("Properties")
-                    || name.ends_with("Check"))
+                && inherits_suite.unwrap_or_else(|| suite_name(&name))
             {
                 has_concrete_suite_decl = true;
             }
@@ -1187,9 +1213,27 @@ variants:
             "class Billing extends munit.FunSuite",
             "final class Billing\n  extends munit.FunSuite",
             "class Billing extends\n  munit.FunSuite",
+            "import munit.FunSuite\nclass Billing extends FunSuite",
+            "import org.scalacheck.{Prop, Properties}\nobject Billing extends Properties(\"billing\")",
+            "object Billing extends org.scalacheck.Properties(\"billing\")",
         ] {
             let suite = analyze_source("Billing.scala", &AssetKind::ScalaSource, declaration.into());
             assert!(suite.is_concrete_suite, "{declaration}");
+        }
+    }
+
+    #[test]
+    fn ambiguous_parent_names_do_not_make_helpers_concrete_suites() {
+        for declaration in [
+            "class TestConfig extends java.util.Properties",
+            "class TestProperties extends java.util.Properties",
+            "import java.util.Properties\nclass TestConfig extends Properties",
+            "object Fixtures extends Specification",
+            "class Fixtures extends example.TestSuite",
+            "import org.scalacheck.Properties\nclass TestConfig extends java.util.Properties",
+        ] {
+            let helper = analyze_source("Fixtures.scala", &AssetKind::ScalaSource, declaration.into());
+            assert!(!helper.is_concrete_suite, "{declaration}");
         }
     }
 
@@ -1248,6 +1292,11 @@ variants:
         )
         .unwrap();
         fs::write(
+            root.join("modules/core/src/test/scala/ex/TestConfig.scala"),
+            "package ex\nclass TestConfig extends java.util.Properties\n",
+        )
+        .unwrap();
+        fs::write(
             root.join("modules/core/src/test/scala/ex/TransitiveUtil.scala"),
             "package ex\nobject TransitiveUtil { val n = 1 }\n",
         )
@@ -1294,6 +1343,7 @@ variants:
         assert!(root.join("modules/core-testkit/src/main/scala/ex/TestHelper.scala").is_file());
         assert!(root.join("modules/core-testkit/src/main/scala/ex/HelperUsingUtil.scala").is_file());
         assert!(root.join("modules/core-testkit/src/main/scala/ex/TransitiveUtil.scala").is_file());
+        assert!(root.join("modules/core-testkit/src/main/scala/ex/TestConfig.scala").is_file());
         assert!(root.join("modules/core/src/test/scala/ex/CoreSuite.scala").is_file());
         assert!(!root.join("modules/core/src/test/scala/ex/TestHelper.scala").exists());
 
