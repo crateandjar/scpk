@@ -38,7 +38,7 @@ impl Pipeline {
         if producers.is_empty() {
             return None;
         }
-        let dir = tempfile::Builder::new().prefix("pipeline-").tempdir_in(tc.ws.root.join(OutLayout::SCPK_DIR)).ok()?;
+        let dir = staging_directory(&tc.ws.root.join(OutLayout::SCPK_DIR)).ok()?;
         Some(Self { dir, readers, producers })
     }
 
@@ -86,6 +86,24 @@ impl Pipeline {
         }
         Ok(early_output.clone())
     }
+}
+
+/// The workspace lock excludes other builds. TempDir normally removes the
+/// snapshots on drop. Reclaim only our marked directories after a hard kill.
+fn staging_directory(parent: &Path) -> io::Result<tempfile::TempDir> {
+    const PREFIX: &str = "pipeline-";
+    const MARKER: &str = ".scpk-early-output";
+    for entry in fs::read_dir(parent)?.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(PREFIX)
+            && entry.file_type().is_ok_and(|t| t.is_dir())
+            && entry.path().join(MARKER).symlink_metadata().is_ok_and(|m| m.is_file())
+        {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    let dir = tempfile::Builder::new().prefix(PREFIX).tempdir_in(parent)?;
+    File::create_new(dir.path().join(MARKER))?;
+    Ok(dir)
 }
 
 fn scala_only(sources: &[PathBuf]) -> bool {
@@ -243,6 +261,16 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_reclaim_staging_directories_marked_by_scpk() {
+        let parent = tempfile::tempdir().unwrap();
+        let foreign = parent.path().join("pipeline-other");
+        fs::create_dir(&foreign).unwrap();
+        let abandoned = staging_directory(parent.path()).unwrap().keep();
+        let next = staging_directory(parent.path()).unwrap();
+        assert!(foreign.is_dir() && next.path().is_dir() && !abandoned.exists());
+    }
 
     #[test]
     fn only_compatible_main_edges_can_start_with_early_inputs() {

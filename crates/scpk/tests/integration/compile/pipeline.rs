@@ -104,6 +104,19 @@ exec '{}' "${{args[@]}}"
         );
         assert_eq!(ok, scenario == "success", "{scenario}: {doc}");
         let out = root.join(".scpk/out");
+        let log = fs::read_to_string(root.join(".scpk/runs/latest.ndjson")).unwrap();
+        let events: Vec<Value> = log.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let position = |kind: &str, task: &str| events.iter().position(|e| e["t"] == kind && e["task"] == task);
+        let end = position("task.end", "base@jvm-3#compile").unwrap();
+        assert!(position("task.start", "join@jvm-3#compile").unwrap() < end, "{log}");
+        for task in ["mixed@jvm-3#compile", "base@jvm-3#test-compile"] {
+            let start = position("task.start", task);
+            if ok {
+                assert!(start.unwrap() > end, "{log}");
+            } else {
+                assert!(start.is_none(), "{log}");
+            }
+        }
         if !ok {
             for name in ["left", "right", "join"] {
                 let dir = out.join(format!("{name}@jvm-3"));
@@ -131,7 +144,11 @@ exec '{}' "${{args[@]}}"
         ] {
             assert!(out.join(product).is_file(), "{scenario} {product}");
         }
-        let (ok, repeat) = run();
+        // Keep the identical JDK release and executable path, but make a
+        // foreground JVM launch fail (a warm daemon could hide the launch).
+        let mut repeat = cold_scpk(root);
+        repeat.env("SCPK_JAVA", &java).env("SCPK_WORKER_HEAP", "invalid");
+        let (ok, repeat) = pipeline(repeat);
         assert!(ok && statuses(&repeat).iter().all(|(_, s)| s == "upToDate"), "{repeat}");
     }
     assert!(!daemons.ls().as_array().unwrap().is_empty());
@@ -169,12 +186,13 @@ fn pipelining_preserves_incremental_analysis_and_falls_back_for_partial_rounds_a
     scpk_build::worktree::seed_out_dir(&root.join(".scpk/out"), &moved.join(".scpk/out")).unwrap();
     let (ok, hit) = compile(moved);
     assert!(ok && statuses(&hit).iter().all(|(_, s)| s == "upToDate"), "{hit}");
-    // Exercise Zinc directly, bypassing the Rust cache in a fresh worker.
+    // Bypass the Rust cache after relocation and switch off pipelining in a
+    // fresh worker. Losing the producer role must not invalidate Zinc setup.
     for name in ["base", "left", "right", "join"] {
         fs::remove_file(moved.join(format!(".scpk/out/{name}@jvm-3/fingerprint"))).unwrap();
     }
     let mut cold = cold_scpk(moved);
-    cold.env("SCPK_PIPELINING", "1");
+    cold.env("SCPK_PIPELINING", "0");
     let (ok, check) = json_doc(cold, &["join"]);
     assert!(ok && check["tasks"].as_array().unwrap().iter().all(|t| t["compiledSources"] == 0), "{check}");
     fs::write(moved.join(base), "object Base { def n: Int = 2 }").unwrap();

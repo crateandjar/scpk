@@ -140,6 +140,9 @@ final class ZincCompiler(jdkFeatureOf: Option[String] => String = ZincCompiler.j
       val pickleOptions = early.toList.flatMap(e => List("-Ypickle-write", converter.toVirtualFileRef(e.work).id))
       val options = IncOptions
         .of()
+        // Zinc compares an option and its argument as one string. Ignore only
+        // our mapped output flag on both sides of a producer-role change.
+        .withIgnoredScalacOptions(Array("""-Ypickle-write \Q${PIPE}/\E.*"""))
         .withPipelining(early.isDefined)
         .withAuxiliaryClassFiles(auxiliaryFiles)
         .withExternalHooks(
