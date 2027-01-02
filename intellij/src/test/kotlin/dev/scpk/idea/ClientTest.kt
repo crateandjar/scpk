@@ -30,6 +30,15 @@ class ClientTest {
         assertFalse("user:key" in message || "1234" in message)
     }
 
+    @Test fun longInstallErrorPreservesRollbackDiagnostics() {
+        val detail = "Install failed " + "x".repeat(4000) +
+            "\nincomplete rollback:\n  app/scpk.yaml has a newer save token=secret\nReview files and rerun scpk install."
+        val message = failure(com.google.gson.Gson().toJson(mapOf("error" to mapOf("message" to detail))), "")
+        assertTrue(message.startsWith("Install failed"))
+        assertTrue("incomplete rollback" in message && "app/scpk.yaml" in message && "scpk install" in message)
+        assertFalse("secret" in message)
+    }
+
     @Test fun argumentsAndSettingsStayIsolated() {
         val args = listOf("-F", "util", "test", "--suite", "*Suite", "--timeout", "60", "--", "a b", "-q")
         assertEquals(args, ParametersListUtil.parse(ParametersListUtil.join(args)))

@@ -28,6 +28,10 @@
     <projectTaskRunner implementation="dev.scpk.idea.Delegate" order="first"/>
     <codeInsight.lineMarkerProvider language="JAVA" implementationClass="dev.scpk.idea.Gutter"/>
     <codeInsight.lineMarkerProvider language="Scala" implementationClass="dev.scpk.idea.Gutter"/>
+    <intentionAction>
+      <className>dev.scpk.idea.AddMissingDependency</className>
+      <category>scpk</category>
+    </intentionAction>
     <gotoDeclarationHandler implementation="dev.scpk.idea.DeclarationsHandler"/>
     <psi.referenceContributor language="yaml" implementation="dev.scpk.idea.YamlReferences"/>
     <referencesSearch implementation="dev.scpk.idea.YamlUsages"/>

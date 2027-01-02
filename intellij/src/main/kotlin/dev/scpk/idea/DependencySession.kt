@@ -268,7 +268,8 @@ internal class DependencySession(private val project: Project, private val works
         } finally { handlers.remove(handler) }
     }
 
-    private fun <T> query(label: String, work: (Path) -> T, repair: Boolean = false, done: (T) -> Unit) {
+    private fun <T> query(label: String, work: (Path) -> T, repair: Boolean = false,
+                          problem: (String) -> Unit = {}, done: (T) -> Unit) {
         val root = (if (repair) conflictRoot else workspace.reload.inputs?.base) ?: return
         if (working || if (repair) !canRepair() else !ready()) return
         val token = generation
@@ -281,7 +282,10 @@ internal class DependencySession(private val project: Project, private val works
                 if (disposed || project.isDisposed || generation != token) return@invokeLater
                 working = false
                 message = ""
-                runCatching { done(result.getOrThrow()) }.onFailure { message = safeMessage(it.message ?: "scpk failed") }
+                runCatching { done(result.getOrThrow()) }.onFailure {
+                    message = safeMessage(it.message ?: "scpk failed")
+                    problem(message)
+                }
                 notifyViews()
             }
         }
@@ -342,7 +346,7 @@ internal class DependencySession(private val project: Project, private val works
             val result = contract(invoke(root, listOf("candidates", id, "--limit", "30")))
             check(result["id"].asString == id && result["current"].asString == current) { "Pin changed. Reload first." }
             result["candidates"].asJsonArray.map { it.asJsonObject["version"].asString }
-        }, repair, done)
+        }, repair, done = done)
     }
 
     fun why(p: Projection, module: String, done: (String) -> Unit) {
@@ -415,38 +419,84 @@ internal class DependencySession(private val project: Project, private val works
         }
     }
 
+    fun suggest(site: ImportSite, current: () -> Boolean, choose: (Providers) -> AddCandidate?,
+                confirm: (String) -> Boolean, problem: (String) -> Unit) {
+        val model = workspace.model
+        val data = inventory
+        if (!ready() || model == null || data?.status != "current" || revision == null || working || applying) {
+            problem("Wait for a successful sync with a current lockfile and try again.")
+            return
+        }
+        if (workspace.frozen || !saved()) {
+            problem(if (workspace.frozen) "Turn off Frozen lock to add dependencies." else "Save build files and try again.")
+            return
+        }
+        val token = generation
+        query("Looking for ${site.name}…", { root -> model.providers(project, root, data, site) }, problem = problem) { hits ->
+            if (hits.options.isEmpty()) {
+                problem("No local provider found for ${site.name}. ${hits.note}")
+                return@query
+            }
+            val candidate = choose(hits) ?: return@query
+            check(candidate in hits.options && generation == token && current() && !working && ready() &&
+                !workspace.frozen && saved()) { "Project or import changed. Try again." }
+            val args = candidate.args(site)
+            edit(model, current, preview = { root ->
+                check(candidate in model.providers(project, root, data, site, candidate).options) {
+                    "The class provider changed. Search again."
+                }
+                candidate.preview(invoke(root, args + "--dry-run"), site, workspace.executable)
+            }, evidence = { it }, confirm = confirm, write = { root ->
+                val result = JsonParser.parseString(invoke(root, args, write = true)).asJsonObject
+                check(result["ok"].asBoolean && !result["dryRun"].asBoolean && result["install"]?.isJsonObject == true) {
+                    "scpk did not confirm installation. Check the manifest and lockfile."
+                }
+            }, success = "Added ${candidate.coord}.", problem = problem)
+        }
+    }
+
     fun update(changes: List<Change>, confirm: (Preview) -> Boolean) {
         val model = workspace.model ?: return
         val data = inventory ?: return
+        edit(model, { true }, preview = { root ->
+            withPins(changes, true) { previewOf(invoke(root, it), changes, data) }
+        }, evidence = { it.evidence }, confirm = confirm, write = { root ->
+            withPins(changes, false) {
+                val result = contract(invoke(root, it, write = true))
+                check(!result["dryRun"].asBoolean)
+            }
+        }, success = "Updated ${changes.size} pins.")
+    }
+
+    /** All single-workspace edits recheck the displayed plan, let the CLI own rollback,
+     * and suppress intermediate VFS reloads until the writer exits. */
+    private fun <T> edit(model: Snapshot, current: () -> Boolean, preview: (Path) -> T, evidence: (T) -> String,
+                         confirm: (T) -> Boolean, write: (Path) -> Unit, success: String, problem: (String) -> Unit = {}) {
         val expected = revision ?: return
         if (workspace.frozen || working || applying) return
         updateResult = ""
         val token = generation
         val executable = workspace.executable
+        fun unchanged() = ready() && !workspace.frozen && generation == token && executable == workspace.executable &&
+            workspace.model === model && current() && saved()
         fun validate(root: Path) {
-            check(ready() && !workspace.frozen && generation == token && executable == workspace.executable && saved() &&
-                fingerprint(root, model, invoke(root, listOf("deps"))) == expected) {
-                "Workspace changed or has unsaved files. Save, reload and preview again."
+            check(unchanged() && fingerprint(root, model, invoke(root, listOf("deps"))) == expected && unchanged()) {
+                "Workspace or import changed. Save build files, reload and preview again."
             }
         }
-        fun preview(root: Path): Preview {
-            validate(root)
-            return withPins(changes, true) { previewOf(invoke(root, it), changes, data) }
-        }
-        query("Previewing changes…", ::preview) { first ->
-            if (!ready() || !saved() || !confirm(first)) return@query
-            check(generation == token && ready() && !working && !workspace.frozen && saved()) { "Workspace changed. Preview again." }
+        query("Previewing changes…", { root -> validate(root); preview(root) }, problem = problem) { first ->
+            check(unchanged()) { "Workspace changed. Preview again." }
+            if (!confirm(first)) return@query
+            check(unchanged() && !working) { "Workspace changed. Preview again." }
             appliedRepair = null
             applying = true
             workspace.update()
             query("Rechecking and applying changes…", { root ->
                 try {
-                    check(preview(root).evidence == first.evidence) { "Preview changed. Check again." }
-                    withPins(changes, false) {
-                        validate(root)
-                        val result = contract(invoke(root, it, write = true))
-                        check(!result["dryRun"].asBoolean)
-                    }
+                    validate(root)
+                    check(evidence(preview(root)) == evidence(first)) { "Preview changed. Check again." }
+                    validate(root)
+                    write(root)
                 } catch (e: Exception) {
                     app.invokeLater {
                         if (!disposed && generation == token) updateResult = safeMessage(e.message ?: "Update failed")
@@ -463,7 +513,7 @@ internal class DependencySession(private val project: Project, private val works
                         }
                     }
                 }
-            }) { updateResult = "Updated ${changes.size} pins." }
+            }, problem = problem) { updateResult = success }
         }
     }
 }
