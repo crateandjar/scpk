@@ -694,31 +694,37 @@ const SUITE_TYPES: &[&str] = &[
     "zio.test.ZIOSpecDefault",
     "zio.test.ZIOSpec",
     "junit.framework.TestSuite",
+    "utest.TestSuite",
+    "hedgehog.runner.Properties",
     "org.scalacheck.Properties",
     "weaver.SimpleIOSuite",
 ];
 
 // A short parent name such as Properties is ambiguous. Only infer a suite
-// from a known owner. An explicit unrelated owner also overrides the naming
-// heuristic (e.g. TestProperties extends java.util.Properties).
+// from a known owner. Preserve the naming heuristic for unfamiliar test frameworks.
 fn framework_suite(parent: &str, code: &str) -> Option<bool> {
     let parent = parent.trim_start_matches("_root_.").split(['(', '[', '{', ':', '<']).next()?;
     let base = parent.rsplit('.').next()?;
     if !SUITE_TYPES.iter().any(|suite| suite.rsplit('.').next() == Some(base)) {
         return None;
     }
+    let classify = |qualified: &str| match qualified {
+        "java.util.Properties" => Some(false),
+        name if SUITE_TYPES.contains(&name) => Some(true),
+        _ => None,
+    };
     if parent.contains('.') {
-        return Some(SUITE_TYPES.contains(&parent));
+        return classify(parent);
     }
     for line in code.lines() {
         let Some(import) = line.trim().strip_prefix("import ") else { continue };
         let import = import.trim_end_matches(';').trim_start_matches("_root_.");
         if let Some((package, names)) = import.split_once(".{") {
             if names.trim_end_matches('}').split(',').any(|item| item.trim() == base) {
-                return Some(SUITE_TYPES.contains(&format!("{package}.{base}").as_str()));
+                return classify(&format!("{package}.{base}"));
             }
         } else if import.rsplit('.').next() == Some(base) {
-            return Some(SUITE_TYPES.contains(&import));
+            return classify(import);
         }
     }
     None
@@ -1218,6 +1224,20 @@ variants:
             "object Billing extends org.scalacheck.Properties(\"billing\")",
         ] {
             let suite = analyze_source("Billing.scala", &AssetKind::ScalaSource, declaration.into());
+            assert!(suite.is_concrete_suite, "{declaration}");
+        }
+    }
+
+    #[test]
+    fn keep_named_suites_even_with_unrecognized_framework_owners() {
+        for declaration in [
+            "object FooTests extends utest.TestSuite",
+            "import utest.TestSuite\nobject FooTests extends TestSuite",
+            "object FooTests extends hedgehog.runner.Properties",
+            "class FooTests extends example.TestSuite",
+            "import example.{TestSuite, Helper}\nclass FooTests extends TestSuite",
+        ] {
+            let suite = analyze_source("FooTests.scala", &AssetKind::ScalaSource, declaration.into());
             assert!(suite.is_concrete_suite, "{declaration}");
         }
     }
