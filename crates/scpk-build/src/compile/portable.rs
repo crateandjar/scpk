@@ -4,8 +4,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
-
 use super::CompileError;
 use scpk_fs::fs_util;
 
@@ -142,7 +140,7 @@ pub(super) fn portable_javac_options(root: &Path, options: &[String]) -> Vec<Str
 /// by file or directory contents so modifying a workspace-local plugin or annotation processor
 /// invalidates seeded fingerprints even when its workspace-relative path stays identical.
 pub(super) fn hash_workspace_option_paths(
-    h: &mut Sha256,
+    mut record: impl FnMut(String),
     root: &Path,
     scalac_options: &[String],
     javac_options: &[String],
@@ -243,18 +241,18 @@ pub(super) fn hash_workspace_option_paths(
                         }
                     }
                     jars.sort();
-                    h.update(format!("optglob {rel} {}\n", jars.len()));
+                    record(format!("optglob {rel} {}\n", jars.len()));
                     for jar in jars {
                         let len = fs::metadata(&jar)
                             .map_err(|e| CompileError::Setup(format!("{}: {e}", jar.display())))?
                             .len();
                         let digest = fs_util::sha256_file(&jar)
                             .map_err(|e| CompileError::Setup(format!("{}: {e}", jar.display())))?;
-                        h.update(format!("optglobfile {} {len} {digest}\n", portable_path(root, &jar)));
+                        record(format!("optglobfile {} {len} {digest}\n", portable_path(root, &jar)));
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    h.update(format!("optglobmissing {rel}\n"));
+                    record(format!("optglobmissing {rel}\n"));
                 }
                 Err(e) => return Err(CompileError::Setup(format!("{}: {e}", dir.display()))),
             }
@@ -268,7 +266,7 @@ pub(super) fn hash_workspace_option_paths(
             Ok(meta) if meta.is_file() => {
                 let digest = fs_util::sha256_file(&resolved)
                     .map_err(|e| CompileError::Setup(format!("{}: {e}", resolved.display())))?;
-                h.update(format!("optfile {rel} {} {digest}\n", meta.len()));
+                record(format!("optfile {rel} {} {digest}\n", meta.len()));
             }
             Ok(meta) if meta.is_dir() => {
                 let mut files = Vec::new();
@@ -279,20 +277,20 @@ pub(super) fn hash_workspace_option_paths(
                     }
                 }
                 files.sort();
-                h.update(format!("optdir {rel} {}\n", files.len()));
+                record(format!("optdir {rel} {}\n", files.len()));
                 for file in files {
                     let len =
                         fs::metadata(&file).map_err(|e| CompileError::Setup(format!("{}: {e}", file.display())))?.len();
                     let digest = fs_util::sha256_file(&file)
                         .map_err(|e| CompileError::Setup(format!("{}: {e}", file.display())))?;
-                    h.update(format!("optdirfile {} {len} {digest}\n", portable_path(root, &file)));
+                    record(format!("optdirfile {} {len} {digest}\n", portable_path(root, &file)));
                 }
             }
             Ok(_) => {
-                h.update(format!("optother {rel}\n"));
+                record(format!("optother {rel}\n"));
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                h.update(format!("optmissing {rel}\n"));
+                record(format!("optmissing {rel}\n"));
             }
             Err(e) => return Err(CompileError::Setup(format!("{}: {e}", resolved.display()))),
         }
@@ -303,6 +301,7 @@ pub(super) fn hash_workspace_option_paths(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
 
     #[test]
     fn java_source_root_is_portable_against_a_canonical_workspace() {
@@ -410,7 +409,7 @@ mod tests {
             let mut h = Sha256::new();
             let scalac = vec![format!("-Xplugin:{}", plugin.display())];
             let javac = vec!["-processorpath".to_string(), proc_jar.display().to_string()];
-            hash_workspace_option_paths(&mut h, root, &scalac, &javac).unwrap();
+            hash_workspace_option_paths(|entry| h.update(entry), root, &scalac, &javac).unwrap();
             fs_util::hex(&h.finalize())
         };
 
@@ -440,7 +439,7 @@ mod tests {
 
         let hash_opts = |javac: Vec<String>| -> String {
             let mut h = Sha256::new();
-            hash_workspace_option_paths(&mut h, root, &[], &javac).unwrap();
+            hash_workspace_option_paths(|entry| h.update(entry), root, &[], &javac).unwrap();
             fs_util::hex(&h.finalize())
         };
 

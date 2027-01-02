@@ -230,6 +230,7 @@ impl<'a> Plan<'a> {
                 duration_ms: now.elapsed().as_millis() as u64,
                 message: result.as_ref().err().map(|e| e.message.clone()),
                 compiled_sources: None,
+                reasons: Vec::new(),
             });
             result.map_err(|mut e| {
                 e.message = format!("packaging {}: {}", job.variant.id, e.message);

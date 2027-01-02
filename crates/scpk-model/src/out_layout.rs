@@ -101,6 +101,10 @@ impl VariantOut {
         if test { self.test_fingerprint() } else { self.fingerprint() }
     }
 
+    pub fn fingerprint_inputs_for(&self, test: bool) -> PathBuf {
+        self.fingerprint_for(test).with_extension("inputs.json")
+    }
+
     pub fn diagnostics(&self) -> PathBuf {
         self.dir.join(Self::DIAGNOSTICS_FILE)
     }

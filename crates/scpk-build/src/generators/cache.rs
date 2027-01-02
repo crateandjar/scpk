@@ -1,4 +1,5 @@
 //! Discover generator inputs and compare content hashes against the last successful run.
+use crate::report::TaskReason;
 use crate::toolchain::{CompileError, Toolchain};
 use globset::{GlobBuilder, GlobSetBuilder};
 use scpk_fs::fs_util;
@@ -359,20 +360,23 @@ pub(super) fn hash_output_tree(output_dir: &Path) -> Result<Vec<DepfileEntry>, C
     Ok(entries)
 }
 
-pub(super) fn is_stamp_fresh(
+pub(super) fn stamp_reason(
     root: &Path,
     stamp_path: &Path,
     expected_fp: &str,
     output_dir: &Path,
-) -> Result<bool, CompileError> {
+) -> Result<TaskReason, CompileError> {
     let Ok(bytes) = fs::read(stamp_path) else {
-        return Ok(false);
+        return Ok(TaskReason::NoFingerprint);
     };
     let Ok(stamp) = serde_json::from_slice::<GenStamp>(&bytes) else {
-        return Ok(false);
+        return Ok(TaskReason::HistoryUnavailable);
     };
+    if !output_dir.is_dir() {
+        return Ok(TaskReason::MissingOutput);
+    }
     if stamp.fingerprint != expected_fp {
-        return Ok(false);
+        return Ok(TaskReason::GeneratorInputsChanged);
     }
     for entry in &stamp.depfile_deps {
         let p = if let Some(rel) = entry.path.strip_prefix("${WS}/") {
@@ -390,10 +394,14 @@ pub(super) fn is_stamp_fresh(
             _ => (None, None),
         };
         if (cur_len, cur_sha.as_deref()) != (entry.len, entry.sha256.as_deref()) {
-            return Ok(false);
+            return Ok(TaskReason::DepfileInputChanged);
         }
     }
-    Ok(hash_output_tree(output_dir)? == stamp.outputs)
+    Ok(if hash_output_tree(output_dir)? == stamp.outputs {
+        TaskReason::CacheHit
+    } else {
+        TaskReason::GeneratorOutputsChanged
+    })
 }
 
 pub(super) fn write_stamp(stamps_dir: &Path, stamp_path: &Path, stamp: &GenStamp) -> io::Result<()> {
